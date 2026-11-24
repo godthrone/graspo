@@ -114,6 +114,15 @@ def _decision_stub() -> SimpleNamespace:
         _warn_injection=lambda reason: trainer_module.GraspoMsSwiftGRPOTrainer._warn_injection(
             stub, reason
         ),
+        _annotate_with_graspo=lambda samples: (
+            trainer_module.GraspoMsSwiftGRPOTrainer._annotate_with_graspo(stub, samples)
+        ),
+        _ensure_annotations=lambda samples: (
+            trainer_module.GraspoMsSwiftGRPOTrainer._ensure_annotations(stub, samples)
+        ),
+        _graspo_classify_groups=lambda groups, rewards: (
+            trainer_module.GraspoMsSwiftGRPOTrainer._graspo_classify_groups(stub, groups, rewards)
+        ),
         _compute=trainer_module.GraspoMsSwiftGRPOTrainer._compute_graspo_token_advantages,
     )
     return stub

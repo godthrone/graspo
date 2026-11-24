@@ -134,6 +134,33 @@ class GRASPORippleLoss(nn.Module):
         advantages: torch.Tensor,
         action_mask: torch.Tensor,
     ) -> torch.Tensor:
+        """PPO-clip loss，分母 = **真正进入训练的 token 数**（``advantage != 0`` 的个数）。
+
+        ## 为什么分母不是 ``action_mask``（2026-11-24 裁定，缺陷 A）
+
+        负责人的判据（唯一）：
+
+            「平均分当然是进入训练的 token 数做分母啊，怎么能把没进入训练的放进来？」
+
+        ``action_mask`` 覆盖**整个生成区**，而 ``D``（错误后丢弃）/ ``W``（空白）
+        这类 token 的 advantage **恒为 0**——它们不产生任何梯度，却照样占分母。
+        实测（800 条真实 rollout，P3 生效）：``D`` 占生成 token 的 **46.7%**，
+        ``W`` 占 2.68%，进梯度的只有 **33%**。把不参与训练的 token 放进分母的后果是
+        **输出越长、分母越大、每 token 推力越小** ⇒「多输出废话」成了规避惩罚的手段：
+        退化长输出（1628 token、只有 6 个非零 adv）的 ``Σ|adv|/token`` 只有正常完成的
+        **1/46**，长度爆炸因此完全没有被惩罚的机制。
+
+        现在：``adv == 0`` 的 token **既不进分子也不进分母**（分子本来就被 adv=0 打成 0），
+        于是 ``loss = Σ(adv·logp) / count(adv != 0)``，与序列长度脱钩。
+
+        ⛔ 不动 ``action_mask`` 本身：它还有"哪一段是生成区、哪一段是 prompt/padding"的
+        语义，缩小它会连那部分一起改（``ripple/annotation/advantages.py`` 的 P3 说明）。
+
+        **边界**：一条 completion 里 ``adv != 0`` 的 token 数为 0（整条全是 D/W，或整条
+        被判 skip 而优势全 0）⇒ **跳过该条**（不进 batch 均值），而不是除零。全部被跳过时
+        返回**保留计算图**的 0（``loss * 0`` 之和）⇒ 反传得到零梯度，训练循环不会因为
+        "没有可反传的 loss"而崩。
+        """
         # ★ F-3（诊断插桩，2026-10-05 指挥官批准）：**只读统计，⛔ 不改下面的数学**。
         #   目的：判定候选 F（`exp` 无差值保护 ⇒ 前向被 `clamp` 掩盖、反向在 inf 处爆炸）。
         #   ★ 零语义影响：统计在 `no_grad` 下计算、仅写入实例属性并向 stdout 打印一行
@@ -167,4 +194,15 @@ class GRASPORippleLoss(nn.Module):
             ratio.clamp(1 - self.policy_ratio_clip_eps, 1 + self.policy_ratio_clip_eps) * advantages
         )
         loss = -torch.min(surr1, surr2)
-        return masked_mean(loss, action_mask, dim=-1).mean()
+        # ★ 缺陷 A：分母 = advantage != 0 的 token 数（见 forward 的 docstring）。
+        #   ``adv == 0`` 处 ``loss`` 恒为 ``-min(0, 0) = 0``，乘 mask 后仍为 0；乘
+        #   ``participating`` 是为了让"谁在分母里"这件事在代码里可读，不依赖巧合。
+        #   ⚠ 用浮点 0/1 掩码而不是布尔与：``action_mask`` 在两条后端上分别是 bool
+        #   （native）与浮点（msswift 的 ``completion_mask``），布尔与会因 dtype 直接抛错。
+        participating = (advantages != 0).to(loss.dtype) * action_mask.to(loss.dtype)
+        rows = participating.sum(dim=-1) > 0
+        if not bool(rows.any()):
+            # 整批没有任何参与训练的 token（例如整批被判 skip）⇒ 显式 0，保留计算图。
+            return (loss * 0.0).sum()
+        # 逐行 = Σ(loss·participating) / count(adv≠0)；没有参与 token 的行**跳过**。
+        return masked_mean(loss, participating, dim=-1)[rows].mean()

@@ -55,7 +55,7 @@ import os
 from collections import OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from graspo.flow.backend.msswift._config_mapping import graspo_to_ms_swift_argv, launcher_env
 from graspo.flow.backend.msswift.dataset import prepare_ms_swift_dataset
@@ -71,6 +71,7 @@ from graspo.flow.adapter.contract import (
     assert_complete_group,
 )
 from graspo.flow.backend.msswift.alignment import keyed_rows_from_table
+from graspo.flow.backend.msswift.retry import plan_resample
 from graspo.ripple.annotation.char_tag import CharTag
 
 logger = logging.getLogger(__name__)
@@ -153,7 +154,17 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         #: |loss| 最高 2.474，正常路径 0.777）。
         self._graspo_skipped_keys: set[str] = set()
         #: ★ P5/retry：每条样本的真实重试次数（旧实现硬编码 0）。
+        #: 键是**组实例身份**（见 :func:`_graspo_group_key`），每批在
+        #: ``_score_completions`` 里复位 ⇒ 它记的是"本批这个组被重采样了几次"。
         self._graspo_retry_counts: dict[str, int] = {}
+        #: ★ 缺陷 B（2026-11-24）：本批被 retry 谓词标成「要重采样」的组实例。
+        #: 重采样结束后仍存活 ⇒ 预算耗尽（判 INVALID 并记账），见
+        #: ``_graspo_settle_retry_outcome``。
+        self._graspo_retry_pending_groups: set[str] = set()
+        #: 本批**被丢弃的旧组数**（重采样真的发生了 ⇒ 指标里可见）。
+        self._graspo_retry_resampled_groups: int = 0
+        #: 本批**重采样预算耗尽**的组数（⇒ 下游 ``classify_group`` 判 INVALID 并记账）。
+        self._graspo_retry_exhausted_groups: int = 0
         self._graspo_injection_failures: int = 0
         # 组决策台账（G3 有效性缺口）：本 rollout batch 内每个 group 的 classify_group 结果。
         # 复位点在 `_compute_graspo_token_advantages`（每个 batch 一次），
@@ -172,9 +183,20 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
     # ── 重写 1：评分 ──────────────────────────────────────────────────────
 
     def _score_completions(self, samples: list[Any]) -> list[Any]:
-        """父类奖励打分 + graspo 字符级结构标注（S/V/T/W/E/D）。"""
+        """父类奖励打分 + graspo 字符级结构标注（S/V/T/W/E/D）。
+
+        ★ 缺陷 B：``super()`` 内部会跑**动态重采样**（``_dynamic_sampling`` ⇒
+        ``compute_std``），而 graspo 的 retry 谓词就在那里读标注 ⇒ 评分**之前**必须先把
+        标注补齐（否则本批第一轮的组无法判定，retry 又退回"静默 skip"）。重采样换进来的
+        新 completion 由 :meth:`_graspo_retry_resample_flags` 在现场补标注。
+        """
+        self._ensure_annotations(samples)
+        self._graspo_retry_counts = {}
+        self._graspo_retry_pending_groups = set()
+        self._graspo_retry_resampled_groups = 0
+        self._graspo_retry_exhausted_groups = 0
         samples = super()._score_completions(samples)
-        self._annotate_with_graspo(samples)
+        self._ensure_annotations(samples)
         return samples
 
     # ── 重写 2：优势计算 ──────────────────────────────────────────────────
@@ -271,7 +293,241 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             "completion_token_count": token_count,
         }
 
+    # ── 重写 5：retry（★ 缺陷 B：RETRY 必须真的重采样，而不是静默 skip）──────────
+
+    def compute_std(self, samples: list[Any], rewards_per_func: Any) -> Any:
+        """★ 把上游 DAPO 的「组内 reward std == 0」谓词换成 graspo 的 ``GroupDecision.RETRY``。
+
+        ## 修的是什么（2026-11-24 裁定）
+
+        负责人原话：
+
+            「这啥情况？retry 应该是重新 rollout 一组，之前的组不要了才对，改了。」
+
+        改前：``classify_group`` 判出 ``RETRY`` 只意味着"本批不训"——``_graspo_retry_counts``
+        从初始化到结束**从未被写入**（旧代码里它是只读的），于是 ``retry_count`` 恒 0 ⇒
+        既不可能升级成 ``INVALID``，也**从不重新 rollout**。零方差组（模型一致做错）因此被
+        **静默扔掉**，实测占比 25% → 40% → 100%，崩坏后没有任何机制能把它拉回来。
+
+        改后：重采样**复用上游现成的 DAPO 重采样机制**（``_dynamic_sampling``，全卡对称、
+        替换而非追加），只把它的谓词换掉——上游把 ``std == 0`` 的组视作"没区分度、换一批"，
+        graspo 把 ``RETRY`` 的组视作同一件事。返回 ``0`` 就是"这组要换掉"。
+
+        ⛔ 不改判据/阈值（``classify_group`` 一字未动）：本方法只决定**把判定结果交给谁**。
+        ⛔ 不改 ``action_mask`` / advantage 取值。
+
+        **多卡**：``compute_std`` 的入参表是**全局** ``[N_global]``（上游 ``rewards`` 是
+        gather 后的表，见其 ``repeat_interleave`` 与 ``request_ids`` 分支），而本进程只有
+        自己的切片 ⇒ 逐样本标志必须按**同一行序**（rank-major + 本地 rollout 序）拼成全局。
+        """
+        import torch
+
+        std = super().compute_std(samples, rewards_per_func)
+        flags = self._graspo_retry_resample_flags(samples, rewards_per_func)
+        if flags is None:
+            return std
+        if _process_group_world_size() > 1:
+            # 与奖励表**同一个行序**（rank-major + 本地 rollout 序）——同一 helper，
+            # 不另发明一种拼法（I2）。
+            blocks = _all_gather_sample_blocks(
+                [
+                    (_sample_key(sample), bool(flag))
+                    for sample, flag in zip(samples, flags, strict=True)
+                ]
+            )
+            flags = [flag for block in blocks for _key, flag in block]
+        if len(flags) != int(std.numel()):
+            # 长度对不上 = 行序假设被破坏。不猜、不放宽：保持上游行为（不重采样），
+            # 并把这件事**说出来**（静默降级正是本缺陷的成因）。
+            logger.warning(
+                "graspo: retry 谓词的行序与 std 表不一致（%d 个标志 vs %d 行）——本批 retry "
+                "退回上游原始谓词，**不重采样**；请查行序契约（I2）",
+                len(flags),
+                int(std.numel()),
+            )
+            return std
+        keep = torch.tensor(
+            [0.0 if flag else 1.0 for flag in flags],
+            dtype=std.dtype,
+            device=std.device,
+        )
+        return std * keep
+
+    def _dynamic_sampling(self, samples: list[Any], rewards_per_func: Any) -> Any:
+        """上游重采样之后再落账：谁真的被换掉了、谁的预算耗尽了。
+
+        上游的循环一轮轮地把 ``std == 0``（= graspo ``RETRY``）的组丢掉、换新一批进来，
+        最多 ``max_resample_times`` 轮；**换不到**时它会退回原始批（原样返回零方差组）。
+        于是"预算耗尽"这件事在上游是**静默**的（只有一条 warning），本方法把它变成可对账
+        的数字 + 让下游判 ``INVALID``（见 :meth:`_graspo_settle_retry_outcome`）。
+        """
+        result = super()._dynamic_sampling(samples, rewards_per_func)
+        fresh = result[0] if isinstance(result, (tuple, list)) and result else samples
+        self._graspo_settle_retry_outcome(fresh)
+        return result
+
+    def _graspo_retry_resample_flags(
+        self, samples: list[Any], rewards_per_func: Any
+    ) -> list[bool] | None:
+        """逐样本标志：``True`` ⇒ 它所属的组要交给上游重采样（旧组丢弃、换新一组）。
+
+        ``None`` ⇒ 本批无法判定（缺 tokenizer / 缺标注 / 没有一组可判），调用方保持上游行为。
+
+        **预算与计数都在这里落**（这是 ``_graspo_retry_counts`` 唯一的写点）：
+        ``replace`` 的组计数 +1 并进 ``_graspo_retry_pending_groups``；``exhausted`` 的组
+        把计数顶到上限（⇒ 下游 ``classify_group`` 的 ``retry_count < rollout_max_retries``
+        不再成立 ⇒ 判 ``INVALID`` 并记账，⛔ 不再静默 skip）。
+        """
+        if not getattr(self, "_graspo_config", None):
+            return None
+        groups = _rollout_groups(samples, int(getattr(self, "num_generations", 1) or 1))
+        rewards = _group_rewards(samples, rewards_per_func, getattr(self, "reward_weights", None))
+        records = self._graspo_classify_groups(groups, rewards)
+        if all(record is None for record in records):
+            return None
+        keys = [_graspo_group_key(group) for group in groups]
+        counts = [int(self._graspo_retry_counts.get(key, 0)) for key in keys]
+        max_attempts = int(self._graspo_config.training.rollout_max_retries) + 1
+        plan = plan_resample(
+            [None if record is None else record.decision for record in records],
+            counts,
+            max_attempts=max_attempts,
+        )
+        replace = set(plan.replace)
+        for index in plan.replace:
+            self._graspo_retry_counts[keys[index]] = counts[index] + 1
+            self._graspo_retry_pending_groups.add(keys[index])
+        for index in plan.exhausted:
+            self._graspo_retry_counts[keys[index]] = max_attempts - 1
+            self._graspo_retry_pending_groups.add(keys[index])
+        flags: list[bool] = []
+        for index, group in enumerate(groups):
+            flags.extend([index in replace] * len(group))
+        return flags
+
+    def _graspo_settle_retry_outcome(self, final_samples: list[Any]) -> None:
+        """重采样结束后落账：被丢弃的旧组数 / 预算耗尽仍存活的组。
+
+        「预算耗尽」= 本批已把它标成要重采样，但上游换完一轮后它**还在**（上游
+        ``max_resample_times`` 用完 ⇒ 退回原始批）。这类组把计数顶到上限，于是下游
+        ``classify_group`` 判 ``INVALID`` ⇒ 进 ``graspo/skipped_groups`` 台账并记 warning。
+        ⛔ 这是"不许静默 skip"的落点：无论换没换到，都会留下数字。
+        """
+        pending = set(self._graspo_retry_pending_groups)
+        if not pending:
+            return
+        survivors = {
+            _graspo_group_key(group)
+            for group in _rollout_groups(
+                final_samples, int(getattr(self, "num_generations", 1) or 1)
+            )
+        }
+        exhausted = sorted(pending & survivors)
+        resampled = len(pending - survivors)
+        self._graspo_retry_resampled_groups += resampled
+        self._graspo_retry_exhausted_groups += len(exhausted)
+        max_attempts = int(self._graspo_config.training.rollout_max_retries) + 1
+        for key in exhausted:
+            self._graspo_retry_counts[key] = max_attempts - 1
+        if exhausted:
+            logger.warning(
+                "graspo: retry — %d 个组已重新 rollout（旧组丢弃），%d 个组**重采样预算耗尽**"
+                "（上游 max_resample_times=%s 轮内没换到有区分度的组）⇒ 判 INVALID 并记账",
+                resampled,
+                len(exhausted),
+                getattr(self, "max_resample_times", None),
+            )
+        elif resampled:
+            logger.info(
+                "graspo: retry — %d 个零方差/不可解析组已重新 rollout（旧组丢弃）", resampled
+            )
+
+    def _graspo_classify_groups(
+        self, groups: list[list[Any]], rewards: dict[str, float]
+    ) -> list[_GroupDecisionRecord | None]:
+        """逐组 ``classify_group``（★ 单一真相源：retry 谓词与优势注入共用同一份判定）。
+
+        Args:
+            groups: 本进程的 rollout 组（``_rollout_groups`` 的输出）。
+            rewards: ``{sample_key: reward}``（``_group_rewards`` 的输出）。
+
+        Returns:
+            与 ``groups`` 对齐的列表；``None`` = 该组**不适格**（缺标注 / 缺 targets /
+            格式混杂，已记警告）⇒ 调用方按"无法判定"处理（既不重采样也不训）。
+        """
+        self._ensure_annotations([sample for group in groups for sample in group])
+        records: list[_GroupDecisionRecord | None] = []
+        for group in groups:
+            keys = [_sample_key(sample) for sample in group]
+            if not all(key in self._graspo_annotations for key in keys):
+                self._warn_injection(f"incomplete graspo annotations for group {keys}")
+                records.append(None)
+                continue
+            if any(_sample_targets(sample) is None for sample in group):
+                self._warn_injection(f"missing {GRASPO_TARGETS_COLUMN!r} in group {keys}")
+                records.append(None)
+                continue
+            format_types = {_format_type(sample) for sample in group}
+            if len(format_types) > 1:
+                self._warn_injection(
+                    f"mixed format_type within group {keys}: {sorted(format_types)}"
+                )
+                records.append(None)
+                continue
+            annotations = [self._graspo_annotations[key] for key in keys]
+            group_rewards = [float(rewards.get(key, 0.0)) for key in keys]
+            content_scores = [
+                1.0 if _is_structurally_annotated(ann) else 0.0 for ann in annotations
+            ]
+            best = max(range(len(keys)), key=lambda index: group_rewards[index])
+            # ★ P5/retry：重试次数按**组实例**取（键见 `_graspo_group_key`）——重采样阶段
+            #   写入的真实计数在这里被消费；旧实现这里永远读到 0（缺陷 B）。
+            retry_count = int(self._graspo_retry_counts.get(_graspo_group_key(group), 0))
+            decision = self._graspo.classify_group(
+                group_rewards,
+                content_scores,
+                retry_count=retry_count,
+                rollout_max_retries=self._graspo_config.training.rollout_max_retries,
+                perfect_skip_reward_threshold=(
+                    self._graspo_config.training.perfect_skip_reward_threshold
+                ),
+                best_completion_has_parse_error=content_scores[best] == 0.0,
+                reject_unparseable_groups=self._graspo_config.training.reject_unparseable_groups,
+            )
+            logger.debug(
+                "graspo: classify_group — rewards=%s content_scores=%s best=%d "
+                "best_has_parse_error=%s retry_count=%d -> decision=%s should_train=%s",
+                [round(float(value), 6) for value in group_rewards],
+                content_scores,
+                best,
+                content_scores[best] == 0.0,
+                retry_count,
+                decision.decision.value,
+                decision.should_train,
+            )
+            records.append(
+                _GroupDecisionRecord(
+                    keys=keys,
+                    rewards=group_rewards,
+                    content_scores=content_scores,
+                    decision=decision,
+                )
+            )
+        return records
+
     # ── 内部：标注 / 优势 / 覆盖 / 指标 ───────────────────────────────────
+
+    def _ensure_annotations(self, samples: list[Any]) -> None:
+        """补标注：**只为还没有标注的样本**做字符级结构标注（已标注的不重算）。
+
+        按 ``request_id`` 判"有没有"：上游给每条 completion 一个 uuid4（逐次生成唯一），
+        且重采样换进的是**新样本**（新键）⇒ 「键在 ⟺ 这份 completion 标注过」。
+        """
+        missing = [
+            sample for sample in samples if _sample_key(sample) not in self._graspo_annotations
+        ]
+        if missing:
+            self._annotate_with_graspo(missing)
 
     def _annotate_with_graspo(self, samples: list[Any]) -> None:
         """对每条 completion 做字符级结构标注（缺 targets 时透明降级并记警告）。"""
@@ -339,13 +595,17 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         tokenizer = self._resolve_tokenizer()
         self._graspo_token_advantages = {}
         self._graspo_skipped_keys = set()
-        self._graspo_retry_counts = {}
+        # ⛔ 这里**不再**复位 `_graspo_retry_counts`：它由 `_score_completions`（每批一次）
+        #    复位，重采样阶段（`compute_std`/`_dynamic_sampling`，在评分阶段就跑完）写入的
+        #    真实计数必须活到这里，否则 `classify_group` 又看到恒 0 的 retry_count
+        #    ⇒ 预算耗尽的组重新退回 `RETRY`（= 静默 skip，正是缺陷 B）。
         self._graspo_group_decisions = []
         if tokenizer is None or not self._graspo_annotations:
             return
         rewards = _group_rewards(samples, rewards_per_func, getattr(self, "reward_weights", None))
         num_generations = int(getattr(self, "num_generations", 1) or 1)
         groups = _rollout_groups(samples, num_generations)
+        records = self._graspo_classify_groups(groups, rewards)
         # 逐批摘要走 DEBUG（不是 WARNING）：它是排查用的上下文，不是用户需要被告知的事件。
         # 用户需要知道的只有"这个组没产出训练信号"（下面的 WARNING）。
         logger.debug(
@@ -357,25 +617,21 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             [getattr(sample, "prompt_id", None) for sample in samples],
             len(rewards),
         )
-        for group in groups:
-            keys = [_sample_key(sample) for sample in group]
-            if not all(key in self._graspo_annotations for key in keys):
-                self._warn_injection(f"incomplete graspo annotations for group {keys}")
+        # ★ 缺陷 B 的可观测面：retry 的**重采样路径是否在场**（``dynamic_sample`` 关掉时
+        #   上游不会跑 ``_dynamic_sampling`` ⇒ 判了 RETRY 也换不到组）。这个事实必须出现在
+        #   跳过日志里，否则"判了 retry 但从不重采样"又只能靠读代码发现。
+        retry_resample_available = bool(getattr(self, "dynamic_sample", False))
+        for group, record in zip(groups, records, strict=True):
+            if record is None:
+                # 不适格（缺标注 / 缺 targets / 格式混杂）——`_graspo_classify_groups` 已记警告
                 continue
+            keys = record.keys
             targets = [_sample_targets(sample) for sample in group]
-            if any(target is None for target in targets):
-                self._warn_injection(f"missing {GRASPO_TARGETS_COLUMN!r} in group {keys}")
-                continue
             # ``compute_group_advantages`` 收的是**一个样本的** targets 列表（native 同口径：
             # `flow/backend/native/trainer/rollout.py` 传 `state.sample.targets`），不是"每组一份 targets 列表"。
             # 传入 list-of-list 会让 `gt_value_for_field` 对 list 调 `.get` → AttributeError。
             group_targets = list(targets[0])
             format_types = {_format_type(sample) for sample in group}
-            if len(format_types) > 1:
-                self._warn_injection(
-                    f"mixed format_type within group {keys}: {sorted(format_types)}"
-                )
-                continue
             annotations = [self._graspo_annotations[key] for key in keys]
             try:
                 ragged = self._graspo.compute_group_advantages(
@@ -393,36 +649,9 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                 )
                 continue
 
-            group_rewards = [rewards.get(key, 0.0) for key in keys]
-            content_scores = [
-                1.0 if _is_structurally_annotated(ann) else 0.0 for ann in annotations
-            ]
-            best = max(range(len(keys)), key=lambda index: group_rewards[index])
-            # ★ P5/retry（option-a §2.5）：传入**真实**重试次数（旧实现硬编码 0 ⇒
-            #   `GroupDecision.RETRY` 退化为"本批不训"，从不重新 rollout）。
-            group_key = str(getattr(group[0], "prompt_id", "") or _sample_key(group[0]))
-            retry_count = int(self._graspo_retry_counts.get(group_key, 0))
-            decision = self._graspo.classify_group(
-                group_rewards,
-                content_scores,
-                retry_count=retry_count,
-                rollout_max_retries=self._graspo_config.training.rollout_max_retries,
-                perfect_skip_reward_threshold=(
-                    self._graspo_config.training.perfect_skip_reward_threshold
-                ),
-                best_completion_has_parse_error=content_scores[best] == 0.0,
-                reject_unparseable_groups=self._graspo_config.training.reject_unparseable_groups,
-            )
-            logger.debug(
-                "graspo: classify_group — rewards=%s content_scores=%s best=%d "
-                "best_has_parse_error=%s -> decision=%s should_train=%s",
-                [round(float(value), 6) for value in group_rewards],
-                content_scores,
-                best,
-                content_scores[best] == 0.0,
-                decision.decision.value,
-                decision.should_train,
-            )
+            group_rewards = record.rewards
+            content_scores = record.content_scores
+            decision = record.decision
             self._graspo_group_decisions.append((keys, group_rewards, content_scores, decision))
             if not decision.should_train:
                 # 组决策生效：整组不进 advantage（native 侧同样不进 replay buffer）。
@@ -433,12 +662,15 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                 self._graspo_skipped_keys.update(keys)
                 logger.warning(
                     "graspo: rollout group skipped by classify_group (decision=%s, "
-                    "rewards=%s, content_scores=%s, keys=%s) — this group produces NO training "
-                    "signal; the native backend would not have enqueued it either.",
+                    "rewards=%s, content_scores=%s, keys=%s, retry_count=%d, "
+                    "retry_resample_available=%s) — this group produces NO training signal; "
+                    "the native backend would not have enqueued it either.",
                     decision.decision.value,
                     [round(float(value), 4) for value in group_rewards],
                     content_scores,
                     keys,
+                    decision.retry_count,
+                    retry_resample_available,
                 )
                 continue
             for key, per_token in zip(keys, ragged):
@@ -576,6 +808,15 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         )
         metrics["graspo/token_advantage_abs_mean"].append(
             _ragged_abs_mean(self._graspo_token_advantages)
+        )
+        # ★ 缺陷 B 的可观测面：retry 必须留下数字，否则"到底有没有重采样"又只能靠读代码。
+        #   resampled = 本批被丢弃的旧组数（真的换了一组）；
+        #   exhausted = 本批重采样预算耗尽、仍存活 ⇒ 判 INVALID 的组数。
+        metrics["graspo/retry_resampled_groups"].append(
+            float(getattr(self, "_graspo_retry_resampled_groups", 0))
+        )
+        metrics["graspo/retry_exhausted_groups"].append(
+            float(getattr(self, "_graspo_retry_exhausted_groups", 0))
         )
         # `graspo/advantages_injected` = 1 表示上面那个 advantage_abs_mean 读的是
         # **graspo** 的 token 级 advantage；= 0 表示它是 ms-swift 的标量回退值。
@@ -896,6 +1137,30 @@ def _sample_key(sample: Any) -> str:
         return str(request_id)
     prompt_id = getattr(sample, "prompt_id", "") or ""
     return f"prompt:{prompt_id}" if prompt_id else f"id:{id(sample)}"
+
+
+def _graspo_group_key(group: list[Any]) -> str:
+    """组的**实例身份**（不是 prompt 身份）。
+
+    ⛔ 不能用 ``prompt_id``：上游在**每批内从 0 重新编号**（``prompt_0`` / ``prompt_1`` …），
+    DAPO 重采样把新批拼进来后同一批里会出现两个 ``prompt_0``（旧组 + 替换组）⇒ 用
+    ``prompt_id`` 当计数键会把「被丢弃旧组」的重试次数记到「换进来的新组」头上。
+    ``request_id`` 是逐条 completion 的 uuid4（``chatcmpl-{uuid4}``）⇒ 用它做组键在批内唯一。
+    """
+    return _sample_key(group[0])
+
+
+class _GroupDecisionRecord(NamedTuple):
+    """一个组的组决策连同它的判定输入（retry 谓词与优势注入**共用同一份**）。
+
+    字段类型与旧实现写进 ``_graspo_group_decisions`` 的载荷保持一致（**list**）：那份台账
+    的读者（指标与既有测试）按下标取 ``entry[3].decision`` / 逐项比较内容分。
+    """
+
+    keys: list[str]
+    rewards: list[float]
+    content_scores: list[float]
+    decision: Any
 
 
 def _is_structurally_annotated(annotation: Any) -> bool:

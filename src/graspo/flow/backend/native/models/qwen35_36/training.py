@@ -926,9 +926,12 @@ class _Qwen35TrainingMethods:
                 finite = bool(torch.isfinite(chunk_loss).detach().cpu())
                 # 累积权重按**样本数**占比：与 RL loss 自身的口径一致，故正确。
                 # ``GRASPORippleLoss`` 是"batch 内逐样本 token 均值再取未加权平均"
-                # （``masked_mean(..., dim=-1).mean()``），即每个样本权重恒为 1/N，
-                # 与 chunk 内样本数无关 ⇒ 逐 chunk 权重 n_i/N 恰好合成同一口径
-                # （Σ_i (L_i·mean_i)·n_i/N == mean over all samples）。
+                # （每条的 token 均值分母 = 该条 ``advantage != 0`` 的 token 数，见
+                # ``ripple/loss.py`` 的缺陷 A；整条没有参与 token 的样本**被跳过**），
+                # 即每个**参与**样本权重恒为 1/N，与 chunk 内样本数无关 ⇒ 逐 chunk 权重
+                # n_i/N 恰好合成同一口径（Σ_i (L_i·mean_i)·n_i/N == mean over all samples）。
+                # ⚠️ 残余近似：某 chunk 里"整条被跳过"的样本多于别的 chunk 时，n_i/N 会
+                # 略微低估该 chunk 的实际参与权重（各 chunk 跳过比例不同才有偏差）。
                 # ⚠️ 不要照抄 SFT·PP 的"按有效 token 数加权"（F-13'）——那里的
                 # chunk_loss 是**该 chunk 的 token 均值**，两者口径不同不可互换。
                 weight = float(batch.sequences.shape[0]) / max(1, int(full_batch_size))

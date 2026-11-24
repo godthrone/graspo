@@ -378,6 +378,7 @@ def _decision_stub(config=None, *, num_generations=2):
         _graspo_token_advantages={},
         _graspo_group_decisions=[],
         _graspo_injection_failures=0,
+        _graspo_retry_counts={},
         _resolve_tokenizer=lambda: _FakeTokenizer(),
         # SimpleNamespace 不做描述符绑定，逐个显式绑成可调用属性（被测方法内部会调它们）。
         _completion_text=lambda sample: trainer_module.GraspoMsSwiftGRPOTrainer._completion_text(
@@ -385,6 +386,15 @@ def _decision_stub(config=None, *, num_generations=2):
         ),
         _warn_injection=lambda reason: trainer_module.GraspoMsSwiftGRPOTrainer._warn_injection(
             stub, reason
+        ),
+        _annotate_with_graspo=lambda samples: (
+            trainer_module.GraspoMsSwiftGRPOTrainer._annotate_with_graspo(stub, samples)
+        ),
+        _ensure_annotations=lambda samples: (
+            trainer_module.GraspoMsSwiftGRPOTrainer._ensure_annotations(stub, samples)
+        ),
+        _graspo_classify_groups=lambda groups, rewards: (
+            trainer_module.GraspoMsSwiftGRPOTrainer._graspo_classify_groups(stub, groups, rewards)
         ),
         _compute=trainer_module.GraspoMsSwiftGRPOTrainer._compute_graspo_token_advantages,
     )
