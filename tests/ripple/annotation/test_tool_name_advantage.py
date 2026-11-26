@@ -258,7 +258,13 @@ _NAME_END = 22 + len("robot_atomic_control")  # `<tool_call>\n<function=` = 22 �
 
 
 def _assert_missing_gt_shape(completion: str) -> list[float]:
-    """断言「缺 ``>``」形态：名字段全 S、缺 ``>`` 处 E、其后全 D，且不含任何 V。"""
+    """断言「缺 ``>``」形态：名字段全 S、缺 ``>`` 处 E、其后全 D，且不含任何 V。
+
+    ★ P4（2026-11-24）后 adv 形态变了：缺 ``>`` 是**结构错误**（GT 正确写法 = ``>``）
+    ⇒ 整条只剩错处一个非零值（改前是「22+20 个前缀/名字 +1、E −1」）。标注（tags）
+    一个字符都没变，变的只是 advantage 的赋值口径——这条用例同时钉住这两件事。
+    ★ 2026-11-26（43e1100f 裁定「(b) 错处给 −1.0」）：那个非零值是 **−1.0**。
+    """
     result = _annotate(completion)
     name_start = 22
     name_end = _NAME_END
@@ -270,10 +276,11 @@ def _assert_missing_gt_shape(completion: str) -> list[float]:
     assert CharTag.VALUE not in result.tags, "缺 > 不得产生 V 段（那会把结构字符当值罚）"
     assert value_spans(completion, result.tags, result.fields) == [], "不得有值 span"
     adv = _advantage(completion)
-    assert adv[name_end] == -1.0
-    assert adv.count(-1.0) == 1, f"只能有 1 个 −1（不得把后续标签算成值错），实测 {adv.count(-1.0)}"
-    # 22 个前导结构（`<tool_call>`+换行+`<function=`）+ 20 个名字字符全 +1，只罚 1 个 E。
-    assert sum(adv) == pytest.approx(_NAME_END - 1.0), "写对的 token 必须都为正"
+    assert adv[name_end] == -1.0, "缺 `>` 处 → −1.0（惩罚模型在这里写的错字符）"
+    nonzero = [(i, a) for i, a in enumerate(adv) if a != 0.0]
+    assert nonzero == [(name_end, -1.0)], (
+        f"P4：除错处外全部 0（不得把后续标签算成值错），实测非零 {nonzero}"
+    )
     return adv
 
 

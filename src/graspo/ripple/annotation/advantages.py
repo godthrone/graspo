@@ -63,8 +63,64 @@
 （过度 mask，dp=1 与 dp=4 读数不可比）。设施层用 :func:`group_structure_char_counts`
 得到逐条结构字符数、跨卡 ``min`` 归约后经 ``group_min_structure_chars`` 传回。
 
-⛔ 用 ``advantage = 0`` 实现，**不缩小 ``action_mask``**：loss 是「序列内 masked_mean、再按
-batch 求均值」，缩小 mask 会把其余 token 的梯度整体放大 1.21×，读数无法与历史对比。
+⛔ 用 ``advantage = 0`` 实现，**不缩小 ``action_mask``**（``action_mask`` 还带着"哪一段是
+生成区"的语义，缩小它会连那部分一起改）。⚠ 注意与旧说法的差别：loss 的分母自 2026-11-24
+起是「``advantage != 0`` 的 token 数」（``ripple/loss.py`` 缺陷 A），因此把这些结构位置置 0
+**同时**把它们移出了分母——"其余 token 的梯度整体被放大"是**裁定后的预期行为**，不是副作用。
+
+## ★★ P4（2026-11-24）：结构不稳时，组内**只训练最靠前那一个结构错处**
+
+负责人裁定（唯一判据）：
+
+    「如果一组 rollout 里面，存在一个结构错误，那么只有这一个错误结构的正确版本 token
+    进入训练，其它全扔。因为如果连结构都不稳定，别的我觉得也没必要学了。」
+    「就是最靠前的那一个训练，其它所有 token 都不训练了。」
+    「一组里多条 rollout 各有不同的结构错误，还是先取最前一个，因为这个肯定没错，只是效率
+    可能比较低，浪费 rollout，我们先正确再效率。」
+    「『正确版本 token』给多少 adv——沿用现在的 S=+1.0。」
+    ⚠ 最后这句已被 2026-11-26 11:09（43e1100f）改判为 **−1.0**，理由见下。
+
+**触发条件**：组内至少一条 rollout 有**结构错误** = 标注器给出了 ``StructureError``。
+⛔ 判据是 ``StructureError``，**不是** tags 里的 ``E``——``E`` 里混着**值域**错误（工具名写错、
+参数值写错 T12），那些不触发 P4（见 ``tool_call_labeler`` 的 P4 段）。
+⚠ ``StructureError.correct_char``（GT 在那里的写法）**不是**门：给了 ``−1.0`` 之后惩罚只需
+"错在哪"，不再需要 GT 的正确写法 ⇒ 多余参数名 / 闭合标签之后的多余内容 / 空值 /
+参数名到文本末尾这四类 ``correct_char == ""`` 的错误**同样触发** P4
+（2026-11-26 11:09 · 43e1100f「按照标注来处理」）。
+
+**触发后**：取 ``rank``（= 错误前已写对的 GT 结构字符数，跨 rollout 可比）最小的那一个错处，
+只给它 ``−1.0``；其余一切（同组别的 rollout 全部 token、以及这条 rollout 里错处之外的
+正确内容——含错处之后的）**一律 0**。优先级**高于**值 token 规则：结构不稳时值不学。
+
+★★ **符号是负的，这是裁定，不是笔误**（2026-11-26 11:09 · 43e1100f：「(b) 错处给 −1.0」）。
+理由：token 级 advantage 只能作用于**模型已经生成的 token**，而错处上模型生成的是**错字符**，
+GT 的正确字符在序列里根本不存在 ⇒ 给 ``+1.0`` 等于奖励那个错字符本身（实测：缺 ``>`` 的
+用例 ``+1`` 落在 ``'\n'`` 上、``</parametr>`` 的用例落在 ``'etr'`` 上）；又因 loss 的分母是
+「参与训练的 token 数」（见 ``ripple/loss.py``），P4 组的分母恰好 = 1 ⇒ 100% 的梯度压在
+错 token 上，方向错了就是纯粹的反向训练。给 ``−1.0`` = 压低错字符的概率，softmax 下等价于
+抬高正确字符的概率，仍然完全符合「只学这一个点、其它全不学」。
+
+**与 P3 的关系**：两者是同一件事的两种判据——都是"先决定这组训练什么，再给 adv"：
+P3 判"结构全对 ⇒ 组内全对的结构位置出局"，P4 判"结构有错 ⇒ 除那一个错处全部出局"。
+代码里两者共用**同一个出口**（同一个 ``adv`` 赋值点，见 :func:`compute_group_advantages`
+第 3 段），⛔ 不是两套互相打架的循环。
+
+**不触发 P4 的两类**（都不产生 ``StructureError``，见 :func:`apply_tail_eos` 与
+``tool_call_labeler`` 的划分段）：
+
+- **值域错误**：工具名写错 / 参数值写错 —— "选错"，不是"写错"。
+- **末尾 EOS / 截断**：保持排除，理由写在 :func:`apply_tail_eos` 的 docstring 里。
+
+**已知近似**：
+- "正确写法"取**错误位置的那一个字符**（标注器自身的粒度：首个不匹配字符）——
+  2026-11-26 11:09 · 43e1100f 已确认「标注就是单个字符最好标注，而且能对应到 token」，
+  "整段错误结构单元"（如 ``</parameter>`` 全 12 字符）不再是一个待裁选项。
+- ``rank`` 相同（= 同一个 GT 结构位置写错）的多条 rollout 会**都**训练那一个错处
+  （跨卡会合的载荷是整数标量，携带不了"第几个槽位"；同 rank 即同一位置，重复训练同一位
+  不改变方向）。
+- 错处是**空白字符**的那一类（空值：``<parameter=angle_deg>`` 后没有值）惩罚的是"少写了
+  一个值"这个格式事实，不是某个写错的字符——该位置本来就是 ``E``（−1.0），P4 只是把整组
+  其余 token 清零，方向不变。
 """
 
 import json
@@ -78,6 +134,10 @@ from graspo.ripple.reward.compare import leaf_compare_score
 
 #: :func:`_json_decoded_value` 的"解不出来"哨兵（区分"解不出"与"解出 None"）。
 _NOT_JSON = object()
+
+#: :func:`structure_error_ranks` 的"本条没有结构错误"哨兵：跨卡会合的载荷是数值张量，
+#: 用**整数上界**代替 ``None``（``min`` 归约时它永远输给任何真实 rank）。
+_NO_STRUCTURE_ERROR = 2**31 - 1
 
 _OPEN_TAG = "<tool_call>"
 _CLOSE_TAG = "</tool_call>"
@@ -117,6 +177,25 @@ def apply_tail_eos(
     """末尾 EOS 惩罚:结构不完整 + 非 max_len 截断 → 末尾非空白字符标 E。
 
     返回新的 tags 列表(不改传入列表)。已有 E 定位或 completion 为空时不处理。
+
+    ★ **末尾 EOS / 截断不进 P4**（裁定：保持排除）。理由四条：
+    1. 它**已有独立的 −1.0**（就是本函数标的这个末字符，走 ``_token_advantage`` 的
+       ``E→−1.0``）⇒ 方向已经给了；并进 P4 只会把整组其余 token 清零，**不多给一个方向**。
+    2. 它惩罚的是"没写完"，落点是**写对的**末字符（"该结束了却没结束"的代理目标），
+       与 P4 的"错在哪"不是一件事。
+    3. 被 ``max_new_tokens`` 硬截断是**外力切断**，不是模型的选择 ⇒ 不罚（本函数的
+       ``truncated_by_max`` 分支先返回）。
+    4. 标注层没有 ``StructureError``：这个 E 是**事后**打在 tags 上的，既没有"GT 在那里的
+       正确写法"，也没有跨 rollout 可比的 ``rank`` ⇒ 落不进 P4 的坐标系。
+
+    ★ **本函数的 E 只改 token 级标签，不改「这个字符是不是值」**（2026-11-24 修）。
+    语义：这个 E 说的是"**这里该结束了却没结束**"，与该字符**值写得对不对**是两件事。
+    因此**值 span / 字段分一律从标注器原始 tags（``AnnotationResult.tags``）算**，
+    ⛔ 不读本函数的输出（:func:`value_spans` 的 docstring 也写着这条约束）。
+    改前把本函数的输出喂给 :func:`value_spans`，末字符是值字符时 span 会被吃掉一个字符：
+    值写对（``逆时针旋转`` → ``逆时针旋``）⇒ 字段比较不等 ⇒ **整个值字段的 token 从
+    +1.0 翻成 −1.0**（实测 163/800 条构造未闭合 rollout，227 个值 token）。修正后同一个
+    值的其它 token 保持 +1.0，只有承载这个 E 的那**一个** token 拿 −1.0。
     """
     result = list(tags)
     if truncated_by_max:
@@ -139,6 +218,12 @@ def value_spans(
 
     同一 field 的连续 V 字符合并为一个 span(一个值可能跨多个 token);
     不同 field 的相邻 V 段不合并(中间隔结构字符)。
+
+    ★ **``tags`` 必须是标注器的原始输出（``AnnotationResult.tags``），⛔ 不是
+    :func:`apply_tail_eos` 之后的那份**。理由：末尾 EOS 的 E 表达的是"这里该结束却没结束"，
+    它**不改变**被它盖住的那个字符的值归属。用 tail 后的 tags 会把值 span 的末字符吃掉
+    （``逆时针旋转`` → span ``逆时针旋``）⇒ 值写对也被判成写错 ⇒ 整个值字段的 token
+    从 +1.0 翻成 −1.0（2026-11-24 修，见 :func:`apply_tail_eos` 的 docstring）。
     """
     spans: list[tuple[int, int, str]] = []
     n = len(completion)
@@ -280,9 +365,11 @@ def group_field_stats(
     """组内 per-field ``(Σraw, n)`` —— ``μ_f`` 的**唯一**计算入口（★ §1.4 单一真相源）。
 
     为什么必须单独成函数（而不是让 flow 层自己算一遍）：``μ_f`` 的定义域与 raw 打分
-    都是**算法层**语义（V-span 提取、``field_score``、末尾 EOS 后处理、
+    都是**算法层**语义（V-span 提取、``field_score``、
     ``leaf_compare_score`` 的容差）。flow 层重写一遍 = **复制算法代码** ⇒ 双真相源，
     一旦算法口径变，切片路径会静默用旧口径（`report.md` §4-③ / X-11）。
+    ★ 末尾 EOS **不在其中**：值 span 从标注器原始 tags 取，末尾 E 不改变值归属
+    （见 :func:`value_spans`）⇒ 本函数与 :func:`compute_group_advantages` 的值口径一致。
 
     **跨卡合并的口径**（`report.md` §4-③ / X-02 / X-11）：
     ``μ_f`` 是"组内所有发出该字段的 completion 的 raw 的均值"，即：
@@ -306,15 +393,15 @@ def group_field_stats(
     truncated = truncated_by_max or [False] * len(completions)
     if len(truncated) != len(completions):
         raise ValueError("truncated_by_max must be aligned with completions")
+    # ⚠ ``truncated`` 只做对齐校验：它只影响 ``apply_tail_eos``（末尾 E），而值 span
+    #   不吃末尾 E ⇒ 本函数不再需要它（保留参数只为调用方签名不变）。
 
-    tags_list = [
-        apply_tail_eos(text, ann.tags, format_type, truncated_by_max=tr)
-        for text, ann, tr in zip(completions, annotations, truncated, strict=True)
-    ]
     totals: dict[str, float] = {}
     counts: dict[str, int] = {}
-    for text, tags, ann in zip(completions, tags_list, annotations, strict=True):
-        for s, e, f in value_spans(text, tags, ann.fields):
+    # ★ 值 span 用**标注器原始 tags**（``ann.tags``），不用 ``apply_tail_eos`` 的输出：
+    #   末尾 EOS 的 E 只说明"这里该结束却没结束"，不改变该字符的值归属（见 value_spans）。
+    for text, ann in zip(completions, annotations, strict=True):
+        for s, e, f in value_spans(text, ann.tags, ann.fields):
             gt = gt_value_for_field(targets, f)
             raw = field_score(text[s:e], gt, numeric_tolerance) if gt is not None else 0.0
             totals[f] = totals.get(f, 0.0) + raw
@@ -450,6 +537,105 @@ def all_correct_structure_chars(
     return prefix
 
 
+def structure_error_ranks(annotations: list[AnnotationResult]) -> list[int]:
+    """组内各条 completion 的**首个结构错误**的 rank（``INT_MAX`` 当"没有"）。
+
+    ★ 分卡路径（dp>1）的会合输入：每张卡只有本卡的 ``G//m`` 条，而 P4 要的是**整组**
+    最靠前的那一个错处（``min rank``）。这里把逐条的 rank 作为**整数标量**会合（与 P3 的
+    结构字符数同一条通道、同一个载荷形状），跨卡 ``min`` 后经
+    ``group_first_structure_error_rank`` 传回 :func:`compute_group_advantages`。
+
+    参与 P4 的条件就是"本条有 ``StructureError``"（含 ``correct_char == ""`` 的那四类：
+    多余参数名 / 闭合后多余内容 / 空值 / 参数名到文本末尾——惩罚只需要"错在哪"）。
+    ⛔ 不是"tags 里有 E"：值域错误的 E（工具名写错、参数值写错）不产生 ``StructureError``。
+
+    用整数上界而不是 ``None``：会合载荷是数值张量，字典/``None`` 过不了 ``all_gather``。
+    """
+    ranks: list[int] = []
+    for annotation in annotations:
+        error = annotation.structure_error
+        ranks.append(int(error.rank) if error is not None else _NO_STRUCTURE_ERROR)
+    return ranks
+
+
+def first_structure_error_chars(
+    annotations: list[AnnotationResult], *, group_first_rank: int | None = None
+) -> list[dict[int, float]] | None:
+    """P4：组内**最靠前**那个结构错处 ⇒ **只惩罚它**，其余全 0。
+
+    Args:
+        annotations: 组内各条 completion 的标注（``structure_error`` 由标注器给出）。
+        group_first_rank: 显式给定的整组最靠前 rank（★ 分卡路径：设施层跨卡 ``min`` 归约
+            后传回，见 :func:`structure_error_ranks`）。``None`` ⇒ 用本列表自己的 ``min``
+            （= 单卡整组口径，dp=1 路径的行为）。
+
+    Returns:
+        ``None`` = 本组**没有任何结构错误** ⇒ P4 不触发，调用方走既有口径（P3 + 值 ±1）。
+        否则与 ``annotations`` 对齐的列表，元素是 ``{字符下标: advantage}``：只有 rank 最小
+        的那（几）条是 ``{错处字符下标: −1.0}``，其余全为空字典（= 这条 rollout 全部不训练）。
+
+    为什么是 ``{字符: adv}`` 而不是 ``set[字符]``：错处在 ``tags`` 里是 **E**，
+    ``_token_advantage`` 对 E 也给 −1.0 —— 数值随字符一起返回，"惩罚哪些位置""给多少"
+    只有**一个**真相源，不必依赖下游对 E 的写法。
+
+    ★ 为什么是 ``−1.0`` 而不是 ``+1.0``：这个位置在**模型文本**里是模型写出来的**错字符**
+    （正确字符从未出现在序列里），token 级 advantage 只能作用在这些已生成的 token 上 ⇒
+    给正分会奖励错字符本身。详见模块 docstring 的 P4 段与 2026-11-26 11:09 · 43e1100f。
+    """
+    ranks = structure_error_ranks(annotations)
+    if not ranks:  # pragma: no cover - 调用方已保证非空
+        return None
+    known = [rank for rank in ranks if rank != _NO_STRUCTURE_ERROR]
+    if not known:
+        return None
+    first = min(known) if group_first_rank is None else int(group_first_rank)
+    kept: list[dict[int, float]] = []
+    for annotation, rank in zip(annotations, ranks, strict=True):
+        error = annotation.structure_error
+        if rank == first and error is not None:
+            kept.append({error.char_index: -1.0})
+        else:
+            kept.append({})
+    return kept
+
+
+def _token_advantage(
+    tag: CharTag, start: int, end: int, spans: list[tuple[int, int, str, float | None]]
+) -> float:
+    """既有 per-token 规则的**唯一**出处：``S→+1.0 / V→±1.0 / E→−1.0 / T·W·D→0``。
+
+    ⛔ 组级判据（P3 / P4）不在这里判：它们只决定"这个 token 是否出局"，
+    出局就由调用方覆盖成 0（见 :func:`compute_group_advantages` 第 3 段）。
+    """
+    if tag is CharTag.STRUCTURE:
+        return 1.0
+    if tag is CharTag.VALUE:
+        raw = next((r for s, e, _, r in spans if start >= s and end <= e), None)
+        if raw is None:
+            # 两种「没有字段分」的情形，都必须**没有信号**（⛔ 不臆造 ±1，
+            # 那会把"无法判对错"变成对模型的惩罚）：
+            #   a) 该字段没有 GT 可比（``gt_value_for_field`` 取不到）；
+            #   b) token 与 V span 不对齐（跨 span 边界 / 纯空白 token）。
+            return 0.0
+        return value_advantage(raw)
+    if tag is CharTag.ERROR:
+        return -1.0
+    return 0.0
+
+
+def _structure_first_value(kept: dict[int, float], start: int, end: int) -> float:
+    """P4：token 与「被判罚的错处字符」有重叠 ⇒ 取那边的 adv（−1.0），否则 0。
+
+    用**重叠**而不是"完全落在里面"：判罚的字符只有一个，真实 tokenizer 下它常与邻居
+    合在一个 token 里（如 ``"etr"``）；"完全落在里面"会让这个唯一的信号在多数 tokenizer
+    下凭空消失（整组变成全 0，"浪费 rollout"变成"浪费整组信号"）。
+    """
+    for char in range(start, end):
+        if char in kept:
+            return kept[char]
+    return 0.0
+
+
 def compute_group_advantages(
     *,
     completions: list[str],
@@ -461,6 +647,7 @@ def compute_group_advantages(
     truncated_by_max: list[bool] | None = None,
     field_mean_override: dict[str, float] | None = None,
     group_min_structure_chars: int | None = None,
+    group_first_structure_error_rank: int | None = None,
 ) -> list[list[float]]:
     """为一个 rollout group 计算 per-token advantage(ragged)。
 
@@ -484,11 +671,18 @@ def compute_group_advantages(
             ``completions`` 只是本卡切片（``G//m`` 条），本卡 ``min`` ≥ 整组 ``min`` ⇒
             会把「本卡都写对、别的卡写短了」的结构位置也置 0（过度 mask，dp=1 与 dp=4
             读数不可比）。取值出处见 :func:`group_structure_char_counts`。
+        group_first_structure_error_rank: P4 的"整组最靠前结构错处"的 ``rank``
+            （见 :func:`structure_error_ranks`）。``None`` ⇒ 用本列表自己的 ``min``
+            （dp=1 路径 = 整组，逐位不变）；★ **``native`` 在 ``dp>1`` 时必须传整组的值**，
+            理由与 P3 的 ``k`` 同构：本卡切片的 ``min`` ≥ 整组 ``min`` ⇒ 会把「别的卡上更靠前
+            的那个错处」错判成不存在，从而训练了本不应该训练的位置。
 
     Returns:
         ragged per-token advantage,与每条 completion 的生成 token 数对齐:
         ``S→+1.0 / V→±1.0（值对 +1、值错 −1）/ T·W·D→0 / E→−1.0``；
         **组内全对的结构位置 → 0**（P3，见 :func:`all_correct_structure_chars`）。
+        ★ 组内有结构错误时，只惩罚最靠前那一个错处（``−1.0``），其余全 0（P4，
+        见 :func:`first_structure_error_chars`）——此时 P3 与值规则都不产生非零值。
     """
     if format_type not in ("tool_call", "json"):
         raise ValueError(f"format_type must be 'tool_call' or 'json', got {format_type!r}")
@@ -511,13 +705,22 @@ def compute_group_advantages(
         for text, tags, ann in zip(completions, tags_list, annotations, strict=True)
     ]
 
-    # ---- 1b. 组内全对的结构位置 → 该位置的 token 不进梯度（P3）----
+    # ---- 1b. 组级判据：这组「训练什么」——P4 与 P3 的**唯一**出口 ----
+    # 两者判据不同、动作同构：都是"先决定哪些字符出局，再按 per-token 规则给 adv"。
+    #   P4（结构有错）：只惩罚最靠前那一个错处（−1.0），其余全部 0；
+    #   P3（结构全对）：组内全对的结构位置出局（0），其余按既有规则。
+    # ⛔ 结构不稳时值不学：P4 触发后 P3 与值规则都只是被 0 覆盖（不算两套逻辑）。
+    structure_first = first_structure_error_chars(
+        annotations, group_first_rank=group_first_structure_error_rank
+    )
     # 见 :func:`all_correct_structure_chars`：k = 组内各条 S 字符数的最小值，前 k 个 S 字符
     # 组内每条都写对，这些位置**没有可学的信号**（永远 +1.0 的常数偏置），adv 置 0。
     # ★ 分卡路径（dp>1）的 k 由设施层跨卡 min 归约后传入（本卡切片只持 G//m 条）；
     #   None ⇒ 本组（= 整组）本地 min，dp=1 路径逐位不变。
-    group_correct_chars = all_correct_structure_chars(
-        tags_list, min_structure_chars=group_min_structure_chars
+    group_correct_chars = (
+        None
+        if structure_first is not None
+        else all_correct_structure_chars(tags_list, min_structure_chars=group_min_structure_chars)
     )
 
     # ---- 2. 字段级 raw:每条 completion 的 V span → 字段分 ----
@@ -528,22 +731,34 @@ def compute_group_advantages(
     #   0.0 就会凭空给一批"无法判对错"的 token 打 −1（实测踩到：J01/J02… 等 JSON 数组元素
     #   用例——它们的 V span 没有字段名，GT 取不到）。
     group_spans: list[list[tuple[int, int, str, float | None]]] = []
-    for text, tags, ann in zip(completions, tags_list, annotations, strict=True):
+    # ★ 值 span 用**标注器原始 tags**（``ann.tags`` = 上一步的 ``tags_list`` 之前那份）：
+    #   末尾 EOS 的 E 只说明"这里该结束却没结束"，不改变该字符的值归属（见 value_spans）。
+    #   ⛔ 改用 ``tags_list``（tail 后的 tags）会让值 span 少掉末字符 ⇒ 值写对也判错
+    #   ⇒ 整个值字段从 +1.0 翻成 −1.0。
+    for text, ann in zip(completions, annotations, strict=True):
         spans: list[tuple[int, int, str, float | None]] = []
-        for s, e, f in value_spans(text, tags, ann.fields):
+        for s, e, f in value_spans(text, ann.tags, ann.fields):
             gt = gt_value_for_field(targets, f)
             raw = field_score(text[s:e], gt, numeric_tolerance) if gt is not None else None
             spans.append((s, e, f, raw))
         group_spans.append(spans)
 
-    # ---- 3. per-token adv（★ 值 token 逐条闭合；结构 token 只看组内全对，见 1b）----
+    # ---- 3. per-token adv（★ 值 token 逐条闭合；组级判据见 1b）----
     # P2（2026-11-18）：值 token 的旧式 ``raw − μ_f`` 已删除。``μ_f`` 是组内均值，属 GRPO 的
     # 组内比较：全对组 μ=1 ⇒ 正确 token 优势 0；全错组 μ=0 ⇒ 错误 token 优势 0（真实数据里
     # 32 组全错、0 组全对 ⇒ 值 token 一律没信号）。现在每个值 token 只看它自己对不对
     # ⇒ ``raw == 1.0`` 为 +1.0、否则 −1.0（:func:`value_advantage`）。
     advantages: list[list[float]] = []
-    for text, ann, labels, spans, prefix_chars in zip(
-        completions, annotations, token_labels, group_spans, group_correct_chars, strict=True
+    # 组级判据未触发时用等长的 ``None`` 占位（保持 zip 严格对齐、逐条不需要分支）。
+    no_prefix: list[set[int] | None] = [None] * len(completions)
+    no_first: list[dict[int, float] | None] = [None] * len(completions)
+    for text, labels, spans, prefix_chars, first_chars in zip(
+        completions,
+        token_labels,
+        group_spans,
+        group_correct_chars or no_prefix,
+        structure_first or no_first,
+        strict=True,
     ):
         enc = tokenizer(text, return_offsets_mapping=True)
         offsets = enc.get("offset_mapping")  # type: ignore[attr-defined]
@@ -551,33 +766,22 @@ def compute_group_advantages(
             raise ValueError("tokenizer must return offset_mapping (return_offsets_mapping=True)")
         adv: list[float] = []
         for label in labels:
-            tag = label.tag
             start, end = offsets[label.token_index]
-            if tag == CharTag.STRUCTURE:
+            # ★ 唯一的 adv 赋值点：先取 per-token 规则（S/V/E/T/W/D），再由**组级判据**
+            #   决定这个 token 是否出局。P4 与 P3 都在这里生效 ⇒ 没有第二套循环。
+            value = _token_advantage(label.tag, start, end, spans)
+            if first_chars is not None:
+                # P4：只惩罚最靠前那个错处（其余全部出局）。错处字符给 −1.0
+                # （= 压制模型在这里写出的那个错字符），由 ``first_chars`` 随字符一起携带
+                # （见 first_structure_error_chars）。
+                value = _structure_first_value(first_chars, start, end)
+            elif prefix_chars is not None and label.tag is CharTag.STRUCTURE:
                 # P3：组内全对的结构位置置 0（不进梯度）。只有 token 覆盖的字符**全部**
                 # 落在全对前缀内才算；跨出前缀的 token 后半段不在「全对」范围内，按原规则
                 # 给 +1.0（少 mask 一个 token 是保守方向，绝不反过来多 mask）。
                 if all(char in prefix_chars for char in range(start, end)):
-                    adv.append(0.0)
-                else:
-                    adv.append(1.0)
-            elif tag == CharTag.VALUE:
-                raw = next(
-                    (r for s, e, _, r in spans if start >= s and end <= e),
-                    None,
-                )
-                if raw is None:
-                    # 两种「没有字段分」的情形，都必须**没有信号**（⛔ 不臆造 ±1，
-                    # 那会把"无法判对错"变成对模型的惩罚）：
-                    #   a) 该字段没有 GT 可比（``gt_value_for_field`` 取不到）；
-                    #   b) token 与 V span 不对齐（跨 span 边界 / 纯空白 token）。
-                    adv.append(0.0)
-                else:
-                    adv.append(value_advantage(raw))
-            elif tag == CharTag.ERROR:
-                adv.append(-1.0)
-            else:
-                adv.append(0.0)
+                    value = 0.0
+            adv.append(value)
         advantages.append(adv)
     return advantages
 

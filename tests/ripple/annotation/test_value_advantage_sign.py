@@ -225,19 +225,20 @@ def test_structure_error_and_waste_tags_keep_their_old_values():
 
     组里带一条 STRUCTURELESS 同伴：公共结构前缀为空 ⇒ 这里的 S 位置不是「组内全对」，
     才测得到 S→+1.0 本身（P3 自己由 ``test_group_structure_mask.py`` 验证）。
+
+    ⚠ 必须用**不产生 ``StructureError``** 的错误形态，否则 P4（"结构有错 ⇒ 只训最靠前那
+    一个错处、其余全 0"）会把整组盖掉。自 2026-11-26 的收尾裁定起，``correct_char == ""``
+    的那几类（多余参数名 / 闭合后多余内容 / 空值 / 参数名到末尾）**也会触发** P4，
+    所以这里改用**值域**错误：``angle_deg`` 的 GT 是数字、模型写 ``abc``（T12）⇒
+    值首字符 E、其后 D，且这是"选错"不是"写错" ⇒ 不触发 P4，S / E 按既有口径取值。
     """
-    # 拼错闭合标签 ⇒ 前缀 S(+1)、错字符 E(−1)、其后 D(0)
-    typo = (
-        "<tool_call>\n<function=robot_atomic_control>\n<parameter=action_type>\n"
-        "逆时针旋转\n</parametr>\n<parameter=angle_deg>\n16.9\n</parameter>\n"
-        "</function>\n</tool_call>"
-    )
-    row = _advantages([typo, typo, STRUCTURELESS])[0]
+    # 值类型错（GT 数字 / 模型非数字）⇒ 前缀 S(+1)、值首字符 E(−1)、其后 D(0)
+    bad_value = ROBOT.format(GOOD_ACTION, "abc")
+    row = _advantages([bad_value, bad_value, STRUCTURELESS])[0]
 
     assert row[0] == 1.0, "结构 token 仍是 +1.0"
-    error_pos = typo.find("</parametr>") + "</paramet".__len__()  # 首个不匹配字符
-    assert typo[error_pos] == "r"
-    assert row[error_pos] == -1.0, "E 仍是 −1.0"
+    error_pos = bad_value.index("abc")
+    assert row[error_pos] == -1.0, "值域 E 仍是 −1.0"
     assert all(value == 0.0 for value in row[error_pos + 1 :]), "E 之后仍是 D=0.0"
 
 

@@ -62,12 +62,57 @@ S 字符的 advantage 置 0）会伸进工具名内部，把**写对的工具名
 之外任何读数都不变。
 
 ⛔ 工具名前后的格式符（``<function=`` / ``>``）仍是结构 S——它们是语法，不是选择。
+
+## ★★ P4（2026-11-24）：标注器同时给出「首个**结构**错误 + GT 在那里的正确写法」
+
+负责人裁定（唯一判据）：
+
+    「如果一组 rollout 里面，存在一个结构错误，那么只有这一个错误结构的正确版本 token
+    进入训练，其它全扔。因为如果连结构都不稳定，别的我觉得也没必要学了。」
+    「就是最靠前的那一个训练，其它所有 token 都不训练了。」
+
+⚠ 2026-11-26 11:09（43e1100f）把落地方式定为「(b) 错处给 −1.0」：**惩罚模型在错处写出的
+那个字符**（正确字符从未出现在序列里，给正分等于强化错字符）。本文件的职责不变——把
+"错在哪"和"GT 在那里本来写什么"从标注现场带出来；何值、几时触发由 ``advantages`` 决定。
+
+判据的输入有两件东西，``tags`` 里都**没有**：
+
+1. **这个 E 是「写错」还是「选错」** —— 工具名写错的 E（名字比 GT 短，模型在"名字该继续"
+   处写了 ``>``）属**值**域（选错），⛔ 不触发 P4；只有结构域的 E 触发。
+2. **错在哪、GT 在该位置应出现的那一个字符** —— 它只在这个文件里**临时**存在
+   （``expected`` 参数、``>`` 常量），下游无从复原。
+
+所以 :class:`_Annotator` 把首个**结构**错误按站点显式记进 ``StructureError``
+（``rank`` / ``char_index`` / ``correct_char``），由 :func:`annotate_tool_call` 的三元组
+返回。站点 → ``correct_char`` 的口径（每一处的理由都写在各 ``record_structure_error`` 的
+注释里）：
+
+| 站点 | ``correct_char`` | 为什么 |
+|---|---|---|
+| 各标签逐字符比对失败（``match_expected``：``<function=`` / ``<parameter=NAME>`` /
+``</parameter>`` / ``</function>`` / ``</tool_call>``） | 该位置的期望字符 | 抄写错误 |
+| 名字后缺 ``>``（名字段含 ``<``，或同行无 ``>``） | ``>`` | 名字写对了、只是没闭合 |
+| 参数名后缺 ``>``（残缺标签） | ``>`` | 同上 |
+| 参数名不在 GT 集合（多余参数） | ``""`` | GT 在这里没有对照写法（该参数不存在） |
+| 空参数值 | ``""`` | 正确写法是**参数值**（值域），不是结构字符 |
+| ``</tool_call>`` 之后还有内容 | ``""`` | 正确做法是什么都别写 |
+| 参数名到文本末尾（无字符可标） | ``""`` | ``>`` 在文本里没有落点 |
+
+★ 上表 ``correct_char == ""`` 的四类**同样触发 P4**（2026-11-26 11:09 · 43e1100f
+「按照标注来处理」）：错处给 ``−1.0`` 之后只需要"错在哪"，不再需要 GT 的正确写法。
+``correct_char`` 因此**只是记录**，不参与任何判定（见 ``StructureError``）。
+
+⛔ 不记的两处：**工具名写错**（含"名字比 GT 短"）—— 工具名是值；**值类型错**（T12，
+GT 是数字而模型的不是）—— 参数值写错也是值。
+⛔ ``rank`` 用 S 计数（= 错误前已写对的 GT 结构字符数）当跨 rollout 坐标，与 P3 的 ``k``
+同一坐标系、同一近似（参数无序匹配）。
 """
 
 from dataclasses import dataclass
 from typing import Any
 
 from graspo.ripple.annotation.char_tag import CharTag
+from graspo.ripple.annotation.labeler import StructureError
 from graspo.ripple.parsing.qwen_tool_parser import (
     FUNCTION_CLOSE,
     FUNCTION_OPEN,
@@ -162,6 +207,24 @@ class _Annotator:
         self.n = len(text)
         self.tags: list[CharTag] = [CharTag.WASTE] * self.n
         self.fields: list[str | None] = [None] * self.n
+        #: P4 的载荷：**首个结构（写错）错误** + GT 在该处的正确字符（见 ``StructureError``）。
+        #: ⛔ 值域错误（工具名写错）不写这里——工具名是「选错」，不是「写错」。
+        self.structure_error: StructureError | None = None
+
+    def record_structure_error(self, idx: int, correct_char: str) -> None:
+        """记录首个结构错误（只记第一个：标注器遇到首错就截断，之后不再有结构判定）。
+
+        :param idx: 错误字符的下标（本条 completion 的坐标系）
+        :param correct_char: GT 在该位置应出现的**那一个**字符；``""`` = GT 在此处没有
+            对照写法（见 ``StructureError.correct_char``）
+        """
+        if self.structure_error is not None:
+            return
+        self.structure_error = StructureError(
+            rank=sum(1 for tag in self.tags[:idx] if tag is CharTag.STRUCTURE),
+            char_index=idx,
+            correct_char=correct_char,
+        )
 
     def mark(self, start: int, end: int, tag: CharTag, consume_newline: bool = True) -> int:
         """标 [start, end) 为 tag；STRUCTURE 且 end 后紧跟换行时把换行一并标 S。"""
@@ -183,12 +246,16 @@ class _Annotator:
         expected: str,
         *,
         consume_newline: bool = True,
+        structure: bool = True,
     ) -> tuple[bool, int]:
         """从 pos 起（跳过空白）逐字符比对期望 mark。
 
         :param pos: 当前推进位置
         :param expected: 期望 mark 字符串（如 ``<function=example_tool>``）
         :param consume_newline: 匹配成功后是否吞并紧随换行（think 闭合为 False）
+        :param structure: 本 mark 是否属于**结构**域（写错）。``True`` ⇒ 首个不匹配字符
+            记入 :attr:`structure_error`（P4 的输入，「GT 正确写法」= 该位置的期望字符）；
+            ``False`` ⇒ 只标 E、不记（用于**工具名**这类值域字符：那是"选错"，不是"写错"）。
         :return: (matched, new_pos)。matched=False 时已标 E 并截断（或文本提前结束
             结构不完整——此时不标 E，全 S，返回 (True, n) 终止语义由调用方处理）
         """
@@ -203,6 +270,8 @@ class _Annotator:
                 # 首个不匹配字符 → E，其后 D
                 self.tags[idx] = CharTag.ERROR
                 self.drop_from(idx + 1)
+                if structure:
+                    self.record_structure_error(idx, ec)
                 return False, idx
             self.tags[idx] = CharTag.STRUCTURE
         # 匹配成功：吞并紧随换行
@@ -238,6 +307,7 @@ class _Annotator:
             if self.text[idx] != expected_char:
                 self.tags[idx] = CharTag.ERROR
                 self.drop_from(idx + 1)
+                self.record_structure_error(idx, expected_char)  # 写错 `<function=` = 结构
                 return False, idx
             self.tags[idx] = CharTag.STRUCTURE
         name_start = first + len(_FUNCTION_MARK)
@@ -246,7 +316,10 @@ class _Annotator:
         name_end = _line_local_gt(self.text, name_start, self.n)
         if gt_name is None or name_end < 0:
             # 无 GT 名 / 名字段无法界定 ⇒ 退回改前的逐字符比对（含结构不完整语义）
-            return self.match_expected(name_start, f"{gt_name}>" if gt_name else "?>")
+            if gt_name is None:
+                # 连 GT 名都没有 ⇒ 没有「正确写法」可比 ⇒ 不记结构错误（P4 不触发）
+                return self.match_expected(name_start, "?>", structure=False)
+            return self.match_name_then_close(name_start, gt_name)
 
         model_name = self.text[name_start:name_end]
         if model_name == gt_name:
@@ -269,7 +342,7 @@ class _Annotator:
             # 而名字本身可能写对了 ⇒ 正确 token 吃负分，正是 P1 要避免的误伤。
             # 顺序上先比 ``model_name == gt_name``：GT 名字自身含 ``<``（极端情况）时仍按
             # 「名字写对」处理，不被这条判据误伤。
-            return self.match_expected(name_start, f"{gt_name}>")
+            return self.match_name_then_close(name_start, gt_name)
         else:
             common = _common_prefix_length(model_name, gt_name)
             for i in range(name_start, name_start + common):
@@ -281,11 +354,48 @@ class _Annotator:
                     self.fields[i] = TOOL_NAME_FIELD
                 self.drop_from(name_end)
             else:
-                # 名字比 GT 短：模型在"名字该继续"处写了 '>'（残缺名字）⇒ E 于该处 + drop
+                # 名字比 GT 短：模型在"名字该继续"处写了 '>'（残缺名字）⇒ E 于该处 + drop。
+                # ⛔ 不记 structure_error（P4）：残缺工具名是**选错**（工具名 = 值），不是写错；
+                #   GT 在该位置的正确写法是一个**名字字符**，属值域。
                 self.tags[name_end] = CharTag.ERROR
                 self.drop_from(name_end + 1)
             return False, name_end
         # 3. 匹配成功：吞并紧随换行（与 ``match_expected`` 的既有行为一致）
+        if end < self.n and self.text[end] == "\n":
+            self.tags[end] = CharTag.STRUCTURE
+            end += 1
+        return True, end
+
+    def match_name_then_close(self, pos: int, gt_name: str) -> tuple[bool, int]:
+        """逐字符比对 ``GT_NAME>``（名字在前、``>`` 在后），**名字与 ``>`` 分开判**。
+
+        改前是 ``match_expected(pos, f"{gt_name}>")`` 一次性比完 ⇒ 名字写错与缺 ``>``
+        都落在同一个 E 上，下游无法区分「选错（名字）」与「写错（缺 ``>``）」。P4 只认后者，
+        所以这里拆成两步：
+
+        - 名字段：``structure=False`` ⇒ E 仍是 E（−1.0 不变），但**不记** structure_error；
+        - ``>``：``structure=True`` ⇒ 缺 ``>`` 记入 structure_error，GT 正确写法 = ``>``。
+
+        ⛔ 行为等价性：``>`` **不跳过空白**（与改前的连续逐字符比对同一严格度——名字后
+        紧跟空格再 ``>`` 在改前也是 E），换行吞并位置也在 ``>`` 之后，与改前一致。
+        """
+        ok, pos = self.match_expected(pos, gt_name, consume_newline=False, structure=False)
+        if not ok:
+            return False, pos
+        return self.match_name_close(pos)
+
+    def match_name_close(self, pos: int) -> tuple[bool, int]:
+        """``<function=NAME`` 之后应出现的 ``>``（结构域，P4 认这个错）。"""
+        if pos >= self.n:
+            # 文本在名字后结束：结构不完整（无 E，与 ``match_expected`` 同语义）
+            return True, self.n
+        if self.text[pos] != ">":
+            self.tags[pos] = CharTag.ERROR
+            self.drop_from(pos + 1)
+            self.record_structure_error(pos, ">")
+            return False, pos
+        self.tags[pos] = CharTag.STRUCTURE
+        end = pos + 1
         if end < self.n and self.text[end] == "\n":
             self.tags[end] = CharTag.STRUCTURE
             end += 1
@@ -353,10 +463,12 @@ def annotate_tool_call(
     text: str,
     targets: list[dict[str, Any]],
     check_think: bool = False,
-) -> tuple[list[CharTag], list[str | None]]:
+) -> tuple[list[CharTag], list[str | None], StructureError | None]:
     """对 tool call 格式 completion 做逐字符标注。
 
-    :return: ``(tags, fields)``，两列表长度均 == len(text)
+    :return: ``(tags, fields, structure_error)``：两个列表长度均 == len(text)；
+        ``structure_error`` 是本条**首个结构（写错）错误**的落点及其"GT 正确写法"
+        （P4 的输入，见模块 docstring 的 P4 段），``None`` = 本条没有结构错误。
     """
     a = _Annotator(text)
     n = a.n
@@ -382,7 +494,7 @@ def annotate_tool_call(
     open_pos = text.find(_OPEN_TAG, pos)
     if open_pos < 0:
         # 无结构 → 全部 WASTE（纯乱码 / 前导文本）
-        return a.tags, a.fields
+        return a.tags, a.fields, a.structure_error
     a.mark(open_pos, open_pos + _OPEN_TAG_LEN, CharTag.STRUCTURE)
     pos = open_pos + _OPEN_TAG_LEN
     if pos < n and text[pos] == "\n":
@@ -397,7 +509,7 @@ def annotate_tool_call(
     # 3.1 <function=NAME>：NAME 是**可评分字段**（P1，见模块 docstring）
     ok, pos = a.match_function_name(pos, fn_name)
     if not ok:
-        return a.tags, a.fields
+        return a.tags, a.fields, a.structure_error
 
     # 3.2 参数循环：<parameter=NAME> value </parameter>（切块 → 核对，v3.2）
     # 参数匹配为**无序集合**（tool call 参数顺序无关，T16 顺序颠倒不标 E）；
@@ -427,11 +539,15 @@ def annotate_tool_call(
             if e_pos < n:
                 a.tags[e_pos] = CharTag.ERROR
                 a.drop_from(e_pos + 1)
+                a.record_structure_error(e_pos, ">")  # 缺 `>` = 写错（GT 正确写法 = `>`）
             else:
-                # 参数名到文本末尾（无后续字符可标）→ 标签首字符兜底
+                # 参数名到文本末尾（无后续字符可标）→ 标签首字符兜底。
+                # GT 的"正确写法"（那个 `>`）在文本里**没有落点** ⇒ correct_char 记 ``""``。
+                # ⚠ 这只是记录，不挡 P4：本条照样触发（惩罚的是兜底标出的这个错处字符）。
                 a.tags[first] = CharTag.ERROR
                 a.drop_from(first + 1)
-            return a.tags, a.fields
+                a.record_structure_error(first, "")
+            return a.tags, a.fields, a.structure_error
         param_name = text[name_start : chunk.name_end]
         if param_set and param_name not in param_set:
             # 多余/未知参数块（v3.0 语义，2026-08-07 用户裁定）：
@@ -441,12 +557,15 @@ def annotate_tool_call(
             if name_start < n:
                 a.tags[name_start] = CharTag.ERROR
                 a.drop_from(name_start + 1)
-            return a.tags, a.fields
+                # 参数名拼错 = 写错（结构域），但 GT 在这个位置**没有**对照写法
+                # （这个参数名 GT 里根本不存在）⇒ correct_char 记 ``""``（仅记录，不挡 P4）。
+                a.record_structure_error(name_start, "")
+            return a.tags, a.fields, a.structure_error
         p_mark = f"{_PARAMETER_MARK}{param_name}>"
         # 参数开标签逐字符比对（不吞并后随换行——值前空白是格式自由区）
         ok, pos = a.match_expected(pos, p_mark, consume_newline=False)
         if not ok:
-            return a.tags, a.fields
+            return a.tags, a.fields, a.structure_error
         seen_params.add(param_name)
 
         # value span：<parameter=NAME> 后跳过空白到值。
@@ -474,7 +593,11 @@ def annotate_tool_call(
             e_pos = v_start - 1 if v_start > pos else pos
             a.tags[e_pos] = CharTag.ERROR
             a.drop_from(e_pos + 1)
-            return a.tags, a.fields
+            # 空值 = 格式错误（结构域），但 GT 在该位置的"正确写法"是**一个参数值**
+            # （值域字符）⇒ correct_char 记 ``""``（仅记录，不挡 P4：惩罚的是"少写了一个值"
+            # 这个格式事实，落点就是这里标出的空白字符）。
+            a.record_structure_error(e_pos, "")
+            return a.tags, a.fields, a.structure_error
         if v_end > v_start:
             # 值类型校验：GT 是数字但模型值不是 → E（T12）
             if (
@@ -487,7 +610,9 @@ def annotate_tool_call(
                 except ValueError:
                     a.tags[v_start] = CharTag.ERROR
                     a.drop_from(v_start + 1)
-                    return a.tags, a.fields
+                    # ⛔ 不记 structure_error：这是**参数值**写错（值域，选错），
+                    #   按负责人「写错 = 结构 / 选错 = 值」的划分不触发 P4。
+                    return a.tags, a.fields, a.structure_error
             pos = a.mark(v_start, v_end, CharTag.VALUE)
             if param_name is not None:
                 for i in range(v_start, v_end):
@@ -498,7 +623,7 @@ def annotate_tool_call(
             a.tags[i] = CharTag.WASTE
         ok, pos = a.match_expected(tail, _PARAMETER_CLOSE)
         if not ok:
-            return a.tags, a.fields
+            return a.tags, a.fields, a.structure_error
 
     # 3.3 缺失检测：GT 参数未全部出现 → 期望此处是缺失参数 <parameter=NAME>，
     # 与模型实际输出（通常是 </function>）逐字符比对 → 分叉点 E（T06）
@@ -507,15 +632,15 @@ def annotate_tool_call(
         p_mark = f"{_PARAMETER_MARK}{missing[0]}>"
         ok, pos = a.match_expected(pos, p_mark)
         if not ok:
-            return a.tags, a.fields
+            return a.tags, a.fields, a.structure_error
 
     # 3.4 闭合：</function> </tool_call>
     ok, pos = a.match_expected(pos, _FUNCTION_CLOSE)
     if not ok:
-        return a.tags, a.fields
+        return a.tags, a.fields, a.structure_error
     ok, pos = a.match_expected(pos, _TOOL_CALL_CLOSE, consume_newline=False)
     if not ok:
-        return a.tags, a.fields
+        return a.tags, a.fields, a.structure_error
 
     # 3.5 闭合后多余内容检测（v5.0，用户裁定 2026-08-08——取代 v3.0 T33 紧邻检测）：
     # "</tool_call>" 之后第一个字符（含换行符）直接 E，其后全 D——一刀切。
@@ -527,4 +652,7 @@ def annotate_tool_call(
     if pos < n:
         a.tags[pos] = CharTag.ERROR
         a.drop_from(pos + 1)
-    return a.tags, a.fields
+        # 闭合之后的多余内容 = 写错（结构域），但 GT 在这里**没有**对照写法
+        # （正确做法是"什么都别写"）⇒ correct_char 记 ``""``（仅记录，不挡 P4）。
+        a.record_structure_error(pos, "")
+    return a.tags, a.fields, a.structure_error

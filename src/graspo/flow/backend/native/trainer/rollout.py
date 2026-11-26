@@ -25,6 +25,7 @@ from graspo.ripple.annotation.advantages import (
     field_means,
     group_field_stats,
     group_structure_char_counts,
+    structure_error_ranks,
 )
 from graspo.ripple.annotation.labeler import AnnotationInput, annotate
 from graspo.ripple.buffer import Experience
@@ -261,6 +262,7 @@ class RolloutMixin:
         field_stats: list[dict[str, tuple[float, int]]] | None = None
         field_names: list[str] = []
         group_min_structure_chars: list[int] | None = None
+        group_first_structure_error_rank: list[int] | None = None
         if sharded:
             # ``μ_f`` 是组内**唯一**的跨条耦合量（`report.md` §4-③）⇒ 决策前把各卡切片的
             # `(Σraw, n)` 合并成整组统计，`_finalize_sample` 再把整组 μ 注入
@@ -311,6 +313,30 @@ class RolloutMixin:
             )
             group_min_structure_chars = [
                 int(whole.min().item()) for whole in whole_structure_counts
+            ]
+            # ★ P4 的"最靠前结构错处"同样是**整组**量（`ripple` 的
+            #   `first_structure_error_chars`）：本卡切片只有 ``G//m`` 条 ⇒ 本卡 min ≥ 整组
+            #   min，直接用会把"别的卡上更靠前的那个错处"当成不存在（训练了本不该训练的
+            #   位置 ⇒ dp=1 与 dp≥2 读数不可比）。同 P3：逐条 rank 是**整数标量**，走既有
+            #   gather 通道会合后取整组 min，回传
+            #   `compute_group_advantages(group_first_structure_error_rank=...)`。
+            #   ⛔ 本层不判"哪个错误算结构错误"：那是算法层语义
+            #   （`structure_error_ranks`），重写即双真相源。
+            whole_error_ranks = gather_rollout_values(
+                self.runtime,
+                [
+                    torch.tensor(
+                        structure_error_ranks(list(entry["annotations"])),
+                        dtype=torch.float64,
+                    )
+                    for entry in local
+                ],
+                cutoff=cutoff,
+                rollouts_per_rank=rpr,
+                what="结构错误 rank（P4 的最靠前）",
+            )
+            group_first_structure_error_rank = [
+                int(whole.min().item()) for whole in whole_error_ranks
             ]
 
         records: list[AttemptRecord] = []
@@ -412,6 +438,13 @@ class RolloutMixin:
                     "group_min_structure_chars": (
                         group_min_structure_chars[index]
                         if group_min_structure_chars is not None
+                        else None
+                    ),
+                    # ★ P4 的"整组最靠前结构错处 rank"；未分卡（dp=1）时为 None ⇒
+                    #   算法层走本地 min，逐位不变。
+                    "group_first_structure_error_rank": (
+                        group_first_structure_error_rank[index]
+                        if group_first_structure_error_rank is not None
                         else None
                     ),
                     "annotations": entry["annotations"],
@@ -700,6 +733,9 @@ class RolloutMixin:
         #   本卡切片只有 `G//m` 条 ⇒ 本卡 min ≥ 整组 min ⇒ 会把「本卡都写对、别的卡写短了」
         #   的结构位置也置 0（过度 mask，dp=1 与 dp≥2 读数不可比）。
         #   `None`（未分卡 / dp=1）⇒ 算法层用本地 min，**逐位不变**。
+        group_first_structure_error_rank = (
+            shard.get("group_first_structure_error_rank") if shard is not None else None
+        )
         group_min_structure_chars = (
             shard.get("group_min_structure_chars") if shard is not None else None
         )
@@ -713,6 +749,7 @@ class RolloutMixin:
             truncated_by_max=truncated_by_max,
             field_mean_override=field_mean_override,
             group_min_structure_chars=group_min_structure_chars,
+            group_first_structure_error_rank=group_first_structure_error_rank,
         )
         advantages = compute_ripple_advantages(
             ragged_advantages,

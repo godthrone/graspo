@@ -160,10 +160,16 @@ _BROKEN_TOOL_CALL = (
 
 
 def test_broken_completion_has_error_token():
-    """拼写错误的 completion：首个不匹配点标 E（adv=-1.0），后续截断为 D（adv=0）。
+    """缺一个参数块的 completion：E 定位在「应出现 ``<parameter=angle_deg>``」处。
 
     P2（2026-11-18）口径变更：值 token 的错误现在也是 −1.0，所以**不能**再用
     "第一个 −1.0 就是 E"来定位错误点——必须按字符标注（``CharTag.ERROR``）定位。
+
+    ★ P4（2026-11-24，负责人裁定「一组里存在结构错误 ⇒ 只训练最靠前那一个错处的正确
+    写法，其它全扔」）：缺参数块是**结构错误**（GT 正确写法 = 该参数名首字符）
+    ⇒ 整条只剩错处一个非零值；其余 token 全被 0 覆盖。
+    ★ 2026-11-26（43e1100f 裁定「(b) 错处给 −1.0」）：那个非零值是 ``−1.0`` ——
+    错处上模型写的是**错字符**，给正分等于奖励错字。
     """
     adv = _compute_advantages([_BROKEN_TOOL_CALL], _PERFECT_TARGETS)
     tags = _annotate_completion(_BROKEN_TOOL_CALL, _PERFECT_TARGETS).tags
@@ -172,10 +178,9 @@ def test_broken_completion_has_error_token():
     error_positions = [index for index, tag in enumerate(tags) if tag == CharTag.ERROR]
     assert error_positions, "构造前提：该 completion 必须有 E 定位"
     error_pos = error_positions[0]
-    assert adv[0][error_pos] == -1.0, f"E 处必须是 −1.0，实测 {adv[0][error_pos]}"
-    # E 之后的所有 token 应为 D（adv=0）——这是「第一个错误之后扔掉」的机核
-    for index in range(error_pos + 1, len(adv[0])):
-        assert adv[0][index] == 0.0, f"E 之后的 token@{index} 应为 D(0)，实测 {adv[0][index]}"
+    assert adv[0][error_pos] == -1.0, f"错处必须 −1.0（惩罚错字符），实测 {adv[0][error_pos]}"
+    nonzero = [(index, value) for index, value in enumerate(adv[0]) if value != 0.0]
+    assert nonzero == [(error_pos, -1.0)], f"P4：除错处外全部 0，实测非零 {nonzero}"
 
 
 # ── 值 token 只看自己对不对（P2：μ_f 已删）───────────────────────────────────

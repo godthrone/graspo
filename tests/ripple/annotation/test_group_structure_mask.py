@@ -106,28 +106,34 @@ def _annotate(completion: str):
 def test_common_prefix_masks_only_group_wide_correct_structure() -> None:
     """前缀按**组内最短**的那条截断：前缀内 S→0，前缀外 S 仍 +1.0，E 仍 −1.0。
 
-    组：A 结构全对；B 在 ``</parameter>`` 写成 ``</parametr>``（首个不匹配字符标 E、
-    其后全 D）。B 的 S 字符只到 E 之前 ⇒ 组内公共前缀 = B 的 S 长度 ⇒ A 上超出该处的
-    结构 token 保持 +1.0（那里 A 写对但 B 没走到，不构成「组内全对」）。
+    组：A 结构全对；B **半截**（写到 ``<parameter=action_type>`` 就结束，缺值/缺闭合）。
+    B 的结构字符只到截断处 ⇒ 组内公共前缀 = B 的 S 字符数 ⇒ A 上超出该处的结构 token
+    保持 +1.0（那里 A 写对但 B 没走到，不构成「组内全对」）。
+
+    ⚠ 为什么同伴换成"半截"而不是"拼错"（P4，2026-11-24）：拼错闭合标签是**结构错误**，
+    会触发"只训练最靠前那一个错处、其余全 0"，把本用例要钉的 P3 形态整个盖掉。
+    半截**没有 ``StructureError``**（末尾 EOS 的 E 是**事后**打在 tags 上的，标注层没有
+    记错）⇒ P4 不触发，P3 照常生效——这正是 P3 与 P4 并存的边界。
     """
     good = ROBOT.format("逆时针旋转", "16.9")
-    typo = good.replace("</parameter>", "</parametr>", 1)
-    error_position = typo.find("</parametr>") + len("</paramet")
-    assert typo[error_position] == "r", "构造前提：首个不匹配字符是 r"
-    annotations = [_annotate(good), _annotate(typo)]
+    short = "<tool_call>\n<function=robot_atomic_control>\n<parameter=action_type>"
+    assert good.startswith(short)
+    annotations = [_annotate(good), _annotate(short)]
+    assert annotations[1].structure_error is None, "构造前提：半截没有 StructureError"
+    assert annotations[0].structure_error is None
 
     advice = compute_group_advantages(
-        completions=[good, typo],
+        completions=[good, short],
         annotations=annotations,
         targets=TARGETS,
         tokenizer=FakeTokenizer(),
         format_type="tool_call",
     )
-    # 独立算出「组内全对的结构字符」：typo 的 S 字符恰好就是两条共享的正确前缀
-    # （标注器从首个不匹配字符起整段 drop），good 在同一前缀上的 S 字符下标与之相同。
+    # 独立算出「组内全对的结构字符」：short 的 S 字符恰好就是两条共享的正确前缀
+    # （标注器从首个不匹配字符起整段 drop；半截那条在截断处收尾）。
     tags_good = apply_tail_eos(good, annotations[0].tags, "tool_call")
-    tags_typo = apply_tail_eos(typo, annotations[1].tags, "tool_call")
-    common = [i for i, tag in enumerate(tags_typo) if tag is CharTag.STRUCTURE]
+    tags_short = apply_tail_eos(short, annotations[1].tags, "tool_call")
+    common = [i for i, tag in enumerate(tags_short) if tag is CharTag.STRUCTURE]
     beyond = [i for i, tag in enumerate(tags_good) if tag is CharTag.STRUCTURE and i not in common]
     assert common and beyond, "构造前提：两条既有公共前缀，good 也有超出公共前缀的结构字符"
 
@@ -135,9 +141,12 @@ def test_common_prefix_masks_only_group_wide_correct_structure() -> None:
     assert [advice[0][i] for i in common] == [0.0] * len(common), "组内全对的结构必须置 0"
     assert [advice[1][i] for i in common] == [0.0] * len(common)
     assert [advice[0][i] for i in beyond] == [1.0] * len(beyond), (
-        "前缀之外：good 写对但 typo 没走到 ⇒ 不是「组内全对」，保持 +1.0"
+        "前缀之外：good 写对但 short 没走到 ⇒ 不是「组内全对」，保持 +1.0"
     )
-    assert advice[1][error_position] == -1.0, "E 仍是 −1.0（P3 不碰 E）"
+    # 半截那条的末尾 EOS 惩罚仍在（P3 不碰 E）
+    tail_error = [i for i, tag in enumerate(tags_short) if tag is CharTag.ERROR]
+    assert tail_error == [len(short) - 1], "构造前提：末尾 EOS 标在最后一个字符"
+    assert advice[1][tail_error[0]] == -1.0, "E 仍是 −1.0（P3 不碰 E）"
 
 
 # ══════════════════════════════════════════════════════════════════════════════

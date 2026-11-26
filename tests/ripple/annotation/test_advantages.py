@@ -234,7 +234,14 @@ def test_all_correct_group_value_tokens_are_plus_one():
 
 
 def test_broken_typo_prefix_eos_truncation():
-    """T04 拼错闭合:前缀 S +1、E −1、其后 D 0。"""
+    """T04 拼错闭合：**只有错处那一个位置**进梯度（−1.0），其余全部 0。
+
+    ★ P4（2026-11-24，负责人裁定「一组里存在结构错误 ⇒ 只训练最靠前那一个错处的正确
+    写法，其它全扔，因为结构都不稳定别的也没必要学了」）推翻了改前的形态
+    「前缀 S +1、E −1、其后 D 0」：结构错误会让整组只剩错处一个非零值。
+    ★ 2026-11-26（43e1100f 裁定「(b) 错处给 −1.0」）：这个非零值是 **−1.0**——
+    错处上模型写的是错字符（``</parametr>`` 里的 ``r``），给正分等于奖励它。
+    """
     comp = (
         "<tool_call>\n<function=robot_atomic_control>\n<parameter=action_type>\n"
         "逆时针旋转\n</parametr>\n<parameter=angle_deg>\n15\n</parameter>\n"
@@ -243,11 +250,10 @@ def test_broken_typo_prefix_eos_truncation():
     adv = _group_adv([comp, STRUCTURELESS], "tool_call", GT_ROBOT)[0]
     # E 存在于 </parametr> 的错字符处(首个不匹配)
     e_pos = comp.find("r", comp.find("</parametr>") + 8)  # </paramet> 后
-    assert adv[e_pos] == -1.0
-    # E 之前有 S +1(前缀正确)
-    assert adv[0] == 1.0
-    # E 之后全部 0(D 不训练)
-    assert all(a == 0.0 for a in adv[e_pos + 1 :])
+    assert adv[e_pos] == -1.0, "错处 → −1.0（惩罚模型在这里写出的错字符）"
+    assert [(i, a) for i, a in enumerate(adv) if a != 0.0] == [(e_pos, -1.0)], (
+        "P4：除错处外全部 0（含前缀 S、值段、错处之后的 D 段，以及同组其它 rollout）"
+    )
 
 
 def test_garbage_all_waste_zero():
@@ -303,15 +309,20 @@ def test_tail_eos_json_truncated():
 
 
 def test_tail_eos_already_has_error_skipped():
-    """已有 E 定位(如拼错)→ 不叠加末尾 EOS。"""
+    """已有 E 定位(如拼错)→ 不叠加末尾 EOS。
+
+    ★ P4 后错处取 −1.0，这条用例要钉的**末尾不叠加**语义没变：末尾那个字符仍是 0.0，
+    整条只有错处一个非零值（若末尾 EOS 被叠加，那里也会是非零 ⇒ 断言红）。
+    """
     comp = (
         "<tool_call>\n<function=robot_atomic_control>\n<parameter=action_type>\n"
         "逆时针旋转\n</parametr>\n<parameter=angle_deg>\n15\n</parameter>\n"
         "</function>\n</tool_call>"
     )
     adv = _group_adv([comp], "tool_call", GT_ROBOT)[0]
-    # 恰好一个 −1(E 定位处),末尾不重复
-    assert adv.count(-1.0) == 1
+    # 恰好一个非零(E 定位处),末尾不重复
+    error_position = comp.find("r", comp.find("</parametr>") + 8)
+    assert [(i, a) for i, a in enumerate(adv) if a != 0.0] == [(error_position, -1.0)]
     assert adv[-1] == 0.0
 
 
@@ -490,8 +501,30 @@ def test_testset_advantages(row: dict[str, str]) -> None:
         assert -1.0 not in adv
         return
     if has_error or structure_incomplete(completion, format_type):
-        # 有错误定位或结构不完整(缺闭合/乱码/半截)→ 至少一个 −1(含末尾 EOS)
-        assert adv.count(-1.0) >= 1
+        # 有错误定位或结构不完整(缺闭合/乱码/半截)。
+        # ★ P4（2026-11-24，负责人裁定「一组里存在结构错误 ⇒ 只训练最靠前那一个错处的
+        #   正确写法，其它全扔」）：**结构错误**（标注器给了 ``StructureError``）会让整组
+        #   只剩错处一个非零值（前后所有 token 都被 0 覆盖）。值域错误（工具名、参数值）与
+        #   "没有错处"的结构不完整（末尾 EOS 事后打的 E）不触发 P4 ⇒ 仍是既有口径
+        #   （≥1 个 −1.0）。数据集列里没有"有/无 StructureError"这一维，所以这里按两种形态
+        #   分别钉。
+        # ★ 2026-11-26（43e1100f「(b) 错处给 −1.0」）后两种形态的**取值**相同（都是 −1.0），
+        #   区分只能靠**非零 token 数**：P4 = 恰好 1 个，既有口径 = 多个。
+        first_error = row["annotation"].find("E")
+        if first_error < 0:
+            # 无 E 的"结构不完整"行：末尾 EOS 惩罚走既有口径
+            assert adv.count(-1.0) >= 1
+            return
+        nonzero = [(i, value) for i, value in enumerate(adv) if value != 0.0]
+        if len(nonzero) == 1:
+            # P4 触发形态：**恰好**一个非零，位置 = 数据集标的那个 E 字符，取值 −1.0
+            assert nonzero == [(first_error, -1.0)], (
+                f"{cid}: P4 触发后只允许错处一个 −1.0，实测非零 = {nonzero}"
+            )
+            return
+        # 既有口径：值域错误（工具名/参数值）/ 没有错处的结构不完整（末尾 EOS）
+        # ⇒ E 仍是 −1.0，前后 token 按 S/V 规则取值。
+        assert adv.count(-1.0) >= 1, f"{cid}: 既有口径下必须有 −1.0，实测非零 = {nonzero}"
     else:
         # 完整且无错误定位：**逐字符**断言整条优势等于预先写死的期望值。
         # 期望的两个来源都不是被测实现（B3 修复：原写法用 value_spans/field_score 现场重算，
