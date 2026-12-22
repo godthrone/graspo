@@ -261,6 +261,86 @@ def validate_native_offload_combination(
         )
 
 
+#: 会消费「题目构成比例」旋钮（``data.sample_repeat_counts``）的
+#: ``(backend, train_method)`` 组合 —— **单一真相源**（宪法 §1.4）。
+#: 今天唯一能调"谁进题表、各进几次"的是 native RL 的题表构建
+#: （``flow/backend/native/trainer/trainer.py`` 的 ``train()``）；
+#: native SFT 的题表由 ``sft_trainer`` 自建、msswift 侧本期不接 ⇒ 都算无人消费。
+SAMPLE_REPEAT_COUNTS_CONSUMERS: frozenset[tuple[str, str]] = frozenset({("native", "graspo")})
+
+
+def validate_sample_repeat_counts(value: Any) -> dict[str, int]:
+    """``data.sample_repeat_counts`` 的取值契约：**题目 id → 非负整数**。
+
+    纯逻辑（零 IO、零重依赖），因此可在无 torch 的机器上单测。
+
+    为什么不像其它整数字段那样交给 pydantic 的宽松转换（§7.2 防呆）：
+    ``2.5`` 会被静默取整成 ``2``、``"2"`` 会被静默接受、``true`` 会被当成 ``1`` ——
+    而"这道题进 2 次还是 3 次"正是这个字段的**全部语义**，静默凑数等于悄悄改配比。
+    所以这里只认**货真价实的非负整数**，其余一律拒绝并说清收到了什么。
+
+    ``0`` 是语义值（该题**不进题表**），不是"未提供" ⇒ 原样保留。
+    ``None`` = 未提供（YAML 里写了键但留空 ⇒ ``null``）⇒ 空映射，与不写同义。
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(
+            "data.sample_repeat_counts: expected a mapping of sample id -> non-negative "
+            f"integer, got {type(value).__name__} ({value!r})"
+        )
+    counts: dict[str, int] = {}
+    for sample_id, count in value.items():
+        if not isinstance(sample_id, str) or not sample_id:
+            raise ValueError(
+                "data.sample_repeat_counts: keys must be non-empty sample id strings "
+                f"(the training JSONL record's 'id' field), got {sample_id!r}"
+            )
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise ValueError(
+                f"data.sample_repeat_counts[{sample_id!r}]: expected a non-negative "
+                f"integer, got {type(count).__name__} ({count!r})"
+            )
+        if count < 0:
+            raise ValueError(
+                f"data.sample_repeat_counts[{sample_id!r}]: expected a non-negative "
+                f"integer (0 = keep the sample out of the epoch table), got {count}"
+            )
+        counts[sample_id] = count
+    return counts
+
+
+def validate_sample_repeat_counts_combination(
+    *,
+    repeat_counts: dict[str, int],
+    backend: str,
+    train_method: str,
+) -> None:
+    """旋钮 × 后端 × 方法的已知非法组合，**加载时** fail-closed 拒绝（§2.3）。
+
+    纯逻辑（零 IO、零重依赖），由 :meth:`GraspoConfig._validate_sample_repeat_counts_combination`
+    调用，因此可在无 torch 的机器上单测。
+
+    **只看显式配置**：空映射（= 缺省）直接返回 ⇒ 既有配置行为逐位不变。
+
+    规则只有一条：旋钮今天只有一个消费点（:data:`SAMPLE_REPEAT_COUNTS_CONSUMERS`）。
+    别的组合放过去，配置会被静默忽略 —— 用户以为调了配比，其实题表一字未改
+    （声明了却无人消费的字段是假配置，§7.2）。
+    """
+    if not repeat_counts:
+        return
+    if (backend, train_method) in SAMPLE_REPEAT_COUNTS_CONSUMERS:
+        return
+    consumers = " / ".join(f"{b} + {m}" for b, m in sorted(SAMPLE_REPEAT_COUNTS_CONSUMERS))
+    raise ValueError(
+        "data.sample_repeat_counts is only consumed by the "
+        f"{consumers} trainer, but this config asks for backend={backend!r} with "
+        f"train_method={train_method!r} ⇒ the knob would silently do nothing. "
+        "Use backend: native + train_method: graspo, or drop the field "
+        "(an empty mapping means every sample enters the epoch table once)."
+    )
+
+
 class RewardConfig(BaseModel):
     """奖励评分配置，所有字段在加载时校验，拒绝未知字段。"""
 
@@ -551,6 +631,25 @@ class DataConfig(BaseModel):
 
     train_path: str = ""
     max_prompt_length: int = 2048
+    #: 「题目构成比例」旋钮（2026-12-22 主席裁定：「做正确的题目，做有效的题目，
+    #: 聚焦于不会的题目，不遗忘学会的题目。这些比例调整好了……」）：
+    #: **题目 id → 该题每 epoch 进题表的次数**。key = 训练数据 JSONL 记录的 ``id`` 字段。
+    #:
+    #: 为什么需要它：今天的题是按 1:1 均匀进梯度的（``train()`` 只按 seed+epoch 洗牌，
+    #: 不抽样、不加权）；而"会做的题"被全对门控成 0（拿不到正信号 ⇒ 有遗忘风险）、
+    #: "不会的题"只有 −1 没有 +1。调这个字段只改**谁进几张卷**，不碰 advantage、
+    #: 逐位置门控、loss 分母、组级谓词 —— 那些是有裁决的口径，一处都不动。
+    #:
+    #: 语义：缺省/空映射 ⇒ 全部 1 次（与不配置**逐位一致**）；``0`` ⇒ 该题不进题表。
+    #: 消费点唯一：``flow/backend/native/trainer/trainer.py`` 的题表构建
+    #: （组合约束见 :func:`validate_sample_repeat_counts_combination`）。
+    sample_repeat_counts: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("sample_repeat_counts", mode="before")
+    @classmethod
+    def _validate_sample_repeat_counts(cls, value: Any) -> dict[str, int]:
+        """加载即校验取值契约（委托纯函数，见 :func:`validate_sample_repeat_counts`）。"""
+        return validate_sample_repeat_counts(value)
 
 
 class PretrainConfig(BaseModel):
@@ -1304,6 +1403,20 @@ class GraspoConfig(BaseModel):
             backend=self.backend,
             distill_teacher_model_path=self.distill.teacher_model_path,
             distill_teacher_model_server=self.distill.teacher_model_server,
+        )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_sample_repeat_counts_combination(self) -> GraspoConfig:
+        """旋钮 × 后端 × 方法的非法组合在加载时即拒绝（§2.3）。
+
+        纯逻辑委托给 :func:`validate_sample_repeat_counts_combination`，使该校验可在
+        无 torch 的机器上单测。**只加不改**：缺省（空映射）⇒ 既有配置行为逐位不变。
+        """
+        validate_sample_repeat_counts_combination(
+            repeat_counts=self.data.sample_repeat_counts,
+            backend=self.backend,
+            train_method=self.train_method,
         )
         return self
 

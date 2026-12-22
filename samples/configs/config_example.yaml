@@ -55,6 +55,10 @@ model:
 data:
   train_path: samples/data/json_output/train.jsonl
   max_prompt_length: 4096
+  # 「题目构成比例」旋钮：题目 id → 该题每 epoch 进题表的次数（id = 训练 JSONL 记录的 `id` 字段）。
+  # 缺省/空 ⇒ 全部 1 次（与不配置逐位一致）；0 ⇒ 该题不进题表。非负整数，加载即校验。
+  # 只支持 backend: native + train_method: graspo（别的组合加载期就拒，不会静默失效）。
+  sample_repeat_counts: {}
 
 # ── LoRA ─────────────────────────────────────────────────────────────────────
 lora:

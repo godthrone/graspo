@@ -16,6 +16,7 @@ import torch.distributed as dist
 
 from graspo.core.schema import GraspoConfig
 from graspo.flow.data_io import load_jsonl
+from graspo.flow.sample_composition import expand_samples_by_repeat_count
 from graspo.flow.backend.native.logger.native_rollout_logger import NativeRolloutLogger
 from graspo.flow.logging import setup_logging
 from graspo.flow.backend.native.runtime import (
@@ -236,6 +237,11 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         )
 
         samples = load_jsonl(self.config.data.train_path)
+        # 「题目构成比例」旋钮（2026-12-22 主席裁定）：按题目 id 的重复次数展开**题表**
+        # （下面 ``epoch_samples = list(samples)`` 用的就是它）。缺省/空 ⇒ 题表逐项不变
+        # ⇒ 默认行为与改动前逐位一致。⛔ 只改"谁进题表、各进几次"，不动 advantage /
+        # 门控 / loss 分母 / 组级谓词；配置校验与报错都在 ``core/schema.py`` 加载期做完。
+        samples = expand_samples_by_repeat_count(samples, self.config.data.sample_repeat_counts)
         self.total_samples = len(samples)
         # 多模态训练启动预检（防线）：数据含图时验证视觉链路完整、
         # visual LoRA 可训练，失败即拒绝启动，避免 v13 式静默丢图空跑。
