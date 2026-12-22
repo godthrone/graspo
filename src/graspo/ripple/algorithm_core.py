@@ -159,9 +159,17 @@ class GraspoAlgorithmCore:
         old_log_probs: torch.Tensor,
         advantages: torch.Tensor,
         action_mask: torch.Tensor,
+        *,
+        row_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """计算 PPO-clip loss（标量，用于反向传播）。"""
-        return self.loss_fn(log_probs, old_log_probs, advantages, action_mask)
+        """计算 PPO-clip loss（标量，用于反向传播）。
+
+        ``row_weights``：逐行题级标量（每题梯度单位范数，默认 ``None`` = 与现状逐位一致），
+        判据见 ``ripple.loss.GRASPORippleLoss.forward``。
+        """
+        return self.loss_fn(
+            log_probs, old_log_probs, advantages, action_mask, row_weights=row_weights
+        )
 
     # ── 经验回放缓冲 ──────────────────────────────────────────────────
 

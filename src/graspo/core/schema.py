@@ -276,6 +276,40 @@ SAMPLE_REPEAT_COUNTS_CONSUMERS: frozenset[tuple[str, str]] = frozenset(
     {("native", "graspo"), ("msswift", "graspo")}
 )
 
+#: 「每题梯度单位范数」（``training.per_prompt_unit_norm``）的**唯一**消费点：
+#: ``msswift`` 的 RL（``flow/backend/msswift/trainer.py`` 的 ``_compute_loss_and_metrics``）。
+#:
+#: 为什么只有这一个（2026-12-23）：这个标量要取**当前策略在答案位置的整词表 π**，而
+#: π 只有 msswift 的 loss 里那一次模型前向能拿到（native 路径不在这条链上）。
+#: 别的组合放过去，开关会被**静默忽略**（开着却一字不改，是最坏的那种失效）⇒ 加载期拒绝。
+PER_PROMPT_UNIT_NORM_CONSUMERS: frozenset[tuple[str, str]] = frozenset({("msswift", "graspo")})
+
+
+def validate_per_prompt_unit_norm_combination(
+    *,
+    enabled: bool,
+    backend: str,
+    train_method: str,
+) -> None:
+    """旋钮 × 后端 × 方法的已知非法组合，**加载时** fail-closed 拒绝（§2.3）。
+
+    纯逻辑（零 IO、零重依赖），由
+    :meth:`GraspoConfig._validate_per_prompt_unit_norm_combination` 调用，因此可在无 torch
+    的机器上单测。**只看显式配置**：默认 ``False`` 直接返回 ⇒ 既有配置行为逐位不变。
+    """
+    if not enabled:
+        return
+    if (backend, train_method) in PER_PROMPT_UNIT_NORM_CONSUMERS:
+        return
+    consumers = " / ".join(f"{b} + {m}" for b, m in sorted(PER_PROMPT_UNIT_NORM_CONSUMERS))
+    raise ValueError(
+        "training.per_prompt_unit_norm is only consumed by the "
+        f"{consumers} trainer, but this config asks for backend={backend!r} with "
+        f"train_method={train_method!r} ⇒ the knob would silently do nothing. "
+        "Use backend: msswift with train_method: graspo, or drop the field "
+        "(the default false leaves every loss exactly as before)."
+    )
+
 
 def validate_sample_repeat_counts(value: Any) -> dict[str, int]:
     """``data.sample_repeat_counts`` 的取值契约：**题目 id → 非负整数**。
@@ -488,6 +522,13 @@ class TrainingConfig(BaseModel):
     weight_decay: float = 0.01
     max_grad_norm: float = 1.0
     policy_ratio_clip_eps: float = 0.2
+
+    # ★ 每题梯度单位范数（2026-12-23，**默认关 = 与现状逐位一致**）：
+    #   开 ⇒ 每题一个标量 ``w_p = 1/|G_RL,p|`` 乘在该题那一组的 loss 行上；``a_t`` 逐 token
+    #   不变、逐行 1/n 的分母不变。唯一消费点是 msswift 的 RL
+    #   （``PER_PROMPT_UNIT_NORM_CONSUMERS``，别的组合加载期即拒绝）。
+    #   口径、代价与"为什么只有它抬得动聚合 cos"见 ``ripple/per_prompt_norm.py``。
+    per_prompt_unit_norm: bool = False
 
     # ★ P6：F-3 诊断插桩开关（默认 True = 与现状逐字一致；关掉只少一行 stdout）
     f3_diag_enabled: bool = True
@@ -1424,6 +1465,20 @@ class GraspoConfig(BaseModel):
         """
         validate_sample_repeat_counts_combination(
             repeat_counts=self.data.sample_repeat_counts,
+            backend=self.backend,
+            train_method=self.train_method,
+        )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_per_prompt_unit_norm_combination(self) -> GraspoConfig:
+        """旋钮 × 后端 × 方法的非法组合在加载时即拒绝（§2.3）。
+
+        纯逻辑委托给 :func:`validate_per_prompt_unit_norm_combination`，使该校验可在无
+        torch 的机器上单测。**只加不改**：默认 ``false`` ⇒ 既有配置行为逐位不变。
+        """
+        validate_per_prompt_unit_norm_combination(
+            enabled=bool(self.training.per_prompt_unit_norm),
             backend=self.backend,
             train_method=self.train_method,
         )

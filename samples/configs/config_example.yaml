@@ -225,6 +225,7 @@ training:
   weight_decay: 0.01
   max_grad_norm: 1.0
   policy_ratio_clip_eps: 0.2
+  per_prompt_unit_norm: false    # 每题梯度单位范数（乘题级标量 1/|G_RL|；默认 false=与现状逐位一致）
   f3_diag_enabled: true          # P6 F-3 诊断插桩（默认 true=与现状逐字一致；false 只少一行 stdout）
   max_new_tokens: 2048
   temperature: 1.0

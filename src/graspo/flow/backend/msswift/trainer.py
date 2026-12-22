@@ -71,6 +71,11 @@ from graspo.flow.adapter.contract import (
     assert_complete_group,
 )
 from graspo.flow.backend.msswift.alignment import keyed_rows_from_table
+from graspo.flow.backend.msswift.per_prompt_norm import (
+    attach_row_answer_columns,
+    prompt_unit_norm_row_weights,
+    row_answer_columns,
+)
 from graspo.flow.backend.msswift.retry import plan_resample
 from graspo.ripple.annotation.char_tag import CharTag
 from graspo.ripple.group_decision import has_trainable_tokens
@@ -274,11 +279,28 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                 "this indicates _postprocess_batch did not run (ms-swift API drift?)."
             )
 
+        # ★ 每题梯度单位范数（``training.per_prompt_unit_norm``，默认关）：这一步的
+        #   逐行权重 = 1/|G_RL,题|。取 π 必须**单独跑一次前向**（上游只把 per-token logps
+        #   交回来）——原因与边界逐条写在 ``msswift/per_prompt_norm.py`` 的模块 docstring 里。
+        row_weights = None
+        if _per_prompt_unit_norm_enabled(self) and getattr(
+            self, "_graspo_advantages_injected", False
+        ):
+            row_weights, norm_stats = prompt_unit_norm_row_weights(
+                model,
+                model_inputs,
+                grpo_batch,
+                temperature=float(self._graspo_config.training.temperature),
+                padding_free=bool(getattr(getattr(self, "template", None), "padding_free", False)),
+            )
+            self._record_per_prompt_norm_metrics(norm_stats)
+
         loss = self._graspo.compute_loss(
             per_token_logps,
             old_per_token_logps,
             advantages,
             completion_mask,
+            row_weights=row_weights,
         )
         # ★ P0：没有任何组可判时**显式跳过这一步**（loss = 0），而不是静默地按父类
         #   标量 advantage 训练。`loss * 0.0` 保留计算图 ⇒ 反传得到零梯度，
@@ -776,6 +798,16 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                         per_token[:count], dtype=dtype, device=mask.device
                     )
             grpo_batch.advantages = advantages * mask.to(dtype)
+            # ★ 每题梯度单位范数（默认关）：把「行 → 题 + 答案位置列」挂在**同一个**
+            #   grpo_batch 上，loss 那边（`_compute_loss_and_metrics`）直接读，不另立行序契约。
+            #   ⚠ 只在 `controlled` 时挂：没有组可判时（缺标注/缺 tokenizer）这一步的 loss
+            #     本来就被显式置 0，不该在这里多抛一个"缺标注"的错（P0 的退路要保持可用）。
+            if _per_prompt_unit_norm_enabled(self) and controlled:
+                attach_row_answer_columns(
+                    grpo_batch,
+                    keys,
+                    self._graspo_answer_columns(chunk, keys, trainable, controlled, mask),
+                )
         if not controlled:
             # 没有任何组可判：优势已清零，loss 由 `_compute_loss_and_metrics` 显式置 0。
             self._graspo_advantages_injected = False
@@ -788,6 +820,64 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         self._graspo_advantages_injected = True
         self._graspo_advantage_state = (
             ADVANTAGE_STATE_INJECTED_NONZERO if trainable else ADVANTAGE_STATE_INJECTED_ZERO
+        )
+
+    def _graspo_answer_columns(
+        self,
+        chunk: list[Any],
+        keys: list[str],
+        trainable: dict[str, list[float]],
+        controlled: bool,
+        mask: Any,
+    ) -> list[list[int]]:
+        """本 chunk 每行的**答案位置列下标**（完成区帧）——取 π 的定标点。
+
+        「答案位置」的口径与链接在算法层（``ripple.per_prompt_norm.answer_positions``）；
+        token 序 → 张量列的映射照抄 ``_overwrite_advantages`` 里写 ``a_t`` 的那一套
+        （``mask[row].nonzero()``）⛔ 不另立。
+        """
+        tokenizer = self._resolve_tokenizer()
+        if tokenizer is None:
+            raise AlignmentError(
+                "training.per_prompt_unit_norm 需要 tokenizer 取答案位置，但 trainer 上没有"
+                "（⛔ 不静默退化成权重恒 1）。"
+            )
+        columns_per_row: list[list[int]] = []
+        for row, (sample, key) in enumerate(zip(chunk, keys, strict=True)):
+            annotation = self._graspo_annotations.get(key)
+            if annotation is None:
+                raise AlignmentError(
+                    f"training.per_prompt_unit_norm 需要字符级标注取答案位置，但 {key!r} 没有"
+                    "（⛔ 不静默退化成权重恒 1）。"
+                )
+            columns_per_row.append(
+                row_answer_columns(
+                    completion_text=self._completion_text(sample),
+                    annotation=annotation,
+                    advantages=(trainable.get(key) if controlled else None) or [],
+                    tokenizer=tokenizer,
+                    format_type=_format_type(sample),
+                    truncated_by_max=bool(getattr(sample, "is_truncated", False)),
+                    columns=mask[row].nonzero(as_tuple=True)[0].tolist(),
+                )
+            )
+        return columns_per_row
+
+    def _record_per_prompt_norm_metrics(self, stats: dict[str, float]) -> None:
+        """落四个读数：没有它们，「开关到底动没动」只能靠读代码（E3 的教训）。"""
+        mode = "train" if self.model.training else "eval"
+        metrics = self._metrics[mode]
+        metrics["graspo/per_prompt_norm_groups"].append(stats["groups"])
+        metrics["graspo/per_prompt_norm_zero_norm_groups"].append(stats["zero_norm_groups"])
+        metrics["graspo/per_prompt_grad_norm_mean"].append(stats["grad_norm_mean"])
+        metrics["graspo/per_prompt_weight_max_over_min"].append(stats["weight_max_over_min"])
+        logger.info(
+            "graspo per-prompt unit norm: groups=%s zero_norm_groups=%s |G_RL|_mean=%.6f "
+            "w_max/w_min=%.6f",
+            stats["groups"],
+            stats["zero_norm_groups"],
+            stats["grad_norm_mean"],
+            stats["weight_max_over_min"],
         )
 
     def _record_ratio_metrics(
@@ -1167,6 +1257,18 @@ def create_msswift_trainer(config: Any, selection: Any = None) -> MsSwiftRlTrain
 
 
 # ── 样本辅助（纯函数，不依赖 self 状态）────────────────────────────────────
+
+
+def _per_prompt_unit_norm_enabled(trainer: Any) -> bool:
+    """每题梯度单位范数开关（单一真相源 = ``training.per_prompt_unit_norm``，默认关）。
+
+    ⛔ 不用环境变量（§7.1 单一真相源）；关着 ⇒ 这条链上**一个**张量、一次前向都不多。
+    ★ 写成**模块级函数**（不是 trainer 的方法）：既有 wiring 测试拿 ``SimpleNamespace`` 当
+    trainer 替身（只绑它用到的方法），方法形式会让那些替身 `AttributeError` —— 那是测试
+    替身的接口，不是本开关的语义。
+    """
+    training = getattr(getattr(trainer, "_graspo_config", None), "training", None)
+    return bool(getattr(training, "per_prompt_unit_norm", False))
 
 
 def _sample_key(sample: Any) -> str:

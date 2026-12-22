@@ -133,6 +133,7 @@ class GRASPORippleLoss(nn.Module):
         old_log_probs: torch.Tensor,
         advantages: torch.Tensor,
         action_mask: torch.Tensor,
+        row_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """PPO-clip loss，分母 = **真正进入训练的 token 数**（``advantage != 0`` 的个数）。
 
@@ -160,6 +161,12 @@ class GRASPORippleLoss(nn.Module):
         被判 skip 而优势全 0）⇒ **跳过该条**（不进 batch 均值），而不是除零。全部被跳过时
         返回**保留计算图**的 0（``loss * 0`` 之和）⇒ 反传得到零梯度，训练循环不会因为
         "没有可反传的 loss"而崩。
+
+        **``row_weights``（默认 ``None`` = 与现状逐位一致）**：逐**行**一个标量权重，用于
+        「每题梯度单位范数」（``training.per_prompt_unit_norm``，默认关）。它乘在**行的均值**
+        上（同一题那一组的 8 行共用一个题级标量），逐行 1/n 的分母**不动**、``a_t`` 一个
+        都不动；分母仍是「参与的行数」（**不是** Σw）⇒ 权重同时改这一批 loss 的尺度，
+        口径与代价写在 ``ripple/per_prompt_norm.py``。
         """
         # ★ F-3（诊断插桩，2026-10-05 指挥官批准）：**只读统计，⛔ 不改下面的数学**。
         #   目的：判定候选 F（`exp` 无差值保护 ⇒ 前向被 `clamp` 掩盖、反向在 inf 处爆炸）。
@@ -205,4 +212,8 @@ class GRASPORippleLoss(nn.Module):
             # 整批没有任何参与训练的 token（例如整批被判 skip）⇒ 显式 0，保留计算图。
             return (loss * 0.0).sum()
         # 逐行 = Σ(loss·participating) / count(adv≠0)；没有参与 token 的行**跳过**。
-        return masked_mean(loss, participating, dim=-1)[rows].mean()
+        row_mean = masked_mean(loss, participating, dim=-1)
+        if row_weights is None:
+            return row_mean[rows].mean()
+        # ★ 每题梯度单位范数（默认关）：题级标量乘在**这一题那一组行**上（分母仍 = 参与行数）。
+        return (row_mean * row_weights)[rows].mean()
