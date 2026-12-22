@@ -126,26 +126,36 @@ def test_a_typo_in_the_field_name_is_still_rejected() -> None:
         _load({"data": {"sample_repeat_count": {"q0": 2}}})
 
 
-# ── 组合契约：旋钮只在 native + graspo 生效，其余组合加载期即拒 ─────────────
+# ── 组合契约：旋钮两个后端都消费（都只在 RL 上），其余组合加载期即拒 ────────
 
 
-def test_native_graspo_accepts_the_knob() -> None:
+@pytest.mark.parametrize("backend", ["native", "msswift"])
+def test_both_backends_consume_the_knob(backend: str) -> None:
+    """★ 2026-12-22 追加：在跑的 801 步臂是 ``backend: msswift`` ⇒ 它也必须放行。
+
+    （改前 msswift 会被拒 —— 旋钮对实际在跑的臂零作用。）
+    """
     cfg = _load(
-        {"backend": "native", "train_method": "graspo", "data": {"sample_repeat_counts": {"q0": 2}}}
+        {"backend": backend, "train_method": "graspo", "data": {"sample_repeat_counts": {"q0": 2}}}
     )
     assert cfg.data.sample_repeat_counts == {"q0": 2}
 
 
-def test_the_knob_is_rejected_on_the_msswift_backend() -> None:
-    """msswift 后端不消费该字段（本期不接）⇒ 放着会被静默忽略，必须拒。"""
+@pytest.mark.parametrize(
+    ("backend", "train_method"),
+    [("native", "sft"), ("msswift", "sft"), ("msswift", "cpt"), ("msswift", "opd")],
+)
+def test_the_knob_is_rejected_for_non_rl_train_methods(backend: str, train_method: str) -> None:
+    """SFT/CPT/OPD 的训练表本期不读本旋钮 ⇒ 放着会被静默忽略，必须拒。"""
+    payload: dict = {
+        "backend": backend,
+        "train_method": train_method,
+        "data": {"sample_repeat_counts": {"q0": 2}},
+    }
+    if train_method == "opd":
+        payload["distill"] = {"teacher_model_path": "/models/Qwen3.8-27B"}
     with pytest.raises(ValidationError, match="only consumed by"):
-        _load({"backend": "msswift", "data": {"sample_repeat_counts": {"q0": 2}}})
-
-
-def test_the_knob_is_rejected_on_the_sft_train_method() -> None:
-    """native SFT 的题表由 sft_trainer 自建、不读本旋钮 ⇒ 同样会静默失效，必须拒。"""
-    with pytest.raises(ValidationError, match="only consumed by"):
-        _load({"train_method": "sft", "data": {"sample_repeat_counts": {"q0": 2}}})
+        _load(payload)
 
 
 def test_an_empty_knob_never_triggers_the_combination_rule() -> None:
@@ -160,8 +170,8 @@ def test_rejection_message_points_at_the_way_out() -> None:
     """错误信息必须**可行动**（§2.3/§13.1）：说清为什么、怎么改。"""
     with pytest.raises(ValueError) as excinfo:
         validate_sample_repeat_counts_combination(
-            repeat_counts={"q0": 2}, backend="msswift", train_method="graspo"
+            repeat_counts={"q0": 2}, backend="msswift", train_method="sft"
         )
     message = str(excinfo.value)
     assert "data.sample_repeat_counts" in message
-    assert "native" in message and "graspo" in message
+    assert "native" in message and "msswift" in message and "graspo" in message

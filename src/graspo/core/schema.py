@@ -263,10 +263,18 @@ def validate_native_offload_combination(
 
 #: 会消费「题目构成比例」旋钮（``data.sample_repeat_counts``）的
 #: ``(backend, train_method)`` 组合 —— **单一真相源**（宪法 §1.4）。
-#: 今天唯一能调"谁进题表、各进几次"的是 native RL 的题表构建
-#: （``flow/backend/native/trainer/trainer.py`` 的 ``train()``）；
-#: native SFT 的题表由 ``sft_trainer`` 自建、msswift 侧本期不接 ⇒ 都算无人消费。
-SAMPLE_REPEAT_COUNTS_CONSUMERS: frozenset[tuple[str, str]] = frozenset({("native", "graspo")})
+#: 两个后端各有一个消费点，且都只服务 RL（``graspo``）：
+#:
+#: - ``native``：``flow/backend/native/trainer/trainer.py`` 的题表构建；
+#: - ``msswift``：``flow/backend/msswift/dataset.py`` 的 RLHF 数据集行（题目行复制）。
+#:
+#: 为什么 msswift 也必须算进来（2026-12-22 追加）：在跑的 12-17/12-21 那批 801 步臂
+#: （``samples/configs/matrix68/M016.yaml``、33 上 ``p5-s42.yaml``）都是
+#: ``backend: msswift`` —— 只在 native 生效的旋钮对它们零作用。
+#: SFT / CPT / OPD 的训练表本期不接 ⇒ 那几种组合下配置会被静默忽略，加载期就拒绝。
+SAMPLE_REPEAT_COUNTS_CONSUMERS: frozenset[tuple[str, str]] = frozenset(
+    {("native", "graspo"), ("msswift", "graspo")}
+)
 
 
 def validate_sample_repeat_counts(value: Any) -> dict[str, int]:
@@ -336,7 +344,7 @@ def validate_sample_repeat_counts_combination(
         "data.sample_repeat_counts is only consumed by the "
         f"{consumers} trainer, but this config asks for backend={backend!r} with "
         f"train_method={train_method!r} ⇒ the knob would silently do nothing. "
-        "Use backend: native + train_method: graspo, or drop the field "
+        "Use train_method: graspo (both backends consume it), or drop the field "
         "(an empty mapping means every sample enters the epoch table once)."
     )
 
@@ -641,7 +649,8 @@ class DataConfig(BaseModel):
     #: 逐位置门控、loss 分母、组级谓词 —— 那些是有裁决的口径，一处都不动。
     #:
     #: 语义：缺省/空映射 ⇒ 全部 1 次（与不配置**逐位一致**）；``0`` ⇒ 该题不进题表。
-    #: 消费点唯一：``flow/backend/native/trainer/trainer.py`` 的题表构建
+    #: 两个消费点（都只在 RL 上）：``flow/backend/native/trainer/trainer.py`` 的题表构建，
+    #: 与 ``flow/backend/msswift/dataset.py`` 的 RLHF 数据集行
     #: （组合约束见 :func:`validate_sample_repeat_counts_combination`）。
     sample_repeat_counts: dict[str, int] = Field(default_factory=dict)
 

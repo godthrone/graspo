@@ -8,6 +8,12 @@
 
 设施层（flow）：题目进批的构成是设施，不是算法（``core/schema.py`` 的
 ``data.sample_repeat_counts`` 是它的唯一配置来源）。
+
+**两个消费点，同一个函数**（``(backend, train_method)`` 的合法组合见 ``core/schema.py``
+的 ``SAMPLE_REPEAT_COUNTS_CONSUMERS``）：
+
+- ``native``：``backend/native/trainer/trainer.py`` 的**题表**展开；
+- ``msswift``：``backend/msswift/dataset.py`` 的 **RLHF 数据集行**（提示词行多写几份）。
 """
 
 from __future__ import annotations
@@ -22,6 +28,11 @@ def _sample_id(sample: Sample) -> str | None:
 
     ``sample_from_record`` 把 ``id`` 与其它非 messages/targets/tools 键一起收进
     ``metadata``，所以这里读 ``metadata["id"]``，不新增数据契约。
+
+    ⚠ 已知边界：ARD v3 记录（``targets[0].output.content`` 是 ``str``）经 msswift 的
+    适配器后，``id`` 落在 ``metadata["metadata"]["id"]`` ⇒ 这里认不到（配置里点名它
+    会被"未知 id"拒绝，**不会**静默失效）。实测在跑的臂（``subsets-v2/M016.jsonl``）
+    是 graspo 原生形态，``id`` 在顶层。
     """
     value = sample.metadata.get("id")
     return value if isinstance(value, str) and value else None

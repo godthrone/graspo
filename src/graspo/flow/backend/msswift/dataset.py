@@ -79,6 +79,7 @@ from typing import Any
 
 from graspo.flow.backend.msswift._config_mapping import Stage
 from graspo.flow.backend.msswift.reward import GRASPO_TARGETS_COLUMN, GRASPO_TOOLS_COLUMN
+from graspo.flow.sample_composition import expand_samples_by_repeat_count
 
 logger = logging.getLogger(__name__)
 
@@ -629,6 +630,15 @@ def prepare_ms_swift_dataset(
     logger.info(
         "msswift dataset: resolved %d relative media path(s) against %s", rewritten, source.parent
     )
+    # 「题目构成比例」旋钮（2026-12-22 主席裁定）：题目 id → 该题在训练表里出现几次。
+    # RL 表是"提示词行"，所以「重复」= 把这道题的行多写几份进数据集 —— 与 native 侧
+    # ``trainer.py`` 的题表展开**同一个函数、同一条语义**，不另造一套采样/权重机制。
+    # 缺省/空 ⇒ 训练表逐项不变（与不配置**逐位一致**）。
+    # ⚠ 2026-12-22 追加：在跑的 12-17/12-21 那批 801 步臂都是 ``backend: msswift``，
+    # 只在 native 生效的旋钮对它们零作用 ⇒ 接到这里。**只允许 RL 用它**：这条边界由
+    # 配置校验守（``core/schema.py::validate_sample_repeat_counts_combination``），
+    # 不在这里再判一次 stage（⛔ 同一件事只有一处判据）。
+    samples = expand_samples_by_repeat_count(samples, config.data.sample_repeat_counts)
     builders = {
         "sft": build_sft_rows,
         "rlhf": build_grpo_rows,
