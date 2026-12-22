@@ -318,17 +318,11 @@ def test_best_index_and_group_verdict_follow_per_sample_rewards(
         legacy = _legacy_mapping(keys, group.rewards)
         legacy_values = [legacy[key] for key in keys]
         legacy_best = max(range(len(keys)), key=lambda index: legacy_values[index])
-        legacy_decision = classify_group(
-            legacy_values,
-            scores,
-            retry_count=0,
-            rollout_max_retries=2,
-            best_completion_has_parse_error=scores[legacy_best] == 0.0,
-        )
         assert legacy_values != values
         assert legacy_best != best
-        assert legacy_decision.decision.value == "retry"
-        assert legacy_decision.should_train is False
+        # ⚠ 2026-12-22 转正后组判据退出（不再有 retry/invalid/perfect_skip）⇒ 原来那条
+        #   「旧映射会被判 retry」的对照没有区分力了；行序的判别由上面两行承担
+        #   （逐样本 reward 归属 + best_index）。
 
 
 @pytest.mark.parametrize(("world", "groups_per_rank"), SHAPES)

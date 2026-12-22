@@ -11,13 +11,15 @@ class GraspoFlowTrainStats:
     """全局训练统计，跨 epoch 累计。"""
 
     total_groups: int = 0
-    perfect_skipped: int = 0
     retries: int = 0
     invalid: int = 0
-    invalid_no_preference_gap: int = 0
     trainable: int = 0
     trainable_max_correct: int = 0
     trainable_not_correct: int = 0
+    #: ★ 按 **token 判据**（该组没有任何非零 advantage 的 token）整组跳过的组数
+    #: —— 2026-12-22 转正后这是**唯一**的跳过读数（组判据已退出，
+    #: ``perfect_skipped`` / ``invalid_no_preference_gap`` 两个桶已删）。
+    no_trainable_token_groups: int = 0
     optimized_steps: int = 0
 
 
@@ -29,13 +31,13 @@ class GraspoFlowEpochStats:
     samples_seen: int = 0
     attempt_groups: int = 0
     completion_count: int = 0
-    perfect_skipped: int = 0
     retries: int = 0
     invalid: int = 0
-    invalid_no_preference_gap: int = 0
     trainable: int = 0
     trainable_max_correct: int = 0
     trainable_not_correct: int = 0
+    #: ★ P5 的 token 判据跳过数（口径同 ``GraspoFlowTrainStats`` 的同名字段）。
+    no_trainable_token_groups: int = 0
     reward_mean_sum: float = 0.0
     content_mean_sum: float = 0.0
     base_content_mean_sum: float = 0.0
@@ -72,13 +74,12 @@ class AttemptRecord:
 def train_stats_to_dict(stats: GraspoFlowTrainStats) -> dict[str, Any]:
     return {
         "total_groups": stats.total_groups,
-        "perfect_skipped": stats.perfect_skipped,
         "retries": stats.retries,
         "invalid": stats.invalid,
-        "invalid_no_preference_gap": stats.invalid_no_preference_gap,
         "trainable": stats.trainable,
         "trainable_max_correct": stats.trainable_max_correct,
         "trainable_not_correct": stats.trainable_not_correct,
+        "no_trainable_token_groups": stats.no_trainable_token_groups,
         "optimized_steps": stats.optimized_steps,
     }
 
@@ -89,13 +90,12 @@ def epoch_stats_to_dict(stats: GraspoFlowEpochStats) -> dict[str, Any]:
         "samples_seen": stats.samples_seen,
         "attempt_groups": stats.attempt_groups,
         "completion_count": stats.completion_count,
-        "perfect_skipped": stats.perfect_skipped,
         "retries": stats.retries,
         "invalid": stats.invalid,
-        "invalid_no_preference_gap": stats.invalid_no_preference_gap,
         "trainable": stats.trainable,
         "trainable_max_correct": stats.trainable_max_correct,
         "trainable_not_correct": stats.trainable_not_correct,
+        "no_trainable_token_groups": stats.no_trainable_token_groups,
         "reward_mean_sum": stats.reward_mean_sum,
         "content_mean_sum": stats.content_mean_sum,
         "base_content_mean_sum": stats.base_content_mean_sum,
@@ -106,13 +106,12 @@ def epoch_stats_to_dict(stats: GraspoFlowEpochStats) -> dict[str, Any]:
 def train_stats_from_dict(raw: dict[str, Any]) -> GraspoFlowTrainStats:
     return GraspoFlowTrainStats(
         total_groups=int(raw.get("total_groups") or raw.get("attempt_groups") or 0),
-        perfect_skipped=int(raw.get("perfect_skipped") or 0),
         retries=int(raw.get("retries") or 0),
         invalid=int(raw.get("invalid") or 0),
-        invalid_no_preference_gap=int(raw.get("invalid_no_preference_gap") or 0),
         trainable=int(raw.get("trainable") or 0),
         trainable_max_correct=int(raw.get("trainable_max_correct") or 0),
         trainable_not_correct=int(raw.get("trainable_not_correct") or 0),
+        no_trainable_token_groups=int(raw.get("no_trainable_token_groups") or 0),
         optimized_steps=int(raw.get("optimized_steps") or 0),
     )
 
@@ -123,13 +122,12 @@ def epoch_stats_from_dict(raw: dict[str, Any]) -> GraspoFlowEpochStats:
         samples_seen=int(raw.get("samples_seen") or 0),
         attempt_groups=int(raw.get("attempt_groups") or 0),
         completion_count=int(raw.get("completion_count") or raw.get("completions") or 0),
-        perfect_skipped=int(raw.get("perfect_skipped") or 0),
         retries=int(raw.get("retries") or 0),
         invalid=int(raw.get("invalid") or 0),
-        invalid_no_preference_gap=int(raw.get("invalid_no_preference_gap") or 0),
         trainable=int(raw.get("trainable") or 0),
         trainable_max_correct=int(raw.get("trainable_max_correct") or 0),
         trainable_not_correct=int(raw.get("trainable_not_correct") or 0),
+        no_trainable_token_groups=int(raw.get("no_trainable_token_groups") or 0),
         reward_mean_sum=float(raw.get("reward_mean_sum") or 0.0),
         content_mean_sum=float(raw.get("content_mean_sum") or 0.0),
         base_content_mean_sum=float(raw.get("base_content_mean_sum") or 0.0),

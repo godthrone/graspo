@@ -56,9 +56,7 @@ class _FakeRuntime:
 def test_gather_is_identity_when_dp_size_is_one():
     """★ dp≤1 ⇒ **零新增集合**、原样返回（A-1 回归锚）。"""
     values = [torch.tensor([1.0, 2.0]), torch.tensor([3.0, 4.0])]
-    got = gather_rollout_values(
-        _FakeRuntime(), values, cutoff=2, rollouts_per_rank=2
-    )
+    got = gather_rollout_values(_FakeRuntime(), values, cutoff=2, rollouts_per_rank=2)
     assert len(got) == 2
     assert torch.equal(got[0], values[0])
     assert torch.equal(got[1], values[1])
@@ -118,14 +116,11 @@ def test_local_slice_then_gather_reproduces_whole_group():
     for m in (1, 2, 4, 8):
         rpr = G // m
         per_rank = [
-            torch.tensor([float(v) for v in whole[r * rpr : (r + 1) * rpr]])
-            for r in range(m)
+            torch.tensor([float(v) for v in whole[r * rpr : (r + 1) * rpr]]) for r in range(m)
         ]
         gathered = [float(v) for r in range(m) for v in per_rank[r].tolist()]
         assert gathered == [float(v) for v in whole]
-        assert gathered == [
-            float(whole[slot]) for slot in assembled_slot_order(G, m)
-        ]
+        assert gathered == [float(whole[slot]) for slot in assembled_slot_order(G, m)]
 
 
 def test_round_robin_slicing_would_break_the_assembly_order():
@@ -169,20 +164,15 @@ def test_decision_input_must_be_the_whole_group_positive_control():
     #   ★ dtype 与生产实现一致（`rollout.py` 用 fp64 建张量）⇒ 值**逐位往返**，
     #     这样 (b) 的 "相等" 是**逐位**相等，而不是被 fp32 截断掩盖的近似相等。
     per_rank = [
-        torch.tensor(whole_rewards[r * rpr : (r + 1) * rpr], dtype=torch.float64)
-        for r in range(m)
+        torch.tensor(whole_rewards[r * rpr : (r + 1) * rpr], dtype=torch.float64) for r in range(m)
     ]
     gathered = [float(v) for r in range(m) for v in per_rank[r].tolist()]
     via_gather = classify_group(gathered, whole_content, **_DECISION_KWARGS)
     assert via_gather == direct  # frozen pydantic ⇒ 整对象可 `==`
 
     # (c) 只用本地切片 ⇒ 必须不等（否则"会合是空操作"，判否）
-    local_only = classify_group(
-        whole_rewards[:rpr], whole_content[:rpr], **_DECISION_KWARGS
-    )
-    assert local_only != direct, (
-        "只用本地 G//m 条却得到与整组相同的决策 ⇒ 会合是空操作 ⇒ 判否"
-    )
+    local_only = classify_group(whole_rewards[:rpr], whole_content[:rpr], **_DECISION_KWARGS)
+    assert local_only != direct, "只用本地 G//m 条却得到与整组相同的决策 ⇒ 会合是空操作 ⇒ 判否"
 
 
 def test_decision_is_identical_across_ranks_when_input_is_whole_group():
@@ -205,9 +195,7 @@ def test_decision_is_identical_across_ranks_when_input_is_whole_group():
 
 def test_gather_field_stats_is_identity_when_dp_size_is_one():
     stats = [{"a": (2.0, 4)}]
-    got = gather_field_stats(
-        _FakeRuntime(), stats, cutoff=1, field_names=["a"]
-    )
+    got = gather_field_stats(_FakeRuntime(), stats, cutoff=1, field_names=["a"])
     assert got == stats
 
 
@@ -248,13 +236,9 @@ def test_metadata_slot_offset_maps_local_index_to_global_slot():
         for rank in range(m):
             local_slots = list(range(rpr))
             global_slots = [rank * rpr + idx for idx in range(rpr)]
-            assert global_slots == [
-                slot for _, slot in rollout_slice(1, G, m, rank)
-            ]
+            assert global_slots == [slot for _, slot in rollout_slice(1, G, m, rank)]
             assert len(set(global_slots)) == len(local_slots)
-        union = sorted(
-            rank * rpr + idx for rank in range(m) for idx in range(rpr)
-        )
+        union = sorted(rank * rpr + idx for rank in range(m) for idx in range(rpr))
         assert union == list(range(G))
 
 
@@ -273,7 +257,7 @@ def test_equal_slice_average_equals_global_average_real_arithmetic():
     values = [float(v) for v in range(1, 25)]  # 24 条
     global_mean = sum(values) / len(values)
     for m in (2, 3, 4, 6, 8):
-        per_rank = [values[k :: m] for k in range(m)]  # 等长（24 % m == 0）
+        per_rank = [values[k::m] for k in range(m)]  # 等长（24 % m == 0）
         assert len({len(chunk) for chunk in per_rank}) == 1
         mean_of_means = sum(sum(chunk) / len(chunk) for chunk in per_rank) / m
         assert mean_of_means == pytest.approx(global_mean, rel=1e-12, abs=1e-12)
@@ -327,22 +311,20 @@ def _training(**overrides):
     return TrainingConfig(**base)
 
 
-def test_slice_quantum_and_threshold_are_single_source_of_truth():
-    """★ A-11：`quantum == G//m`；`threshold_for(dp) == Q·(G//dp)`；`dp=1` 与既有属性同值。"""
+def test_slice_quantum_and_threshold_have_one_source():
+    """★ A-11 / §1.4：分卡量子**只有一处**（`assignment.rollouts_per_rank`），`TrainingConfig`
+    **没有**随卡数变化的取值口（那条防线由 `tests/test_lr_policy.py` 的"不接收 dp_size"兜着）。"""
     cfg = _training()
     for m in (1, 2, 4, 8):
-        assert cfg.rollout_slice_quantum(m) == G // m
-        assert cfg.replay_buffer_optimize_threshold_for(m) == 8 * (G // m)
+        assert rollouts_per_rank(G, m) == G // m
+        assert int(cfg.rollout_queue_batch_size) * rollouts_per_rank(G, m) == 8 * (G // m)
     # ★ dp=1 ⇒ 与**既有属性**（`Q×G`，`generate_matrix` 与 msswift 的既有口径）同值
-    assert cfg.replay_buffer_optimize_threshold_for(1) == cfg.replay_buffer_optimize_threshold
+    assert rollouts_per_rank(G, 1) == G
     assert cfg.replay_buffer_optimize_threshold == 64
-
-
-def test_optimize_quantum_matches_assignment_single_source():
-    """★ §1.4：配置层的量子与 `assignment.rollouts_per_rank` **逐值一致**（防双真相源）。"""
-    cfg = _training()
-    for m in (1, 2, 4, 8):
-        assert cfg.rollout_slice_quantum(m) == rollouts_per_rank(G, m)
+    # ⛔ 配置层不得再有 `rollout_slice_quantum` / `replay_buffer_optimize_threshold_for`
+    #   （它们是重复真相源，2026-12-22 删）
+    assert not hasattr(cfg, "rollout_slice_quantum")
+    assert not hasattr(cfg, "replay_buffer_optimize_threshold_for")
 
 
 @pytest.mark.parametrize("dp_size", [1, 2, 4, 8])
@@ -352,9 +334,8 @@ def test_optimize_trainable_group_count_uses_the_quantum(dp_size: int):
     ★ **阳性对照（能失败）**：用 `usable // G` 会得到 2 而不是 4（`usable=16, G=8, m=2`）
     ⇒ 落盘读数静默缩 1/m（复核者 B-2）。
     """
-    from graspo.flow.backend.native.trainer.optimize import OptimizeMixin
 
-    quantum = _training().rollout_slice_quantum(dp_size)
+    quantum = rollouts_per_rank(G, dp_size)
     usable = 16
     assert usable % quantum == 0, "新量子下 buffer 长度恒为量子整数倍（取整恒等、不丢尾）"
     assert usable // quantum == 16 // quantum
@@ -363,16 +344,21 @@ def test_optimize_trainable_group_count_uses_the_quantum(dp_size: int):
 
 
 def test_rollout_slice_quantum_fails_closed_and_names_the_keys():
-    """★ A-8：`G % m != 0` / `G//m < 1` ⇒ 显式失败且**点名**要改哪个键。"""
-    cfg = _training(rollout_group_size=8)
-    with pytest.raises(ValueError, match="rollout_group_size"):
-        cfg.rollout_slice_quantum(3)
-    with pytest.raises(ValueError, match="dp_size"):
-        cfg.rollout_slice_quantum(3)
-    with pytest.raises(ValueError, match="不得大于"):
-        _training(rollout_group_size=2).rollout_slice_quantum(4)
-    with pytest.raises(ValueError, match="dp_size"):
-        cfg.rollout_slice_quantum(0)
+    """★ A-8：`G % m != 0` / `G//m < 1` ⇒ 显式失败且**点名**要改哪个键。
+
+    ⚠ 判据在 `assignment.validate_rollout_slicing`（异常类型 `AssignmentError`），
+    配置层的同名方法是重复真相源、已删（2026-12-22）。
+    """
+    from graspo.flow.backend.native.error import AssignmentError
+
+    with pytest.raises(AssignmentError, match="rollout_group_size"):
+        rollouts_per_rank(8, 3)
+    with pytest.raises(AssignmentError, match="dp_size"):
+        rollouts_per_rank(8, 3)
+    with pytest.raises(AssignmentError, match="不得大于"):
+        rollouts_per_rank(2, 4)
+    with pytest.raises(AssignmentError, match="dp_size"):
+        rollouts_per_rank(8, 0)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -393,13 +379,6 @@ def test_rollout_attempt_gathers_before_decision():
     assert src.index("gather_rollout_values") < src.index("decision = classify_group("), (
         "会合必须发生在 classify_group **之前**（否则决策输入仍是本地切片）"
     )
-
-
-def test_finalize_uses_whole_group_rewards_for_the_second_gate():
-    """★ 源码级（W2）：第二道门 `has_reward_variance` 必须用**会合后整组** rewards。"""
-    src = _src("graspo.flow.backend.native.trainer.rollout")
-    assert "has_reward_variance(whole_group_rewards)" in src
-    assert "has_reward_variance(rewards)" not in src
 
 
 def test_metadata_carries_entry_key_and_rollout_index():

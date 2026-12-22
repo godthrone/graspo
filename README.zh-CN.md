@@ -17,9 +17,10 @@ GRASPO (Group Relative Advantage Structured Policy Optimization) — GRPO 风格
   `REWARD_REGISTRY` 注册实现。递归 dict 比较，双分数（数值精度用于梯度，结构正确用于门控），
   多目标最优匹配，数值容差。要扩展更多打分能力，**只需改 reward 模块**——底层的标注模块与
   token 级梯度训练都不用动。
-- **组决策体系与防御纵深。** 六路分类（perfect_skip / trainable / invalid / retry /
-  no_preference_gap）在训练边界拦截噪声。token 级 advantage 只驱动可训练 token，避免模型
-  收敛到"差组里最好"。
+- **token 级门控——组不再是判定单位。** 组内每个位置单独判：读到它的 rollout 都写对 ⇒
+  该位置 advantage 记 0（不训）；有分歧 ⇒ 写对的 +1、写错的 −1。**唯一**的整组跳过理由 =
+  该组没有任何非零 advantage 的 token（`no_trainable_token_groups`）。旧的六路组判决
+  （perfect_skip / invalid / retry / no_preference_gap）已删除。
 
 **面向生产的基础设施：**
 
@@ -331,7 +332,7 @@ GRASPO 通过可扩展的 **`GraspoReward` 类**提供 reward 机制，并注册
    列表（list）内的 dict 元素会递归展开计分：`count_target_score` 将 dict 元素按完整结构计入分母，`count_check_score` 使用 raw check score 而非压缩后的 normalized 0-1 分。这确保复杂 dict 列表（如 tool-call `arguments`）的字段差异能正确反映在 reward 信号中，同时不影响 scalar 列表和扁平大 JSON（如工单字段抽取）的计分行为。
 4. 归一化 reward：标记分、结构化内容分、完全正确 bonus 和多余文本惩罚/奖励合成 `reward`、`content_score` 和 `all_right`。
 
-   `dict_compare_score` 返回 `CompareResult`，同时携带两个并行分数：完整 `dcs`（含数值叶节点，保留训练梯度）和 `base_dcs`（两边同步去除数值字段后比较，用于 `all_right` 判定）。这样 `distance_cm`、`angle_deg` 等数值字段仍通过 `content_score` 参与训练，但 `all_right` 只要求非数值结构匹配——动作正确但距离略有偏差的 completion 也算 "all right"，`perfect_skip` 和 `max_correct` 组决策不再被连续数值打分阻塞。
+   `dict_compare_score` 返回 `CompareResult`，同时携带两个并行分数：完整 `dcs`（含数值叶节点，保留训练梯度）和 `base_dcs`（两边同步去除数值字段后比较，用于 `all_right` 判定）。这样 `distance_cm`、`angle_deg` 等数值字段仍通过 `content_score` 参与训练，但 `all_right` 只要求非数值结构匹配——动作正确但距离略有偏差的 completion 也算 "all right"，`max_correct` / `not_correct` 这条**读数**不再被连续数值打分阻塞。
 
 关键输出：
 
@@ -461,8 +462,12 @@ GRASPO 目前仅支持 LoRA 训练，不支持全参数训练。
 - `temperature`、`top_p`：rollout sampling 设置。
 - `save_steps`：native checkpoint 间隔。`-1`（默认）禁用 step 级别 checkpoint，仅保留 epoch checkpoint。
 - `save_checkpoint_every_epoch`：每个 epoch 结束时保存可恢复 checkpoint（默认 `true`）。生产训练推荐保持开启。
-- `perfect_skip_reward_threshold`：跳过已解 prompt 的阈值。
-- `reject_unparseable_groups`：默认 true，当最好 completion 有 parse error 或 tool-call count mismatch 时，group 会被 retry 或丢弃，不参与训练。
+- `perfect_skip_reward_threshold`：组**读数**的阈值——该组最高分算 `trainable_max_correct` 还是
+  `trainable_not_correct`（名字是历史遗留；它**不再**跳过任何组：跳不跳由 token 判据定，见
+  `no_trainable_token_groups`）。
+- `reject_unparseable_groups`：**自 2026-12-22 起无效果**。它原来的作用是"最好 completion 有
+  parse error 就把整组 retry/丢弃"；那条组判决已删，不可解析的 completion 现在由 token 级门控
+  处理（纯散文只剩末尾 EOS 那一个 −1）。
 - `resume_from_checkpoint`：可恢复 GRASPO native checkpoint 目录。
 
 `training.replay_buffer_optimize_threshold` 由 `rollout_queue_batch_size * rollout_group_size` 派生（默认 8 × 8 = 64 条 completion），不能手动配置。`training.resume_from_checkpoint` 和 `lora.adapter_path` 互斥：前者恢复 native checkpoint 状态，后者只是 PEFT/GRASPO-PEFT LoRA warm-start。
@@ -579,12 +584,11 @@ SFT 训练不写入。
 
 ### 关键监控指标
 
-**组决策分类**（每 step）：
-- `perfect_skip`：已稳定答对，无需训练
-- `trainable`（max_correct / not_correct）：有训练价值
-- `invalid`：格式错误被丢弃
-- `invalid_no_preference_gap`：所有 completion 相同，无偏好信号
-- `retry`：rollout 失败后重试
+**token 门控**（每 step）：
+- `no_trainable_token_groups`：该组每个 token 的 advantage 都是 0 —— **唯一**的跳过理由
+- `trainable`（max_correct / not_correct）：该组最高分是否达标（是读数，不是门）
+- ⛔ 旧的四路组判决（`perfect_skip` / `invalid` / `invalid_no_preference_gap` / `retry`）
+  已不存在；指标或日志里若还有它们，读数会恒为 0
 
 **Reward 趋势**：
 - `reward_mean` / `reward_median` 上升 → 训练有效

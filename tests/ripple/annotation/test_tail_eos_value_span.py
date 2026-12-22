@@ -105,7 +105,8 @@ def _advantages(completions: list[str]) -> list[list[float]]:
 def test_completed_value_keeps_plus_one_when_structure_unclosed():
     """★ 修前红：值 span 被末尾 E 吃掉一个字符 ⇒ 5 个值 token 全 −1.0。
 
-    修后：值写对 ⇒ 除了承载末尾 E 的那一个 token，其余值 token 都是 +1.0。
+    修后：值写对 ⇒ 除了承载末尾 E 的那一个 token（−1.0），其余值 token **不被罚**
+    （转正后「组内都写对」的字段被门控成 0.0，所以这里断言 0.0 而不是 +1.0）。
     """
     completion = UNCLOSED_FULL_VALUE
     positions = _value_positions(completion)
@@ -114,7 +115,8 @@ def test_completed_value_keeps_plus_one_when_structure_unclosed():
     advantages = _advantages([completion] * 8)
     for row in advantages:
         for token in positions[:-1]:
-            assert row[token] == 1.0, f"值写对却被罚：token {token} = {row[token]}"
+            # 值字段整组都写对 ⇒ 逐位置门控 ⇒ **0**（不训，⛔ 不是被罚成 −1.0）
+            assert row[token] == 0.0, f"值写对却被罚：token {token} = {row[token]}"
         # 末尾 E 落在这一个 token 上：未闭合的惩罚**仍在**，且只有这一处
         assert row[positions[-1]] == -1.0
 

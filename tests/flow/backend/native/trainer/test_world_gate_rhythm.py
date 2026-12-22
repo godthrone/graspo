@@ -48,9 +48,7 @@ from graspo.ripple.monitoring.stats import (  # noqa: E402
 )
 
 _REPO = Path(__file__).resolve().parents[5]
-_TRAINER_SRC = (
-    _REPO / "src" / "graspo" / "flow" / "backend" / "native" / "trainer" / "trainer.py"
-)
+_TRAINER_SRC = _REPO / "src" / "graspo" / "flow" / "backend" / "native" / "trainer" / "trainer.py"
 
 
 # ── 假协作者（绕过 __init__：不建 runtime、不碰 GPU、不建真进程组）──────────────
@@ -140,12 +138,18 @@ def _make_trainer(
     trainer.started_at = 0.0
     trainer._smoke_boundary = False
     trainer.backend_name = "native"
-    trainer.logger = None
+    # `_write_error_log` 在不训分支里写 ``logs/events.jsonl``（转正后这条路径 = 空组/接线错误）
+    trainer.logger = SimpleNamespace(write_event=lambda *args, **kwargs: None)
     return trainer
 
 
-def _record(*, decision: str = "perfect_skip", retry: bool = False) -> SimpleNamespace:
-    """`AttemptRecord` 的最小鸭子类型（走 `_finalize_sample` 的 perfect-skip 真分支）。"""
+def _record(*, decision: str = "invalid", retry: bool = False) -> SimpleNamespace:
+    """`AttemptRecord` 的最小鸭子类型（走 `_finalize_sample` 的 **不训** 真分支）。
+
+    ⚠ 2026-12-22 转正后「不训」只剩空组一种取值（``invalid``）：``perfect_skip`` /
+    ``invalid_no_preference_gap`` 两个桶已随组判据退出删除。本文件的主题是**门节奏**，
+    这里只需要一条"不进训练"的路径；``logger`` 用下面的桩（真分支会写 error 事件）。
+    """
     return SimpleNamespace(
         decision=SimpleNamespace(
             should_retry=retry,
@@ -215,9 +219,7 @@ def test_retry_does_not_add_or_lose_gates() -> None:
     second_pass = [_record() for _ in range(2)]
     gate = mock.Mock(name="_maybe_optimize", return_value=False)
     with (
-        mock.patch.object(
-            trainer, "_rollout_queue_attempt", side_effect=[first_pass, second_pass]
-        ),
+        mock.patch.object(trainer, "_rollout_queue_attempt", side_effect=[first_pass, second_pass]),
         mock.patch.object(trainer, "_collective_any_pending", side_effect=[True, False]),
         mock.patch.object(trainer, "_maybe_optimize", gate),
     ):
@@ -313,7 +315,7 @@ def test_per_queue_implementation_makes_the_frequency_assertion_red(tmp_path: Pa
     trainer.started_at = 0.0
     trainer._smoke_boundary = False
     trainer.backend_name = "native"
-    trainer.logger = None
+    trainer.logger = SimpleNamespace(write_event=lambda *args, **kwargs: None)
     samples = [object() for _ in range(8)]
     records = [_record() for _ in samples]
     gate = mock.Mock(name="_maybe_optimize", return_value=False)
@@ -596,9 +598,7 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _launch_gloo_pair(
-    tmp_path: Path, *, mode: str, n_prompts: list[int]
-) -> tuple[list, Path]:
+def _launch_gloo_pair(tmp_path: Path, *, mode: str, n_prompts: list[int]) -> tuple[list, Path]:
     script = tmp_path / "gloo_child_ua.py"
     script.write_text(_GLOO_CHILD, encoding="utf-8")
     out_path = tmp_path / f"ua_{mode}_{n_prompts[0]}_{n_prompts[1]}.jsonl"

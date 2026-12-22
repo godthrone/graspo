@@ -110,24 +110,27 @@ _PERFECT_TARGETS = _make_targets_tool_call(
 )
 
 
-def test_perfect_completion_structure_tokens_positive():
-    """完美匹配的 completion：S 与 V token 都是 +1.0，整条无负值。"""
+def test_perfect_completion_has_no_trainable_token():
+    """★ 完美匹配的 completion（组里只有它）⇒ **全 0**：没有任何可学的信号。
+
+    ⚠ 2026-12-22 转正后逐位置门控是唯一口径：结构与值位置「组内（这里 = 它自己）都写对」
+    ⇒ 一律 0。旧断言「S 与 V 都是 +1.0、至少一个 +1.0」是门控之前的口径
+    （每条 rollout 无条件拿结构前缀 +1，正是被删掉的那笔恒定偏置）。
+    """
     adv = _compute_advantages([_PERFECT_TOOL_CALL], _PERFECT_TARGETS)
 
     assert len(adv) == 1
-    # 所有 token 的 advantage 应 >= 0（完美匹配：S=+1.0, 值对 ⇒ V=+1.0, 无 E）
     for a in adv[0]:
         assert a >= 0.0, f"expected non-negative advantage, got {a}"
-    # 至少有一个 S token 的 advantage=+1.0
-    assert any(a == 1.0 for a in adv[0]), f"expected at least one +1.0 advantage, got {adv[0]}"
+    assert all(a == 0.0 for a in adv[0]), f"全对组不该有任何可训 token，实测 {adv[0]}"
 
 
-def test_perfect_completion_n1_value_tokens_are_plus_one():
-    """★ n=1（组内只有一条）：正确的值 token 是 +1.0，0.0 只出现在 W（值前空白）。
+def test_perfect_completion_n1_value_tokens_are_gated_to_zero():
+    """★ n=1（组内只有一条）：正确的值 token 是 **0.0**（组内全对 ⇒ 门控 ⇒ 不训）。
 
-    P2（2026-11-18）口径：值 token 是 ±1，只看它自己对不对 ⇒ 完美 completion 里
-    **没有** 0.0 的值 token。旧 docstring 写的「n=1 安全零（V=0，μ_f=raw）」是 μ_f 时代的
-    结论，已随 P2 删除；原断言实际检查的 4 个 0 是 W token（值前空白），不是值 token。
+    ⚠ 这条替换掉 P2 时代的 "n=1 正确值恒 +1.0"：值 token 的 ±1 只在**有分歧**的字段上出现
+    （见 ``test_group_value_advantage_follows_each_completion`` 的三条组）。
+    与 W（值前空白）的 0.0 现在同值，但来源不同：W 是"没有信号"，V 是"组内全对 ⇒ 不训"。
     """
     adv = _compute_advantages([_PERFECT_TOOL_CALL], _PERFECT_TARGETS)[0]
     tags = _annotate_completion(_PERFECT_TOOL_CALL, _PERFECT_TARGETS).tags
@@ -137,7 +140,7 @@ def test_perfect_completion_n1_value_tokens_are_plus_one():
     # 也算值域：写对 ⇒ 整段 VALUE(__tool_name__)，取值 +1.0）
     assert len(value_positions) == 29, "构造前提：两个值 9 字符 + 工具名 20 字符标 V"
     for position in value_positions:
-        assert adv[position] == 1.0, f"正确的值 token@{position} 必须 +1.0，实测 {adv[position]}"
+        assert adv[position] == 0.0, f"组内全对的值 token@{position} 必须 0.0，实测 {adv[position]}"
 
     waste_positions = [i for i, tag in enumerate(tags) if tag == CharTag.WASTE]
     assert len(waste_positions) == 4, "构造前提：两个值前的空白共 4 个字符标 W"
@@ -179,8 +182,9 @@ def test_broken_completion_has_error_token():
     assert error_positions, "构造前提：该 completion 必须有 E 定位"
     error_pos = error_positions[0]
     assert adv[0][error_pos] == -1.0, f"错处必须 −1.0（惩罚错字符），实测 {adv[0][error_pos]}"
-    nonzero = [(index, value) for index, value in enumerate(adv[0]) if value != 0.0]
-    assert nonzero == [(error_pos, -1.0)], f"P4：除错处外全部 0，实测非零 {nonzero}"
+    assert all(value == 0.0 for value in adv[0][error_pos + 1 :]), (
+        f"错处之后必须全 0（drop_from），实测 {adv[0][error_pos + 1 :]}"
+    )
 
 
 # ── 值 token 只看自己对不对（P2：μ_f 已删）───────────────────────────────────
@@ -220,9 +224,26 @@ def test_group_value_advantage_follows_each_completion():
     for position in _positions(wrong_angle, "40"):
         assert adv[2][position] == -1.0, f"C 的 angle_deg@{position} 必须 −1.0"
 
-    # 逐条闭合：单条成组算出来的结果与三条成组时**完全一致**（无组内耦合）
+    # ⚠ 「逐条闭合」在转正后只在**有分歧**的字段上成立：单条成组时该字段是「组内全对」
+    #   ⇒ 被门控成 0（= 主席裁定的「组内全对就不训」）。所以这里改成钉两件真事：
+    #   a) 有分歧的字段上，同一条 completion 的值 token 与邻居**无关**；
+    #   b) 组内全对时它被门控成 0（依赖邻居是有意的，不是回归）。
+    def _value_positions_of(text: str) -> list[int]:
+        tags = _annotate_completion(text, _PERFECT_TARGETS).tags
+        return [index for index, tag in enumerate(tags) if tag == CharTag.VALUE]
+
     alone = _compute_advantages([perfect], _PERFECT_TARGETS)[0]
-    assert alone == adv[0], "值 token 的优势不得依赖同组其它 completion"
+    assert all(alone[position] == 0.0 for position in _value_positions_of(perfect)), (
+        "组内全对（n=1）⇒ 值 token 全部被门控成 0"
+    )
+    # a) 同一个字段在两组里都**有分歧** ⇒ 这条 completion 的值 token 读数相同（逐条闭合）
+    with_two = _compute_advantages([perfect, wrong_action], _PERFECT_TARGETS)
+    assert with_two[0][_positions(perfect, "逆时针旋转")[0]] == 1.0
+    assert adv[0][_positions(perfect, "逆时针旋转")[0]] == 1.0
+    # b) 换邻居会改变读数只在「该字段组内是否都写对」这一件事上：
+    #    两条组里 angle 都对 ⇒ 门控 0；三条组里 angle 有分歧 ⇒ 回到 +1.0。
+    assert with_two[0][_positions(perfect, "16.9")[0]] == 0.0
+    assert adv[0][_positions(perfect, "16.9")[0]] == 1.0
 
 
 # ── 确定性验证 ────────────────────────────────────────────────────────────────

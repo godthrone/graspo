@@ -68,36 +68,21 @@ def _trainer_stub(source: _FakeRolloutSource, *, rollout_max_retries: int):
     return trainer
 
 
-def test_zero_variance_group_triggers_a_real_rerollout_and_uses_the_second_group():
-    """第一次零方差 ⇒ retry；第二次有区分度 ⇒ 被采用（旧组不进训练）。"""
-    source = _FakeRolloutSource([(0.4, 0.4), (0.4, 1.0)], rollout_max_retries=5)
+def test_retry_criterion_is_out_of_the_loop(
+    monkeypatch,
+) -> None:
+    """★ 组判据退出（2026-12-22 转正）⇒ 零方差组**不再重采**。
+
+    「丢不丢这组」在 P5 下由 token 判据（``has_trainable_tokens``）决定，**不是** reward 的
+    方差 ⇒ 判 ``TRAINABLE_NOT_CORRECT`` 而不是 ``RETRY``，重采样循环跑一次就结束。
+    """
+    source = _FakeRolloutSource([(0.4, 0.4)], rollout_max_retries=5)
     trainer = _trainer_stub(source, rollout_max_retries=5)
 
     trainer._sample_queue([object()], epoch=0)
 
-    assert source.calls == 2, "零方差组必须被**重新 rollout**（旧实现是直接 skip，只跑 1 次）"
-    assert len(trainer.finished) == 1
+    assert source.calls == 1, f"P5 下不得因为 reward 零方差重采，实际 rollout 了 {source.calls} 次"
     state = trainer.finished[0]
-    assert state.retry_count == 1
-    assert [attempt.decision.decision for attempt in state.attempts] == [
-        GroupDecision.RETRY,
-        GroupDecision.TRAINABLE_MAX_CORRECT,
-    ]
-    # 被采用的是**第二次** rollout 的 reward 分布（旧的那组不要了）
-    assert list(state.attempts[-1].rewards) == [0.4, 1.0]
-
-
-def test_retry_budget_terminates_in_invalid_without_looping_forever():
-    """一直零方差 ⇒ 走满上限后终结，最终判 ``INVALID``，且每次尝试都留痕。"""
-    source = _FakeRolloutSource([(0.4, 0.4)], rollout_max_retries=3)
-    trainer = _trainer_stub(source, rollout_max_retries=3)
-
-    trainer._sample_queue([object()], epoch=0)  # 不终结的话这里会一直转
-
-    assert source.calls == 4, f"首跑 + 3 次重试 = 4 次 rollout，实际 {source.calls}"
-    assert len(trainer.finished) == 1, "预算耗尽后必须终结（判 INVALID），不许无限重试"
-    state = trainer.finished[0]
-    assert state.retry_count == 3, "重试次数必须记账（= training.rollout_max_retries）"
-    assert len(state.attempts) == 4, "每一次尝试都要留痕（记账，不许静默丢）"
-    assert state.attempts[-1].decision.decision is GroupDecision.INVALID
-    assert state.attempts[-1].decision.should_train is False
+    assert len(state.attempts) == 1, "只有一次尝试（重采预算一次都没用）"
+    assert state.attempts[0].decision.decision is GroupDecision.TRAINABLE_NOT_CORRECT
+    assert state.attempts[0].decision.should_retry is False

@@ -47,7 +47,7 @@ class StructureError:
             ⇒ 名字长短、值长短都不会改变 rank。
             ⚠ 与 P3 的 ``k`` **同一坐标系、同一近似**：参数是无序集合匹配，参数乱序时同一
             rank 在不同 rollout 上可能对应不同的 GT 单元（见
-            :func:`~graspo.ripple.annotation.advantages.all_correct_structure_chars`）。
+            :func:`~graspo.ripple.annotation.advantages.all_correct_structure_slots`）。
         char_index: 该错误字符在**本条 completion 文本**里的下标。⛔ 本条自己的坐标系，
             不可跨 rollout 比较（工具名/值长短不同会让同一 GT 位置落在不同字符下标上）。
         correct_char: GT 在该位置应有的那**一个**字符；``""`` = GT 在此处没有对照写法
@@ -67,11 +67,18 @@ class AnnotationResult:
     ``structure_error`` 只承载 P4 需要的**首个结构错误**（位置 + GT 在那里的字符）；
     ⛔ 不重复 ``tags`` 已经表达的 E/D 语义。``None`` = 本条没有结构错误，或该格式不适用
     P4（json，见 :func:`annotate`）。
+
+    ``structure_slots`` 只承载 P3 的 ``k`` 需要的**逐字符 GT 结构槽位身份**（「这个字符是
+    GT 结构流里的第几个结构字符」，见 ``tool_call_labeler._structure_slot_bases``）：
+    只给**写对**的结构字符记，其余（值/空白/错处的 E/没走到的地方）一律 ``None``；
+    整体为 ``None`` = 本条没有槽位身份可比（json 格式，或 P3 的 A/B 开关都关时**不生成**）。
+    ⛔ 它不改任何标签语义，只给下游一个「位置代理之外」的对齐坐标。
     """
 
     tags: list[CharTag]
     fields: list[str | None]
     structure_error: StructureError | None = None
+    structure_slots: list[int | None] | None = None
 
 
 def annotate(inp: AnnotationInput) -> AnnotationResult:
@@ -98,12 +105,17 @@ def annotate(inp: AnnotationInput) -> AnnotationResult:
     if inp.format_type == "tool_call":
         from graspo.ripple.annotation.tool_call_labeler import annotate_tool_call
 
-        tags, fields, structure_error = annotate_tool_call(
+        tags, fields, structure_error, structure_slots = annotate_tool_call(
             text=inp.completion_text,
             targets=inp.targets,
             check_think=inp.check_think,
         )
-        return AnnotationResult(tags=tags, fields=fields, structure_error=structure_error)
+        return AnnotationResult(
+            tags=tags,
+            fields=fields,
+            structure_error=structure_error,
+            structure_slots=structure_slots,
+        )
     if inp.format_type == "json":
         from graspo.ripple.annotation.json_labeler import annotate_json
 

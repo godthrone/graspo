@@ -21,10 +21,13 @@ GRASPO (Group Relative Advantage Structured Policy Optimization) — GRPO-style 
   gating), multi-target best-match, and numeric tolerance. To add more scoring
   abilities you extend the reward module only — the annotation module and
   token-level gradient training stay unchanged.
-- **Group decision with defense-in-depth.** Six-way classification
-  (perfect_skip / trainable / invalid / retry / no_preference_gap) filters
-  noisy groups before they enter training. Token-level advantage drives only the
-  trainable tokens, so the model is not pushed to be "best in a bad group."
+- **Token-level gating — the group is no longer the unit of decision.** Each
+  position in a group is judged on its own: if every rollout that reached it wrote
+  it correctly, its advantage is 0 (not trained); if rollouts disagree, the
+  correct tokens get +1 and the wrong ones −1. The only reason a whole group is
+  skipped is that it has **no token with a non-zero advantage**
+  (`no_trainable_token_groups`). The former six-way group verdicts
+  (perfect_skip / invalid / retry / no_preference_gap) are gone.
 
 **Infrastructure designed for production:**
 
@@ -404,8 +407,8 @@ A completion is scored in four steps:
    still flow through `content_score` for training, but `all_right` only
    requires non-numeric structure to match — an action-type-correct completion
    with a slightly-off distance is still considered "all right", so
-   `perfect_skip` and `max_correct` group decisions are no longer blocked by
-   continuous numeric scores.
+   the `max_correct` / `not_correct` report is no longer blocked by continuous
+   numeric scores.
 
 The important outputs are:
 
@@ -579,10 +582,13 @@ training.
   checkpoints, leaving only epoch checkpoints.
 - `save_checkpoint_every_epoch`: save a recoverable checkpoint at the end of each
   epoch (default `true`). Recommended for production training.
-- `perfect_skip_reward_threshold`: threshold for skipping already-solved groups.
-- `reject_unparseable_groups`: when true (default), groups whose best completion
-  has parse errors or tool-call count mismatch are retried or discarded instead
-  of being used for training.
+- `perfect_skip_reward_threshold`: threshold for the group's **report** — whether
+  the best completion counts as `trainable_max_correct` (legacy name; it no longer
+  skips anything: skipping is decided per token, see `no_trainable_token_groups`).
+- `reject_unparseable_groups`: **inert** since 2026-12-22. It used to retry/discard
+  groups whose best completion had parse errors; that group verdict is gone, and
+  unparseable completions are now handled by token-level gating (a prose completion
+  keeps only its tail-EOS −1 token).
 - `resume_from_checkpoint`: recoverable GRASPO native checkpoint directory.
 
 `training.replay_buffer_optimize_threshold` is derived as
@@ -747,12 +753,13 @@ RL-only and not written during SFT training.
 
 ### Key Monitoring Indicators
 
-**Group Classification** (per step):
-- `perfect_skip`: already stable, no training needed
-- `trainable` (max_correct / not_correct): has training value
-- `invalid`: format-broken, discarded
-- `invalid_no_preference_gap`: all completions identical, no signal
-- `retry`: rollout failed, retrying
+**Token gating** (per step):
+- `no_trainable_token_groups`: groups where every token has advantage 0 — the
+  **only** skip reason
+- `trainable` (max_correct / not_correct): whether the group's best completion
+  reached the threshold (a report, not a gate)
+- ⛔ the old group verdicts (`perfect_skip`, `invalid`, `invalid_no_preference_gap`,
+  `retry`) no longer exist; a metric or log line carrying them would read 0 forever
 
 **Reward Trends**:
 - `reward_mean` / `reward_median` rising → training is effective

@@ -17,6 +17,8 @@ from graspo.flow.backend.native.trainer.rollout_shard import (
     gather_field_names,
     gather_field_stats,
     gather_rollout_values,
+    gather_structure_gate,
+    gather_value_field_counts,
     union_field_names,
 )
 from graspo.ripple.annotation.advantages import (
@@ -24,12 +26,16 @@ from graspo.ripple.annotation.advantages import (
     compute_ripple_advantages,
     field_means,
     group_field_stats,
-    group_structure_char_counts,
-    structure_error_ranks,
+    structure_gate_payload,
+    value_gate_payload,
 )
 from graspo.ripple.annotation.labeler import AnnotationInput, annotate
 from graspo.ripple.buffer import Experience
-from graspo.ripple.group_decision import classify_group, group_stats, has_reward_variance
+from graspo.ripple.group_decision import (
+    classify_group,
+    group_stats,
+    has_trainable_tokens,
+)
 from graspo.ripple.monitoring.stats import AttemptRecord, QueuedSample
 from graspo.ripple.monitoring.summary import (
     monitor_group,
@@ -87,7 +93,9 @@ class RolloutMixin:
         dp_size = int(getattr(degree, "dp_size", 1) or 1)
         return max(1, dp_size)
 
-    def _generate_groups(self, samples: list[Any], *, rollouts_per_rank: int | None = None) -> list[Any]:
+    def _generate_groups(
+        self, samples: list[Any], *, rollouts_per_rank: int | None = None
+    ) -> list[Any]:
         """为 samples 生成 rollout groups。
 
         :param rollouts_per_rank: ★ rollout 分卡下每卡对**每条** prompt 的 rollout 数
@@ -261,8 +269,8 @@ class RolloutMixin:
         )
         field_stats: list[dict[str, tuple[float, int]]] | None = None
         field_names: list[str] = []
-        group_min_structure_chars: list[int] | None = None
-        group_first_structure_error_rank: list[int] | None = None
+        group_structure_slots: list[tuple[frozenset[int], frozenset[int]]] | None = None
+        group_value_field_counts: list[dict[str, tuple[int, int]]] | None = None
         if sharded:
             # ``μ_f`` 是组内**唯一**的跨条耦合量（`report.md` §4-③）⇒ 决策前把各卡切片的
             # `(Σraw, n)` 合并成整组统计，`_finalize_sample` 再把整组 μ 注入
@@ -289,55 +297,37 @@ class RolloutMixin:
                 field_names=field_names,
                 what="μ_f 的 (Σraw, n)",
             )
-            # ★ P3 的 ``k`` 是**整组**各条结构字符数的最小值（`ripple` 的
-            #   `all_correct_structure_chars`）。本卡切片只有 ``G//m`` 条 ⇒ 本卡 min ≥ 整组
-            #   min，直接用它会把「本卡都写对、别的卡写短了」的结构位置也置 0（过度 mask
-            #   ⇒ dp=1 与 dp≥2 读数不可比）。这里把逐条结构字符数（**整数标量**，与既有
-            #   gather 的载荷同形，⛔ 不扩契约）按既有通道会合，取整组最小值再回传
-            #   `compute_group_advantages(group_min_structure_chars=...)`。
-            #   ⛔ 本层不数 S 字符：口径（末尾 EOS / 标注）是算法层语义，重写即双真相源。
-            whole_structure_counts = gather_rollout_values(
+            # ⛔ P3 的 ``k``（组内结构字符数最小值）与它的跨卡 ``min`` 会合随 P3 一起删除
+            #   （2026-12-22 转正：逐位置门控按 **GT 槽位身份**判「组内全对」，不再用位置代理）。
+            # ⛔ **没有** P4 的跨卡会合了：2026-12-22 主席裁定 **P4 逐 rollout**
+            #   （一条 rollout 的结构错只影响它自己，见 ``ripple`` 的 P4 段）⇒
+            #   「整组最靠前错处」这个量不存在，那一份 ``min`` 归约载荷随之删除。
+            # ★★ 逐位置门控要**整组**的「谁读到了 / 谁写错了」与「每个字段几条读到、几条
+            #    满分」。本卡切片只有 ``G//m`` 条 ⇒ 直接用会把「本卡都写对、别的卡写错了」
+            #    的位置判成全对（过度 mask）。两份载荷都是小对象（整数槽位 id 集合 /
+            #    字段名+计数），走 ``all_gather_object`` 那条已登记的通道按整组
+            #    **取并 / 整数求和**；判据仍在 ``ripple`` 一处算式里，⛔ 本层不重写。
+            #    ⛔ 载荷里没有文本、没有标注对象。
+            group_structure_slots = gather_structure_gate(
                 self.runtime,
                 [
-                    torch.tensor(
-                        self._prompt_structure_char_counts(
-                            entry["state"], entry["generation"], entry["annotations"]
-                        ),
-                        dtype=torch.float64,
+                    self._prompt_structure_gate_payload(
+                        entry["state"], entry["generation"], entry["annotations"]
                     )
                     for entry in local
                 ],
                 cutoff=cutoff,
-                rollouts_per_rank=rpr,
-                what="结构字符数（P3 的 k）",
             )
-            group_min_structure_chars = [
-                int(whole.min().item()) for whole in whole_structure_counts
-            ]
-            # ★ P4 的"最靠前结构错处"同样是**整组**量（`ripple` 的
-            #   `first_structure_error_chars`）：本卡切片只有 ``G//m`` 条 ⇒ 本卡 min ≥ 整组
-            #   min，直接用会把"别的卡上更靠前的那个错处"当成不存在（训练了本不该训练的
-            #   位置 ⇒ dp=1 与 dp≥2 读数不可比）。同 P3：逐条 rank 是**整数标量**，走既有
-            #   gather 通道会合后取整组 min，回传
-            #   `compute_group_advantages(group_first_structure_error_rank=...)`。
-            #   ⛔ 本层不判"哪个错误算结构错误"：那是算法层语义
-            #   （`structure_error_ranks`），重写即双真相源。
-            whole_error_ranks = gather_rollout_values(
+            group_value_field_counts = gather_value_field_counts(
                 self.runtime,
                 [
-                    torch.tensor(
-                        structure_error_ranks(list(entry["annotations"])),
-                        dtype=torch.float64,
+                    self._prompt_value_gate_payload(
+                        entry["state"], entry["generation"], entry["annotations"]
                     )
                     for entry in local
                 ],
                 cutoff=cutoff,
-                rollouts_per_rank=rpr,
-                what="结构错误 rank（P4 的最靠前）",
             )
-            group_first_structure_error_rank = [
-                int(whole.min().item()) for whole in whole_error_ranks
-            ]
 
         records: list[AttemptRecord] = []
         for index, entry in enumerate(local):
@@ -429,24 +419,25 @@ class RolloutMixin:
                 # ★ 分卡相关的会合结果存进 **flow 自己的**旁挂表（⛔ 不给算法层的
                 #   `AttemptRecord` 加字段：那是 `ripple/` 的数据契约）。
                 self._ucd_payload_store()[id(state)] = {
-                    "whole_group_rewards": decision_rewards,
-                    "whole_group_content_scores": decision_content,
+                    # ⛔ 只留在这一处还有读点的载荷（`whole_group_rewards` /
+                    #   `whole_group_content_scores` / `field_names` 三个键已删：零读点；
+                    #   前两个的消费者是 2026-12-22 转正删掉的第二道门）。
+                    # ⚠ `field_stats` 是 μ_f 的会合输入，P2 起没有消费者，本轮挂账（见
+                    #   p5-dp 报告「债 2」）。
                     "field_stats": field_stats[index] if field_stats is not None else None,
-                    "field_names": list(field_names),
-                    # ★ P3 的 k（整组结构字符数最小值）；未分卡（dp=1）时为 None ⇒
-                    #   算法层走本地 min，逐位不变。
-                    "group_min_structure_chars": (
-                        group_min_structure_chars[index]
-                        if group_min_structure_chars is not None
+                    # ★ P5 的两份整组载荷（dp>1）；未分卡（dp=1）时为 None ⇒ 算法层用
+                    #   本卡切片的判据，**逐位不变**。
+                    "group_structure_slots": (
+                        group_structure_slots[index] if group_structure_slots is not None else None
+                    ),
+                    "group_value_field_counts": (
+                        group_value_field_counts[index]
+                        if group_value_field_counts is not None
                         else None
                     ),
-                    # ★ P4 的"整组最靠前结构错处 rank"；未分卡（dp=1）时为 None ⇒
-                    #   算法层走本地 min，逐位不变。
-                    "group_first_structure_error_rank": (
-                        group_first_structure_error_rank[index]
-                        if group_first_structure_error_rank is not None
-                        else None
-                    ),
+                    # ★ 「本次调用只持整组的一个分片」的**显式证据**（算法层的
+                    #   ``holds_group_shard``）：分卡时 True ⇒ 两份整组载荷必须到齐。
+                    "holds_group_shard": bool(sharded),
                     "annotations": entry["annotations"],
                     "is_padding": False,
                 }
@@ -515,30 +506,51 @@ class RolloutMixin:
             numeric_tolerance=float(self.reward.config.numeric_tolerance),
         )
 
-    def _prompt_structure_char_counts(
+    def _prompt_structure_gate_payload(
         self, state: QueuedSample, generation: Any, annotations: list[Any]
-    ) -> list[int]:
-        """单条 prompt **本卡切片**各条 completion 的结构字符数（P3 的 ``k`` 的会合输入）。
+    ) -> tuple[frozenset[int], frozenset[int]]:
+        """单条 prompt **本卡切片**的 P5 结构门控载荷 ``(读到, 写错)`` 槽位集合。
 
-        走 ``ripple`` 的 :func:`~graspo.ripple.annotation.advantages.group_structure_char_counts`
-        —— ⛔ 本层不自己数 S 字符（末尾 EOS 后处理是算法层语义，重写即双真相源）。
-        ``truncated_by_max`` 与 ``_finalize_sample`` 共用 :meth:`_truncated_by_max`
-        ⇒ 会合出的 ``k`` 与算法层实际用的计数**同一口径**。
+        走 ``ripple`` 的 :func:`structure_gate_payload` —— ⛔ 本层不自己数「谁读到/谁写错」
+        （末尾 EOS 后处理是算法层语义，重写即双真相源）。``truncated_by_max`` 与
+        ``_finalize_sample`` 共用 :meth:`_truncated_by_max` ⇒ 会合出的「写错」集合与算法层
+        实际用的**同一口径**。
         """
         format_type = "tool_call" if state.sample.expects_tool_calls else "json"
-        return group_structure_char_counts(
+        payload = structure_gate_payload(
             completions=list(generation.completions),
             annotations=list(annotations),
             format_type=format_type,
             truncated_by_max=self._truncated_by_max(generation),
         )
+        # 逐条 → 整卡切片的并集（并集与顺序无关 ⇒ 拆卡后再跨卡取并，等于整组取并）。
+        return (
+            frozenset().union(*(reads for reads, _errors in payload)),
+            frozenset().union(*(errors for _reads, errors in payload)),
+        )
+
+    def _prompt_value_gate_payload(
+        self, state: QueuedSample, generation: Any, annotations: list[Any]
+    ) -> dict[str, tuple[int, int]]:
+        """单条 prompt **本卡切片**的 P5 值门控载荷 ``{字段: (读到条数, 满分条数)}``。
+
+        走 ``ripple`` 的 :func:`value_gate_payload`（它自己再走 ``group_value_spans`` +
+        ``value_gate_counts`` 那两条唯一出处）⇒ 与 ``_finalize_sample`` 的 dp=1 路径
+        **同一口径**（含 ``numeric_tolerance``）。
+        """
+        return value_gate_payload(
+            completions=list(generation.completions),
+            annotations=list(annotations),
+            targets=state.sample.targets,
+            numeric_tolerance=float(self.reward.config.numeric_tolerance),
+        )
 
     def _truncated_by_max(self, generation: Any) -> list[bool]:
         """逐条 completion 是否被 ``max_new_tokens`` 硬截断（★ 单一真相源）。
 
-        两处调用：attempt 阶段的结构字符统计（:meth:`_prompt_structure_char_counts`）与
+        两处调用：attempt 阶段的 P5 门控载荷（:meth:`_prompt_structure_gate_payload`）与
         ``_finalize_sample`` 的 advantage 计算。两者必须拿到**同一份**标志——否则末尾 EOS
-        后处理会把 S 字符改判成 E（或反之），会合出的 ``k`` 与实际用的 S 计数错位。
+        后处理会把某个字符改判成 E（或反之），会合出的「写错」集合与实际用的错位。
         """
         tokenizer = self.runtime._require_adapter().tokenizer
         return [
@@ -557,9 +569,7 @@ class RolloutMixin:
         （长度 = 本卡切片长度），会合后按**全局** ``best_idx`` 查表 ⇒ 与单卡整组同值。
         """
         flags = [
-            1
-            if (bool(parsed.parse_errors) or float(score) == 0.0)
-            else 0
+            1 if (bool(parsed.parse_errors) or float(score) == 0.0) else 0
             for parsed, score in zip(
                 entry["parsed_completions"], entry["content_scores"], strict=True
             )
@@ -617,8 +627,6 @@ class RolloutMixin:
             "reward_max_median_gap": decision.reward_max_median_gap,
             "generation_metadata": public_generation_metadata(generation.metadata or {}),
         }
-        if decision.decision.value == "invalid_no_preference_gap":
-            payload["invalid_reason"] = "no_preference_gap"
         return payload
 
     # ── 样本最终化 ────────────────────────────────────────────────────────────
@@ -626,9 +634,16 @@ class RolloutMixin:
     def _finalize_sample(self, state: QueuedSample, *, epoch: int) -> bool:
         """对已完成 rollout 的样本进行最终处理：决策、追加 replay buffer。
 
-        ★ **rollout 分卡（U-C）**：第二道门（``has_reward_variance``）必须用**会合后的整组**
-        ``rewards``（W2）—— 否则逐卡可训条数仍会不等（`【更正 X-01】`）。
+        ★ **rollout 分卡（U-C）**：决策输入（``classify_group`` 的 rewards / content_scores）
+        必须是**会合后的整组**（W2）—— 否则逐卡读数不等（`【更正 X-01】`）。
         ``dp_size <= 1`` 时旁挂表里放的就是本地整组 ⇒ 逐位不变。
+
+        ★★ **2026-12-22 转正**（P5 为唯一口径）：两道**组判据**都已退出：
+        ``decision.should_train`` 恒真（:func:`~graspo.ripple.group_decision.classify_group` 不再
+        产出 perfect_skip / retry / invalid ⇒ native 的 ``_sample_queue`` 重采循环也不再被它
+        触发）；唯一的跳过理由变成「该组没有任何非零 advantage 的 token」（:func:`~graspo.ripple.group_decision.has_trainable_tokens`，
+        判在 advantage 算完之后，记进 ``stats.no_trainable_token_groups``）。
+        ⚠ 上面说的是 **graspo 的 RETRY 谓词**；msswift 侧的上游重采样（``std == 0``）不受影响。
         """
         if not state.attempts:
             raise RuntimeError("Cannot finalize queued sample without rollout attempts")
@@ -636,33 +651,18 @@ class RolloutMixin:
         generation = record.generation
         rewards = record.rewards
         shard = self._ucd_payload_store().pop(id(state), None)
-        whole_group_rewards = (
-            list(shard["whole_group_rewards"]) if shard is not None else list(rewards)
-        )
         decision = record.decision
         readable = record.readable
         timing = record.timing
         if not decision.should_train:
-            if decision.decision.value == "perfect_skip":
-                self.stats.perfect_skipped += 1
-            elif decision.decision.value == "invalid_no_preference_gap":
-                self.stats.invalid_no_preference_gap += 1
-            else:
-                self.stats.invalid += 1
-                self._write_error_log(readable, decision.decision.value)
-            if self._is_primary():
-                self.logger.write_raw({**readable, "raw": raw_generation_payload(generation)})
-            self._commit_sample_attempts(state, epoch=epoch)
-            return self._finish_sample_and_maybe_optimize(epoch=epoch)
-        if not has_reward_variance(whole_group_rewards):
+            # ★ 2026-12-22 转正后这里只剩**空组**一种（``INVALID``：没有 rollout 可判 =
+            #   接线/配置错误）。⭐ 保留这道守卫是 fail-closed：真出了意外取值就不进训练。
             self.stats.invalid += 1
-            self._write_error_log(readable, "no_reward_variance")
+            self._write_error_log(readable, decision.decision.value)
             if self._is_primary():
                 self.logger.write_raw({**readable, "raw": raw_generation_payload(generation)})
-            timing["decision"] = "invalid"
             self._commit_sample_attempts(state, epoch=epoch)
             return self._finish_sample_and_maybe_optimize(epoch=epoch)
-
         old_logprob_started_at = time.monotonic()
         has_multimodal_rows = isinstance(generation.metadata, dict) and (
             "_multimodal_rows" in generation.metadata
@@ -729,15 +729,11 @@ class RolloutMixin:
         field_mean_override = None
         if shard is not None and shard.get("field_stats") is not None:
             field_mean_override = field_means(shard["field_stats"])
-        # ★ rollout 分卡：P3 的 `k`（组内结构字符数最小值）必须是**整组**的。
-        #   本卡切片只有 `G//m` 条 ⇒ 本卡 min ≥ 整组 min ⇒ 会把「本卡都写对、别的卡写短了」
-        #   的结构位置也置 0（过度 mask，dp=1 与 dp≥2 读数不可比）。
-        #   `None`（未分卡 / dp=1）⇒ 算法层用本地 min，**逐位不变**。
-        group_first_structure_error_rank = (
-            shard.get("group_first_structure_error_rank") if shard is not None else None
-        )
-        group_min_structure_chars = (
-            shard.get("group_min_structure_chars") if shard is not None else None
+        # ★ rollout 分卡：两份整组门控载荷（结构槽位集合 / 值字段计数）必须是**整组**的。
+        #   `None`（未分卡 / dp=1）⇒ 算法层用本卡切片的判据，**逐位不变**。
+        group_structure_slots = shard.get("group_structure_slots") if shard is not None else None
+        group_value_field_counts = (
+            shard.get("group_value_field_counts") if shard is not None else None
         )
         ragged_advantages = compute_group_advantages(
             completions=generation.completions,
@@ -748,9 +744,27 @@ class RolloutMixin:
             numeric_tolerance=float(self.reward.config.numeric_tolerance),
             truncated_by_max=truncated_by_max,
             field_mean_override=field_mean_override,
-            group_min_structure_chars=group_min_structure_chars,
-            group_first_structure_error_rank=group_first_structure_error_rank,
+            holds_group_shard=bool(shard.get("holds_group_shard")) if shard else False,
+            group_structure_slots=group_structure_slots,
+            group_value_field_counts=group_value_field_counts,
         )
+        if not has_trainable_tokens(ragged_advantages):
+            # ★★ P5 的**唯一**跳过理由：这组一个非零 advantage 的 token 都没有（整组全对 ⇒
+            #   每个位置都被门控掉）。判据出处是 ripple 的 `has_trainable_tokens`，
+            #   ⛔ 不在本层重写一遍（与 loss 的分母「adv != 0 的 token 数」同一个判据）。
+            #   记账进**自己的**桶（`no_trainable_token_groups`，指标/检查点里同名可见）：
+            #   ⛔ 不污染 `invalid`（那个桶只说 classify_group 判了无效），
+            #   也保留可读 reason `no_trainable_token`（events.jsonl 里逐条可查）。
+            self.stats.no_trainable_token_groups += 1
+            self.current_epoch_stats.no_trainable_token_groups += 1
+            self._write_error_log(readable, "no_trainable_token")
+            if self._is_primary():
+                self.logger.write_raw({**readable, "raw": raw_generation_payload(generation)})
+            # timing 里写**真因**（⛔ 不写 "invalid"：那个桶已经不再记这次跳过，
+            # 写它会与统计自相矛盾）。
+            timing["decision"] = "no_trainable_token"
+            self._commit_sample_attempts(state, epoch=epoch)
+            return self._finish_sample_and_maybe_optimize(epoch=epoch)
         advantages = compute_ripple_advantages(
             ragged_advantages,
             old_log_probs,
@@ -891,14 +905,12 @@ class RolloutMixin:
                 self.current_epoch_stats.base_content_mean_sum += sum(base_content_scores) / len(
                     base_content_scores
                 )
+        # ⚠ 2026-12-22 转正后 ``classify_group`` 只产出 ``trainable_*``（空组才是 invalid）；
+        #   ``retry`` 那一支是挂账的重采机构留下的（它已触发不了，见 group_decision 的说明）。
         if decision == "retry":
             self.current_epoch_stats.retries += 1
-        elif decision == "perfect_skip":
-            self.current_epoch_stats.perfect_skipped += 1
         elif decision == "invalid":
             self.current_epoch_stats.invalid += 1
-        elif decision == "invalid_no_preference_gap":
-            self.current_epoch_stats.invalid_no_preference_gap += 1
         elif decision == "trainable_max_correct":
             self.current_epoch_stats.trainable += 1
             self.current_epoch_stats.trainable_max_correct += 1

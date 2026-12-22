@@ -38,10 +38,10 @@ from graspo.ripple.group_decision import GroupDecision
 @pytest.mark.parametrize(
     ("per_device", "world", "g", "expected_steps", "expected_rows", "expected_k"),
     [
-        (1, 2, 8, 8, 8, 1),   # T044：旧 ceil(G/(1×2))=4 → 4 ❌ 切组；新 8
-        (1, 4, 8, 8, 8, 1),   # T045：旧 2 → 4 ❌；新 8
+        (1, 2, 8, 8, 8, 1),  # T044：旧 ceil(G/(1×2))=4 → 4 ❌ 切组；新 8
+        (1, 4, 8, 8, 8, 1),  # T045：旧 2 → 4 ❌；新 8
         (2, 2, 8, 4, 8, 1),
-        (8, 1, 8, 1, 8, 1),   # 侥幸档：旧 1 恰好 8 ✅
+        (8, 1, 8, 1, 8, 1),  # 侥幸档：旧 1 恰好 8 ✅
     ],
 )
 def test_new_steps_mapping_gives_whole_groups(
@@ -159,7 +159,7 @@ def test_completion_keys_reject_bad_group_size():
     ("decision", "expected"),
     [
         (GroupDecision.RETRY, True),
-        (GroupDecision.PERFECT_SKIP, False),
+        (GroupDecision.TRAINABLE_NOT_CORRECT, False),
         (GroupDecision.TRAINABLE_MAX_CORRECT, False),
         (GroupDecision.INVALID, False),
     ],
@@ -171,7 +171,7 @@ def test_predicate_is_graspo_retry_not_upstream_std(decision: GroupDecision, exp
 
 def test_plan_resample_replaces_within_budget():
     plan = plan_resample(
-        [GroupDecision.RETRY, GroupDecision.PERFECT_SKIP, GroupDecision.RETRY],
+        [GroupDecision.RETRY, GroupDecision.TRAINABLE_NOT_CORRECT, GroupDecision.RETRY],
         [0, 0, 2],
         max_attempts=4,
     )

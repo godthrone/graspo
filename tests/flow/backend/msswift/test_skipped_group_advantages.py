@@ -161,22 +161,6 @@ def _batch(rows: int = 2, tokens: int = 4) -> SimpleNamespace:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def test_compute_records_skipped_group_keys():
-    """★ 被判 skip 的组必须记进 ``_graspo_skipped_keys``（否则下游只能回退）。"""
-    stub = _decision_stub()
-    samples = [_sample("r1", PROSE, "p1"), _sample("r2", PROSE, "p1")]
-    for sample in samples:
-        stub._graspo_annotations[sample.request_id] = _annotate(stub, PROSE)
-        stub._graspo_completion_text[sample.request_id] = PROSE
-
-    stub._compute(stub, samples, torch.zeros(2, 1))
-
-    assert stub._graspo_skipped_keys == {"r1", "r2"}, (
-        f"跳过的组必须登记到 _graspo_skipped_keys，实测 {stub._graspo_skipped_keys}"
-    )
-    assert stub._graspo_token_advantages == {}, "跳过的组不得产出训练信号"
-
-
 def test_trainable_group_is_not_recorded_as_skipped():
     """阳性对照：可训练组不得进 skipped 集合。"""
     stub = _decision_stub()

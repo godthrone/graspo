@@ -449,12 +449,16 @@ def test_unparseable_group_is_skipped_instead_of_silently_zero_advantages():
     rewards = torch.zeros(2, 1)
     stub._compute(stub, samples, rewards)
 
-    assert stub._graspo_token_advantages == {}, "不可解析的组不得产出 advantage"
     assert len(stub._graspo_group_decisions) == 1
     keys, group_rewards, content_scores, decision = stub._graspo_group_decisions[0]
     assert content_scores == [0.0, 0.0], "纯散文没有 S/V/E 标注 → content_score 必须为 0"
-    assert decision.should_train is False
-    assert decision.decision.value in {"retry", "invalid"}, decision.decision.value
+    # ★ 2026-12-22 转正后**组判据退出**（不再有 invalid/retry/perfect_skip）：
+    #   「训不训」由 token 判据回答，决策本身恒为 trainable。纯散文拿到的只有一个末尾 EOS
+    #   的 −1 ⇒ 这组**仍然**可训（== 只训一个 token），不再被整组跳过。
+    assert decision.should_train is True
+    assert decision.decision.value.startswith("trainable"), decision.decision.value
+    assert stub._graspo_skipped_keys == set(), "转正后不因「不可解析」跳过整组"
+    assert stub._graspo_token_advantages, "散文组仍产出一个末尾 EOS 的 −1（不是零梯度）"
 
 
 def test_parseable_trainable_group_produces_nonzero_token_advantages():
@@ -505,17 +509,20 @@ def test_group_decisions_are_reported_as_metrics():
 
     metrics = stub._metrics["train"]
     assert metrics["graspo/groups_seen"][-1] == 1.0
-    assert metrics["graspo/groups_trainable"][-1] == 0.0
-    assert metrics["graspo/skipped_groups"][-1] == 1.0
+    # ★ 2026-12-22 转正后：组判据退出 ⇒ ``should_train`` 恒真 ⇒ 这一组算「可训」
+    #   （读"该跳的组跳了没"要看 no_trainable_token_groups）。
+    assert metrics["graspo/groups_trainable"][-1] == 1.0
+    # ⚠ 旧指标 ``graspo/skipped_groups`` 已删（组判据退出 ⇒ 它恒 0）；
+    #   转正后唯一的跳过读数是下面这一条。
+    assert "graspo/skipped_groups" not in metrics
+    assert metrics["graspo/no_trainable_token_groups"][-1] == 0.0
     assert metrics["graspo/unparseable_groups"][-1] == 1.0
-    assert metrics["graspo/token_advantage_abs_mean"][-1] == 0.0
+    # ⚠ advantage_abs_mean 读的是传进 _record_ratio_metrics 的那张表（本用例传的是全 0）
     assert metrics["graspo/advantage_abs_mean"][-1] == 0.0
-    # 被跳过的原因必须能从台账读出（decision 取值本身即原因）
-    assert {entry[3].decision.value for entry in stub._graspo_group_decisions} <= {
-        "retry",
-        "invalid",
-        "invalid_no_preference_gap",
-    }
+    # 决策取值只可能是 trainable_*（组不再是判定单位）
+    assert all(
+        entry[3].decision.value.startswith("trainable") for entry in stub._graspo_group_decisions
+    )
 
 
 def test_group_rewards_are_read_from_rewards_per_func_by_request_id():

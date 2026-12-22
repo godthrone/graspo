@@ -13,7 +13,8 @@ from graspo.ripple.parsing.classification import (
 
 # ── 监控与摘要 ─────────────────────────────────────────────────────────────────
 
-# 终结 attempt = 非 retry 的最终决策（trainable/invalid/perfect_skip 等）。
+# 终结 attempt = 非 retry 的最终决策（trainable/invalid 等）。⚠ ``perfect_skip`` /
+# ``invalid_no_preference_gap`` 已无产出者（转正），留在集合里只是无害的过滤项。
 # 质量均值（reward/content）一律只统计终结 attempt，retry 中间态单独成桶
 # （retry_* 计数）——与 mc/nc 的 sample 终结口径对齐（v20 口径混用教训）。
 _TERMINAL_DECISIONS = {
@@ -332,14 +333,19 @@ def compact_batch_summary(summary: dict[str, Any]) -> dict[str, Any]:
 
 def compact_decisions(
     *,
-    perfect_skip: int,
+    perfect_skip: int = 0,
     trainable_max_correct: int,
     trainable_not_correct: int,
     invalid: int,
-    invalid_no_preference_gap: int,
+    invalid_no_preference_gap: int = 0,
     retry_attempts: int,
 ) -> dict[str, Any]:
-    """将决策计数压缩为分组格式。"""
+    """将决策计数压缩为分组格式。
+
+    ⚠ ``perfect_skip`` / ``invalid_no_preference_gap`` 两个桶**已无产出者**（2026-12-22
+    转正：组判据退出）⇒ 不传就是 0。它们连同下面这些聚合键属**观测层的挂账**（本轮只清
+    产出侧，报告格式留待下一轮，见 p5-dp 报告「债 2」）。
+    """
     trainable_total = int(trainable_max_correct) + int(trainable_not_correct)
     terminal_total = (
         int(perfect_skip) + trainable_total + int(invalid) + int(invalid_no_preference_gap)

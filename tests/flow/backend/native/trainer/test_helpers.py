@@ -22,19 +22,19 @@ def test_train_stats_roundtrip_preserves_values():
     """train_stats_to_dict → train_stats_from_dict produces equivalent stats."""
     original = GraspoFlowTrainStats()
     original.total_groups = 16
-    original.perfect_skipped = 3
-    original.retries = 2
     original.invalid = 1
+    original.retries = 2
     original.trainable = 10
+    original.no_trainable_token_groups = 3
     original.optimized_steps = 5
 
     restored = train_stats_from_dict(train_stats_to_dict(original))
 
     assert restored.total_groups == 16
-    assert restored.perfect_skipped == 3
-    assert restored.retries == 2
     assert restored.invalid == 1
+    assert restored.retries == 2
     assert restored.trainable == 10
+    assert restored.no_trainable_token_groups == 3
     assert restored.optimized_steps == 5
 
 
@@ -45,7 +45,7 @@ def test_epoch_stats_roundtrip_preserves_values():
     original.samples_seen = 100
     original.attempt_groups = 40
     original.trainable = 25
-    original.perfect_skipped = 5
+    original.invalid = 5
 
     restored = epoch_stats_from_dict(epoch_stats_to_dict(original))
 
@@ -53,7 +53,7 @@ def test_epoch_stats_roundtrip_preserves_values():
     assert restored.samples_seen == 100
     assert restored.attempt_groups == 40
     assert restored.trainable == 25
-    assert restored.perfect_skipped == 5
+    assert restored.invalid == 5
 
 
 def test_epoch_stats_from_dict_empty_returns_defaults():

@@ -24,11 +24,10 @@ def _make_sample(msg: str = "hello"):
 def test_train_stats_defaults():
     stats = GraspoFlowTrainStats()
     assert stats.total_groups == 0
-    assert stats.perfect_skipped == 0
     assert stats.retries == 0
     assert stats.invalid == 0
-    assert stats.invalid_no_preference_gap == 0
     assert stats.trainable == 0
+    assert stats.no_trainable_token_groups == 0
     assert stats.optimized_steps == 0
 
 
@@ -42,19 +41,19 @@ def test_train_stats_can_be_updated():
     assert stats.optimized_steps == 5
 
 
-def test_train_stats_perfect_skip_counting():
+def test_train_stats_skip_decomposition():
+    """★ 分解只剩两桶 + token 判据的跳过数（`perfect_skipped` /
+    `invalid_no_preference_gap` 已随组判据退出删除，2026-12-22 转正）。"""
     stats = GraspoFlowTrainStats(
         total_groups=100,
-        perfect_skipped=30,
-        trainable=50,
-        invalid=15,
-        invalid_no_preference_gap=5,
+        trainable=70,
+        invalid=30,
+        no_trainable_token_groups=12,
     )
-    # Verify decomposition: 30 + 50 + 15 + 5 = 100
-    assert (
-        stats.perfect_skipped + stats.trainable + stats.invalid + stats.invalid_no_preference_gap
-        == 100
-    )
+    assert stats.trainable + stats.invalid == 100, "组层面的两桶（其余桶已无产出者）"
+    # ⚠ `no_trainable_token_groups` 是 **token 判据**的跳过数，与上面的组层面两桶
+    #   不是同一个划分（那些组在 decision 层面仍记 trainable）⇒ 不参与加和。
+    assert stats.no_trainable_token_groups == 12
 
 
 # ── GraspoFlowEpochStats ──────────────────────────────────────────────────
@@ -148,3 +147,32 @@ def test_attempt_record_decision():
         timing={},
     )
     assert record.decision == "perfect_skip"
+
+
+def test_train_stats_carry_the_token_gating_skip_counter():
+    """★ token 判据的跳过数（转正后唯一的跳过理由）要能在检查点/摘要里活下来。
+
+    转正后 ``decision.should_train`` 恒真（组判据退出）⇒「该跳的组跳了没」只剩
+    ``no_trainable_token_groups`` 这一个读数 ⇒ 序列化必须带上它。
+    """
+    from graspo.ripple.monitoring.stats import (
+        GraspoFlowEpochStats,
+        GraspoFlowTrainStats,
+        epoch_stats_from_dict,
+        epoch_stats_to_dict,
+        train_stats_from_dict,
+        train_stats_to_dict,
+    )
+
+    train = GraspoFlowTrainStats()
+    train.no_trainable_token_groups = 2
+    assert train_stats_to_dict(train)["no_trainable_token_groups"] == 2
+    assert train_stats_from_dict({"no_trainable_token_groups": 2}).no_trainable_token_groups == 2
+
+    epoch = GraspoFlowEpochStats()
+    epoch.no_trainable_token_groups = 3
+    assert epoch_stats_to_dict(epoch)["no_trainable_token_groups"] == 3
+    restored = epoch_stats_from_dict({"no_trainable_token_groups": 3})
+    assert restored.no_trainable_token_groups == 3
+    # ⛔ 既有字段的语义不变：默认仍是 0（老检查点读进来就是 0）
+    assert GraspoFlowTrainStats().no_trainable_token_groups == 0

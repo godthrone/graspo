@@ -134,8 +134,13 @@ def test_smoke_reward_on_tool_call_sample():
 # ── Group classification pipeline ────────────────────────────────────────────
 
 
-def test_smoke_group_classification_perfect_skip():
-    """A group where all completions are perfect creates perfect_skip decision."""
+def test_smoke_group_classification_all_perfect_is_still_trainable():
+    """★ All-perfect group: the group verdict no longer skips it (组不再是判定单位).
+
+    2026-12-22 转正后 ``classify_group`` 只回答"最高分达没达标"（``trainable_max_correct``）；
+    "这组训不训"由 token 判据 ``has_trainable_tokens`` 在 advantage 算完之后回答
+    （全对组会被它整组跳过 —— 见 ``tests/ripple/annotation/test_token_gating.py``）。
+    """
     rewards = [1.0, 1.0, 1.0, 1.0]
     content_scores = [1.0, 1.0, 1.0, 1.0]
     decision = classify_group(
@@ -146,8 +151,8 @@ def test_smoke_group_classification_perfect_skip():
         perfect_skip_reward_threshold=1.0,
         best_completion_has_parse_error=False,
     )
-    assert decision.decision == GroupDecision.PERFECT_SKIP
-    assert not decision.should_train
+    assert decision.decision == GroupDecision.TRAINABLE_MAX_CORRECT
+    assert decision.should_train
 
 
 def test_smoke_group_classification_trainable():
@@ -182,12 +187,14 @@ def test_smoke_group_classification_reject_unparseable():
         best_completion_has_parse_error=True,
         reject_unparseable_groups=True,
     )
-    # Should retry (retry_count < max_retry_times)
-    assert decision.should_retry
+    # ★ 2026-12-22 转正：parse error 不再触发 retry/invalid —— 不可解析组由 token 判据处理
+    #   （纯散文拿到一个末尾 EOS 的 −1 ⇒ 仍可训，⛔ 不再整组丢弃）。
+    assert not decision.should_retry
+    assert decision.should_train
 
 
-def test_smoke_group_classification_no_variance():
-    """All identical rewards → invalid_no_preference_gap."""
+def test_smoke_group_classification_no_variance_is_still_trainable():
+    """★ All identical rewards: no longer ``invalid_no_preference_gap`` (that bucket is gone)."""
     rewards = [0.5, 0.5, 0.5, 0.5]
     content_scores = [0.5, 0.5, 0.5, 0.5]
     decision = classify_group(
@@ -198,7 +205,8 @@ def test_smoke_group_classification_no_variance():
         perfect_skip_reward_threshold=1.0,
         best_completion_has_parse_error=False,
     )
-    assert not decision.should_train
+    assert decision.decision == GroupDecision.TRAINABLE_NOT_CORRECT
+    assert decision.should_train
 
 
 def test_smoke_replay_ready():

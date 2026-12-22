@@ -101,7 +101,8 @@ class GraspoAlgorithmCore:
         best_completion_has_parse_error: bool = False,
         reject_unparseable_groups: bool = True,
     ) -> GroupSampleDecision:
-        """将一组 rollout 分类为训练决策（PERFECT_SKIP / RETRY / TRAINABLE / INVALID）。"""
+        """将一组 rollout 分类为组**读数**（``trainable_max_correct`` / ``trainable_not_correct``；
+        空组 ``invalid``）。⚠ 2026-12-22 转正后它不再产出 perfect_skip / retry 这类组判决。"""
         return classify_group(
             rewards=rewards,
             content_scores=content_scores,

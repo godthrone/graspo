@@ -9,7 +9,7 @@
 4. 字段级 raw:V span 与 GT 比较(``leaf_compare_score`` / 数组存在性匹配),
    同一字段的所有 V token 共享字段分
 5. adv:``S→+1.0 / V→±1.0 / T·W·D→0 / E→−1.0``
-   （★ 例外：组内**每条都写对**的结构位置 → ``0``，见下方 P3）
+   （★ 例外：组内**每条都写对**的位置 → ``0``，见下方 P5：逐位置门控是唯一口径）
 
 纯函数、零设施依赖;tokenizer 只用于 offset_mapping。
 
@@ -35,95 +35,106 @@
 ``field_mean_override`` 参数仅为调用方签名兼容而保留（传任何值都不影响输出）。
 
 ⛔ 不引入任何组内归一化（减均值 / z-score / baseline）——已被负责人明确否决。
-⛔ P2 对 ``S=+1.0 / E=−1.0 / T·W·D=0`` 三类取值一字未改（P3 之后结构位置有唯一的
+⛔ ``S=+1.0 / E=−1.0 / T·W·D=0`` 三类取值不变（结构位置有唯一的
    例外：组内全对 ⇒ 0，见下一节）。
 
-## ★★ P3（2026-11-23）：组内全对的结构位置不进梯度
+## ★★ P5（2026-12-21 裁定，2026-12-22 转正）：逐位置门控 —— **组不再是判定单位**
 
-负责人裁定（唯一判据）：
+★ **唯一口径**：没有开关、没有"默认关 ⇒ 旧行为"的分支（``GRASPO_P5_TOKEN_GATING`` 已删除）。
 
-    「对于一个结构 token 来说，如果他是对的，那么他一定对应 ground truth 里面的某个结构
-    字符，对吧？如果这个结构字符对应的 rollout 中每个字符都对，那么这个 token 统一不再进入
-    训练……对 ground truth 里面的所有结构字符做个统计，对于那些全对的结构字符，就从最终的
-    梯度优化中去掉这些 token 样本。」
+**出处**（★ 别记成别的日子）：负责人 2026-12-21 17:04 ``f548e197`` 与 17:12 ``4d257b51``
+的原话，且当时是**问句**（「你觉得应该怎么修改？」）—— **落地口径是 commander 据此定下的**：
 
-「写错 = 结构 / 选错 = 值」的划分也是他定的：JSON/XML 语法、括号、引号、字段名拼写、
-参数名 = 结构；工具名、参数值 = 值。
+    「如果这一组里面这个结构 token 全对，那就不训了。」
+    「理论上一组 8 个 rollout 可能产生不了几个能训练的 token，但这个不应该影响优化方向。」
+    「把分组方法整套扔掉，必要了，全面聚焦 token 标注训练。」
 
-改前实测（800 条真实 rollout = 100 组 × 8 条）：每条 rollout 都无条件拿到**同一批 5 个
-恒定前缀 token ×(+1) = +5** 的正优势，与答对答错无关 ⇒ 800 条 Σadv 全为正
-（均值 +11.06），工具名叫错的 496 条净 **+3.00**。模型学到的是「写出模板前缀就赚 +5，
-工具名叫什么无所谓」——训练塌缩的直接机制。
+★ **2026-12-22 转正**：下面这套是**唯一**口径（``GRASPO_P5_TOKEN_GATING`` 开关已删除，
+没有"默认关 ⇒ 旧行为"的分支）。它改三件事：
 
-改后（同一批数据）：正优势条数 **800 → 304**（= 工具名全对的条数），工具名写错的 496 条
-Σadv **+3.00 → −2.00**。实现在 :func:`all_correct_structure_chars`（k = 组内 S 字符数最小值）。
+1. **逐位置门控（结构 + 值）**：组内每个位置看**读到它**的 rollout（被 ``drop_from`` 砍掉的
+   那条**不算读到**）——全都写对 ⇒ 该位置所有 rollout 的正确 token 一律 ``0``（不训）；
+   有分歧 ⇒ 门控不插手（⛔ 不做组内中心化 / z-score / baseline，见 P2 那条红线）。
+   - **结构位置** = **GT 结构槽位身份**（:func:`all_correct_structure_slots`）。
+     ⚠ 结构域里「有分歧 ⇒ 写对 +1 / 写错 −1」这条**几乎走不到**：失配处只写 ``ERROR``、
+     **不记槽位**（``tool_call_labeler`` 的逐字符比对）⇒ 能进"读到但写错"的只有**末尾 EOS
+     的那个 E**
+     （那一个位置不门控、写对的那几条照旧 +1.0）。所以**结构域的实际效果 = 除末尾 EOS 之外
+     全部置 0**（离线 800 条：结构正向 Σadv 5168 → 0，有分歧的结构位置 0/8028）。
+   - **值位置** = **字段**（:func:`all_correct_value_fields`：组内发过该字段的 rollout 都满分
+     ⇒ 0；有分歧 ⇒ 照旧 ±1）。
+2. **删组判据**：:func:`graspo.ripple.group_decision.classify_group` 不再返回
+   ``perfect_skip`` / ``invalid`` / ``retry``；**唯一**的跳过理由 =
+   该组没有任何非零 advantage 的 token（:func:`graspo.ripple.group_decision.has_trainable_tokens`，
+   native ``_finalize_sample`` 与 msswift ``_compute_graspo_token_advantages`` 两处判定）。
+   ⚠ 只说 **graspo 的 RETRY 谓词**退出：msswift 的上游重采样（``dynamic_sample``，schema
+   默认 ``True``、``max_resample_times=3``、谓词看 ``std == 0``）**仍在**，两臂对称
+   （P5 臂实测 0 次、基线臂每臂 5–20 次）；P5 下 graspo 的 ``retry_resampled_groups`` 因此恒 0。
+3. ⛔ 保留「第一个错误之后全部 0」（``drop_from`` 一字未动）。**P4 已改逐 rollout**
+   （2026-12-22 主席裁定，见本文件 P4 段）⇒ 结构错**不再**有任何组级覆盖，也不再有
+   "P4 优先于门控"这回事：那条 rollout 的错处之前照常按门控/值规则取值（本批 800 条
+   真实数据里 ``structure_error`` 触发 **0** 条）。
 
-★ ``k`` 的定义域是**整组**（G 条），不是**本卡切片**：``dp>1`` 时每张卡只持 ``G//m`` 条，
-本卡切片的最小值 ≥ 整组最小值 ⇒ 会把「本卡都写对、别的卡写短了」的结构位置也置 0
-（过度 mask，dp=1 与 dp=4 读数不可比）。设施层用 :func:`group_structure_char_counts`
-得到逐条结构字符数、跨卡 ``min`` 归约后经 ``group_min_structure_chars`` 传回。
+⚠ 门控需要**整组**（dp>1 也能跑，但要走会合）：设施层用既有会合通道把两份整组载荷送来 ——
+**结构** = 槽位 id 集合的整组并集（:func:`structure_gate_payload` →
+``gather_structure_gate`` → ``group_structure_slots``），**值** = 逐字段
+``(读到条数, 满分条数)`` 的整组整数和（:func:`value_gate_payload` →
+``gather_value_field_counts`` → ``group_value_field_counts``）。判据仍在
+:func:`structure_gate_slots` / :func:`all_correct_value_fields_from_counts` 两处**同一算式**
+（设施层只做并/加）⇒ dp=1 与 dp≥2 读数逐位可比。
+⛔ **载荷缺席就显式 ``ValueError``**（调用方用 ``holds_group_shard=True`` 声明"我只持切片"）
+⇒ **不**退化成「按本片判全对」（那是过度 mask，dp=1 与 dp≥2 读数不可比）。
+⚠ msswift 侧是**整组分片**（``msswift.group_sharding`` 的 V1：每进程本地批恰为完整组）
+⇒ 整组本来就在一个进程里，不需要跨进程载荷。
+⚠ ``json`` 格式**有意**不门控结构（它没有 GT 槽位可比 ⇒ 结构位置维持 ``+1.0``，值门控照常）；
+⛔ 但 ``tool_call`` 拿不到槽位身份时**显式 ``ValueError``**（fail-closed：那才是「结构那笔
++5168 全额回来、值域却被门控、组判据已删」的最坏形态）。
+已知近似（**少门控**方向，不会误训）：工具名写错时与 GT 相同的那半截名字标 ``S`` 但**没有
+槽位身份** ⇒ 永不判「全对」⇒ 若整组都写了同一个错名的相同前缀，那 c×8 个 token 仍拿 +1.0
+（本批暴露 0）。
 
-⛔ 用 ``advantage = 0`` 实现，**不缩小 ``action_mask``**（``action_mask`` 还带着"哪一段是
-生成区"的语义，缩小它会连那部分一起改）。⚠ 注意与旧说法的差别：loss 的分母自 2026-11-24
-起是「``advantage != 0`` 的 token 数」（``ripple/loss.py`` 缺陷 A），因此把这些结构位置置 0
-**同时**把它们移出了分母——"其余 token 的梯度整体被放大"是**裁定后的预期行为**，不是副作用。
+### P5-W（2026-12-21 试过 ⇒ 2026-12-22 判负、已删）
 
-## ★★ P4（2026-11-24）：结构不稳时，组内**只训练最靠前那一个结构错处**
+曾有一个对照开关 ``GRASPO_P5_ERROR_WEIGHT=w``（写错的 token 幅度 ``−1.0 → −w``，
+主席「我们还要突出它做的不够好的那些 token」）。**实验结论：没赢** —— 同树同 seed 42：
+``w=2`` **5%** vs ``w=1`` **33%**（−28pp）；三 seed 均值 13.67% vs 同 seed ``w=1`` 的 32.67%；
+``w=2`` 三臂里两条长程退化、一条干净 ⇒ 按 §18.1 **连同开关一起删除**（``p5_switches.py``
+整个模块消失）。**现在没有"写错 token 加权"这件事**：写错的 token 恒 ``−1.0``。
 
-负责人裁定（唯一判据）：
+## ★★ P4（2026-12-22 改判）：**逐 rollout** —— 一条 rollout 的结构错只影响它自己
 
-    「如果一组 rollout 里面，存在一个结构错误，那么只有这一个错误结构的正确版本 token
-    进入训练，其它全扔。因为如果连结构都不稳定，别的我觉得也没必要学了。」
-    「就是最靠前的那一个训练，其它所有 token 都不训练了。」
-    「一组里多条 rollout 各有不同的结构错误，还是先取最前一个，因为这个肯定没错，只是效率
-    可能比较低，浪费 rollout，我们先正确再效率。」
-    「『正确版本 token』给多少 adv——沿用现在的 S=+1.0。」
-    ⚠ 最后这句已被 2026-11-26 11:09（43e1100f）改判为 **−1.0**，理由见下。
+主席原话：「**P4 要逐 rollout，新的裁定替换旧的裁定**」——2026-11-24 的组级口径（「一组
+rollout 里存在一个结构错误 ⇒ 只训练最靠前那一个错处，其它全扔」）**作废**；12-21 的
+「聚焦第一问」按**逐 rollout** 落地：
 
-**触发条件**：组内至少一条 rollout 有**结构错误** = 标注器给出了 ``StructureError``。
-⛔ 判据是 ``StructureError``，**不是** tags 里的 ``E``——``E`` 里混着**值域**错误（工具名写错、
-参数值写错 T12），那些不触发 P4（见 ``tool_call_labeler`` 的 P4 段）。
-⚠ ``StructureError.correct_char``（GT 在那里的写法）**不是**门：给了 ``−1.0`` 之后惩罚只需
-"错在哪"，不再需要 GT 的正确写法 ⇒ 多余参数名 / 闭合标签之后的多余内容 / 空值 /
-参数名到文本末尾这四类 ``correct_char == ""`` 的错误**同样触发** P4
-（2026-11-26 11:09 · 43e1100f「按照标注来处理」）。
+    「后面的 token 如果要用，那也是建立在前面错了的基础上……比如一道数学大题有三问，
+    第一问答错了，第二问基于第一问的结果继续算，结果蒙对了，那这应该给奖励吗？
+    ……是否应该聚焦第一问呢？」（2026-12-21 17:04 · f548e197）
+    「把分组方法整套扔掉，我觉得是必要的了，全面聚焦 token 标注训练。」（17:12 · 4d257b51）
 
-**触发后**：取 ``rank``（= 错误前已写对的 GT 结构字符数，跨 rollout 可比）最小的那一个错处，
-只给它 ``−1.0``；其余一切（同组别的 rollout 全部 token、以及这条 rollout 里错处之外的
-正确内容——含错处之后的）**一律 0**。优先级**高于**值 token 规则：结构不稳时值不学。
+**现在的口径**（本函数不再为"结构错"做任何组级覆盖，⛔ 已删掉 ``first_structure_error_chars``
+与它的跨卡 ``min`` 会合）：
 
-★★ **符号是负的，这是裁定，不是笔误**（2026-11-26 11:09 · 43e1100f：「(b) 错处给 −1.0」）。
-理由：token 级 advantage 只能作用于**模型已经生成的 token**，而错处上模型生成的是**错字符**，
-GT 的正确字符在序列里根本不存在 ⇒ 给 ``+1.0`` 等于奖励那个错字符本身（实测：缺 ``>`` 的
-用例 ``+1`` 落在 ``'\n'`` 上、``</parametr>`` 的用例落在 ``'etr'`` 上）；又因 loss 的分母是
-「参与训练的 token 数」（见 ``ripple/loss.py``），P4 组的分母恰好 = 1 ⇒ 100% 的梯度压在
-错 token 上，方向错了就是纯粹的反向训练。给 ``−1.0`` = 压低错字符的概率，softmax 下等价于
-抬高正确字符的概率，仍然完全符合「只学这一个点、其它全不学」。
+- 一条 rollout 有结构错误 ⇒ **只惩罚它自己**：该条**第一个错处** ``−1.0``、**其后全 0**
+  —— 这两件事本来就由**标注器**给出（失配处标 ``E`` + ``drop_from``），加上 per-token 规则
+  （``E → −1.0``）即可，**不需要算法层再判一次**；
+- 该条错处**之前**的位置按逐位置门控 / 值 ±1 **照常**；
+- ⛔ **不再**出现「组里一条 rollout 结构错 ⇒ 另外 7 条的值信号被一起清零」（那也是组内比较，
+  与 11-18「不中心化 / 不组内比较」那条红线同族）。
 
-**与 P3 的关系**：两者是同一件事的两种判据——都是"先决定这组训练什么，再给 adv"：
-P3 判"结构全对 ⇒ 组内全对的结构位置出局"，P4 判"结构有错 ⇒ 除那一个错处全部出局"。
-代码里两者共用**同一个出口**（同一个 ``adv`` 赋值点，见 :func:`compute_group_advantages`
-第 3 段），⛔ 不是两套互相打架的循环。
+★ 符号仍是 **−1.0**（2026-11-26 11:09 · 43e1100f：「(b) 错处给 −1.0」）：token 级 advantage
+只能作用于**模型已经生成的 token**，而错处上模型生成的是**错字符**，GT 的正确字符在序列里
+根本不存在 ⇒ 给 ``+1.0`` 等于奖励那个错字符本身。
 
-**不触发 P4 的两类**（都不产生 ``StructureError``，见 :func:`apply_tail_eos` 与
-``tool_call_labeler`` 的划分段）：
+**不产生 ``StructureError`` 的两类**（见 :func:`apply_tail_eos` 与 ``tool_call_labeler``
+的划分段）：值域错误（工具名写错 / 参数值写错 = "选错"，不是"写错"）与末尾 EOS / 截断。
 
-- **值域错误**：工具名写错 / 参数值写错 —— "选错"，不是"写错"。
-- **末尾 EOS / 截断**：保持排除，理由写在 :func:`apply_tail_eos` 的 docstring 里。
-
-**已知近似**：
-- "正确写法"取**错误位置的那一个字符**（标注器自身的粒度：首个不匹配字符）——
-  2026-11-26 11:09 · 43e1100f 已确认「标注就是单个字符最好标注，而且能对应到 token」，
-  "整段错误结构单元"（如 ``</parameter>`` 全 12 字符）不再是一个待裁选项。
-- ``rank`` 相同（= 同一个 GT 结构位置写错）的多条 rollout 会**都**训练那一个错处
-  （跨卡会合的载荷是整数标量，携带不了"第几个槽位"；同 rank 即同一位置，重复训练同一位
-  不改变方向）。
-- 错处是**空白字符**的那一类（空值：``<parameter=angle_deg>`` 后没有值）惩罚的是"少写了
-  一个值"这个格式事实，不是某个写错的字符——该位置本来就是 ``E``（−1.0），P4 只是把整组
-  其余 token 清零，方向不变。
+⚠ ``StructureError`` 这个记录**保留**在标注结果里（它是标注口径自己的账），但**没有消费者**
+会因此改变 advantage：组级覆盖已删。
 """
 
 import json
+from collections.abc import Iterable
 from typing import Any
 
 from graspo.ripple.annotation.char_tag import CharTag
@@ -134,10 +145,6 @@ from graspo.ripple.reward.compare import leaf_compare_score
 
 #: :func:`_json_decoded_value` 的"解不出来"哨兵（区分"解不出"与"解出 None"）。
 _NOT_JSON = object()
-
-#: :func:`structure_error_ranks` 的"本条没有结构错误"哨兵：跨卡会合的载荷是数值张量，
-#: 用**整数上界**代替 ``None``（``min`` 归约时它永远输给任何真实 rank）。
-_NO_STRUCTURE_ERROR = 2**31 - 1
 
 _OPEN_TAG = "<tool_call>"
 _CLOSE_TAG = "</tool_call>"
@@ -428,49 +435,277 @@ def merge_field_stats(
     return {f: (totals[f], counts[f]) for f in totals}
 
 
+def group_value_spans(
+    *,
+    completions: list[str],
+    annotations: list[AnnotationResult],
+    targets: list[dict[str, Any]],
+    numeric_tolerance: float = 0.2,
+) -> list[list[tuple[int, int, str, float | None]]]:
+    """组内各条的 V span 与其**字段分**：``[completion_idx][(start, end, field, raw)]``。
+
+    ★ ``raw is None`` 表示**该字段没有 GT 可比**（例：JSON 数组元素在标注里没有字段名，
+    ``gt_value_for_field`` 取不到）。这类 token 必须**没有信号（0）**，不能算"值错"——
+    旧式 ``raw − μ_f`` 下它们恰好是 ``0 − 0 = 0``（无信号）；P2 的 ±1 若把 None 当 0.0
+    就会凭空给一批"无法判对错"的 token 打 −1（实测踩到：J01/J02… 等 JSON 数组元素用例）。
+
+    ★ 值 span 用**标注器原始 tags**（``ann.tags``），不用 :func:`apply_tail_eos` 的输出：
+    末尾 EOS 的 E 只说明"这里该结束却没结束"，不改变该字符的值归属（见 :func:`value_spans`）。
+
+    本函数是「值 span → 字段分」的**唯一**出处：:func:`compute_group_advantages` 的 per-token
+    规则与 P5 的**值门控**（:func:`all_correct_value_fields`）共用它，⛔ 不各算一遍。
+    """
+    group_spans: list[list[tuple[int, int, str, float | None]]] = []
+    for text, ann in zip(completions, annotations, strict=True):
+        spans: list[tuple[int, int, str, float | None]] = []
+        for s, e, f in value_spans(text, ann.tags, ann.fields):
+            gt = gt_value_for_field(targets, f)
+            raw = field_score(text[s:e], gt, numeric_tolerance) if gt is not None else None
+            spans.append((s, e, f, raw))
+        group_spans.append(spans)
+    return group_spans
+
+
+def all_correct_value_fields(
+    group_spans: list[list[tuple[int, int, str, float | None]]],
+) -> frozenset[str]:
+    """**P5 值门控**：组内「每一条**发出**该字段的 rollout 都写对了」的字段名集合。
+
+    口径只有一处解释：模块 docstring 的 P5 段。判据与结构位置同构
+    （见 :func:`all_correct_structure_slots`），只是「位置」换成「字段」：
+
+    - 「读到这个位置」= 本条发出过该字段的 V span 且有 GT 可比（``raw is not None``）；
+      被 ``drop_from`` 砍掉的 rollout 没有 V span ⇒ **不算读到**。
+    - 读到它的 rollout 全都满分（``raw >= 1.0``，判据就是 :func:`value_advantage` 的
+      「满分即对」）⇒ 这个字段出局（该字段所有值 token 置 0）。
+    - 有一条写错 ⇒ 不走门控，按原规则给 ±1。
+
+    Args:
+        group_spans: :func:`group_value_spans` 的输出（组内各条的 span + 字段分）。
+
+    Returns:
+        被门控（置 0）的字段名集合；``raw is None`` 的字段永不进这个集合（无法判对错）。
+    """
+    return all_correct_value_fields_from_counts(value_gate_counts(group_spans))
+
+
+def value_gate_counts(
+    group_spans: list[list[tuple[int, int, str, float | None]]],
+) -> dict[str, tuple[int, int]]:
+    """★ P5 值门控的**唯一计数口径**：``{字段名: (读到条数, 满分条数)}``。
+
+    - 「读到」= 该条发出过这个字段的 V span 且有 GT 可比（``raw is not None``）；
+      被 ``drop_from`` 砍掉的 rollout 没有 V span ⇒ **不算读到**。
+    - 「满分」= ``raw >= 1.0``（判据就是 :func:`value_advantage` 的「满分即对」）。
+
+    两个**整数**（不是布尔）：跨卡会合要按整组**求和**（与 ``gather_field_stats`` 的
+    ``(Σraw, n)`` 同一个理由）——布尔在 ``all_gather`` 上合并不出「整组都写对」。
+    """
+    counts: dict[str, list[int]] = {}
+    for spans in group_spans:
+        for _s, _e, field, raw in spans:
+            if raw is None:
+                continue
+            cell = counts.setdefault(field, [0, 0])
+            cell[0] += 1
+            if raw >= 1.0:
+                cell[1] += 1
+    return {field: (cell[0], cell[1]) for field, cell in counts.items()}
+
+
+def all_correct_value_fields_from_counts(
+    counts: dict[str, tuple[int, int]],
+) -> frozenset[str]:
+    """★ P5 值门控的**唯一判据**：``发出的都满分`` ⟺ 满分条数 == 读到条数（且读到 > 0）。
+
+    单卡切片（dp=1，整组就在手里）与整组计数（dp>1，跨卡求和后）走**同一个**判据 ——
+    ⛔ 不允许有两份口径（否则 dp=1 与 dp≥2 的「全对」判定会分叉）。
+    """
+    return frozenset(
+        field for field, (reached, perfect) in counts.items() if reached > 0 and perfect == reached
+    )
+
+
+def value_gate_payload(
+    *,
+    completions: list[str],
+    annotations: list[AnnotationResult],
+    targets: list[dict[str, Any]],
+    numeric_tolerance: float = 0.2,
+) -> dict[str, tuple[int, int]]:
+    """本卡切片逐字段的 ``(读到条数, 满分条数)`` —— ★ P5 值门控的**跨卡会合输入**。
+
+    ``native`` 在 ``dp>1`` 时每张卡只持本卡的 ``G//m`` 条（``flow/backend/native/trainer/
+    rollout.py``）⇒ 整组的「发出的都满分」拿不到：本函数产出计数，设施层
+    ``gather_value_field_counts`` 按整组**整数求和**后回传
+    ``compute_group_advantages(group_value_field_counts=...)``。
+
+    ⛔ 本函数只**报数**，⛔ 不判「哪个字段被门控」：判据在
+    :func:`all_correct_value_fields_from_counts` 一处，两条路径共用它。
+    走 :func:`group_value_spans`（值 span → 字段分的唯一出处）+ :func:`value_gate_counts`
+    ⇒ 与 dp=1 路径**同一口径**（含 ``numeric_tolerance``）。
+    """
+    return value_gate_counts(
+        group_value_spans(
+            completions=completions,
+            annotations=annotations,
+            targets=targets,
+            numeric_tolerance=numeric_tolerance,
+        )
+    )
+
+
 def field_means(stats: dict[str, tuple[float, int]]) -> dict[str, float]:
     """``(Σraw, n)`` → ``μ_f``（``n == 0`` 的字段**不进定义域**，与单卡
     ``mu.get(field, 0.0)`` 的行为一致）。"""
     return {f: raw_sum / n for f, (raw_sum, n) in stats.items() if n > 0}
 
 
-def structure_char_count(tags: list[CharTag]) -> int:
-    """一条 completion 上的 S 字符数（``k`` 的唯一计数口径）。"""
-    return sum(1 for tag in tags if tag is CharTag.STRUCTURE)
+def identity_structure_slots(
+    annotations: list[AnnotationResult], tags_list: list[list[CharTag]]
+) -> list[list[int | None]] | None:
+    """整组的槽位身份数组；**任何一条缺槽位身份** ⇒ ``None``（调用方回退前缀口径）。
+
+    缺槽位身份的两种情形：``json`` 格式（标注器不产出，见 ``labeler.annotate``）、
+    以及长度与 ``tags_list`` 不齐（防呆）。⚠ ``tool_call`` 的槽位身份**恒**产出
+    （2026-12-22 转正后没有"开关关着就不记"的路径）。
+    """
+    if len(annotations) != len(tags_list):
+        raise ValueError("annotations must be aligned with tags_list")
+    slots_list: list[list[int | None]] = []
+    for annotation, tags in zip(annotations, tags_list, strict=True):
+        slots = annotation.structure_slots
+        if slots is None or len(slots) != len(tags):
+            return None
+        slots_list.append(slots)
+    return slots_list
 
 
-def group_structure_char_counts(
+def reached_structure_slots(
+    tags_list: list[list[CharTag]],
+    structure_slots: list[list[int | None]],
+) -> list[set[int]]:
+    """**P5**：组内各条 rollout **读到**的 GT 结构槽位集合（逐槽位身份）。
+
+    「读到」= 该字符带槽位身份（标注器只给**走到的**结构字符记槽位，见
+    ``tool_call_labeler._structure_slot_bases``）且**不是**被 ``drop_from`` 砍掉的字符。
+    因此工具名写错的那条 rollout 在名字之后一个位置都不算读到（它的标签是 ``D``）——
+    这正是负责人裁定的「被 drop 掉的 rollout 不参与后面位置的门控判定」。
+
+    ⚠ 本函数求的是「谁读到了」；门控要的是**按位置**判「读到的都写对」
+    （:func:`all_correct_structure_slots`），不是「每组一个集合」。
+    """
+    if len(structure_slots) != len(tags_list):
+        raise ValueError("structure_slots must be aligned with tags_list")
+    reached: list[set[int]] = []
+    for tags, slots in zip(tags_list, structure_slots, strict=True):
+        if len(slots) != len(tags):
+            raise ValueError("structure_slots must be aligned with tags")
+        reached.append(
+            {
+                slot
+                for tag, slot in zip(tags, slots, strict=True)
+                if slot is not None and tag is not CharTag.DROPPED
+            }
+        )
+    return reached
+
+
+def all_correct_structure_slots(
+    tags_list: list[list[CharTag]],
+    structure_slots: list[list[int | None]],
+) -> set[int]:
+    """**P5 结构门控**：组内「读到它的 rollout 都写对了」的 GT 结构槽位集合。
+
+    口径只有一处解释：模块 docstring 的 P5 段。本函数的判据三条：
+
+    - ``reached`` 见 :func:`reached_structure_slots`（带槽位身份且不是被 ``drop_from`` 砍掉的）；
+    - 写对 = 该字符的标签不是 ``E``（末尾 EOS 把「本来写对的末字符」改判成 ``E`` ⇒ 不算写对，
+      与结构域门控同一口径）；
+    - 一个位置「全对」⟺ **没有任何** rollout 读到它却写错 ⇒ ``reached 的并集 − 有人写错的位置``
+      （只有人写对的地方不会出现「全对但没人读到」的假门控）。
+      ⚠ 结构错会先记 ``StructureError`` ⇒ **P4 接管整组** ⇒ 实际能进「有人写错」的只有末尾 EOS。
+
+    Returns:
+        被门控（置 0）的槽位身份集合。没有任何 rollout 读到的位置不在其中（也就没有字符要置 0）。
+    """
+    reached = reached_structure_slots(tags_list, structure_slots)
+    wrong = structure_wrong_slots(tags_list, structure_slots)
+    return structure_gate_slots(
+        set().union(*reached) if reached else set(),
+        set().union(*wrong) if wrong else set(),
+    )
+
+
+def structure_wrong_slots(
+    tags_list: list[list[CharTag]],
+    structure_slots: list[list[int | None]],
+) -> list[set[int]]:
+    """**P5**：组内各条 rollout **写错**的槽位集合（逐条）。
+
+    「写错」只有一个判据（此处）：带槽位身份、没被 ``drop_from`` 砍掉、标签是 ``ERROR``。
+    ⚠ 结构失配处标注器只写 ``E`` 而**不记槽位**（``tool_call_labeler`` 的逐字符比对）
+    ⇒ 实际能进这里的只有末尾 EOS 的那个 ``E``（其余结构错由 P4 接管，见模块 docstring）。
+    """
+    if len(structure_slots) != len(tags_list):
+        raise ValueError("structure_slots must be aligned with tags_list")
+    wrong: list[set[int]] = []
+    for tags, slots in zip(tags_list, structure_slots, strict=True):
+        if len(slots) != len(tags):
+            raise ValueError("structure_slots must be aligned with tags")
+        wrong.append(
+            {
+                slot
+                for tag, slot in zip(tags, slots, strict=True)
+                if slot is not None and tag is not CharTag.DROPPED and tag is CharTag.ERROR
+            }
+        )
+    return wrong
+
+
+def structure_gate_slots(reached: Iterable[int], wrong: Iterable[int]) -> set[int]:
+    """★ P5 结构门控的**唯一算式**：``读到它的 rollout 都写对`` = ``并集(读到) − 并集(写错)``。
+
+    ``reached`` / ``wrong`` 各是**整组**的槽位 id 集合（dp=1 = 本组本地并集；
+    dp>1 = 各卡切片并集再跨卡取并）。两条路径共用本算式 ⇒ 不会有两份口径。
+    """
+    return set(reached) - set(wrong)
+
+
+def structure_gate_payload(
     *,
     completions: list[str],
     annotations: list[AnnotationResult],
     format_type: str,
     truncated_by_max: list[bool] | None = None,
-) -> list[int]:
-    """本卡切片各条 completion 的**结构字符数**（★ P3 的 ``k`` 的跨卡会合输入）。
+) -> list[tuple[set[int], set[int]]]:
+    """本卡切片逐条的 ``(读到, 写错)`` 结构槽位集合 —— ★ P5 的**跨卡会合输入**。
 
-    ## 为什么单独成函数
+    ## 为什么要它
 
-    :func:`all_correct_structure_chars` 的 ``k`` 是**组内**各条结构字符数的最小值。
-    ``native`` 后端在 ``dp>1`` 时每张卡只持有本卡的 ``G//m`` 条 completion
-    （``flow/backend/native/trainer/rollout.py``）⇒ 若 ``k`` 取**本卡切片**的最小值，
-    必有 ``k_shard >= k_group``，于是「本卡都写对、别的卡写短了」的结构位置也被置 0
-    （**过度 mask**）⇒ 同一算法在 dp=1 与 dp≥2 下行为不同、读数不可比。
+    P5 的逐位置门控要**整组**：``读到它的 rollout 都写对`` 是整组各条的并集差。
+    ``native`` 在 ``dp>1`` 时每张卡只持本卡的 ``G//m`` 条 ⇒ 逐条槽位集合既不是「一个标量」
+    （``gather_rollout_values`` 那个「每 prompt 每 rank 恰一个标量」的通道装不下），
+    也不是「每卡等宽的数值张量」
+    （槽位 id 是**整数集合**、且各条不齐）⇒ 换一份载荷：本函数产出**整数集合**，设施层
+    ``gather_structure_gate``（``flow/backend/native/trainer/rollout_shard.py``）按整组取并集，
+    回传 ``compute_group_advantages(group_structure_slots=...)``。
 
-    修复只在**设施层**做一件事：把本卡切片的逐条结构字符数随既有 gather 一起做一次
-    ``min`` 归约，得到整组的 ``k`` 再传回 :func:`compute_group_advantages` 的
-    ``group_min_structure_chars``（载荷是**整数标量**，不扩 ``gather`` 契约）。
-    本函数就是那个**被会合的标量**的算法层出处 —— ⛔ 不让 flow 层自己数 S 字符
-    （末尾 EOS 后处理、标注口径都是算法层语义，重写一遍即双真相源）。
+    ⛔ 本函数只**报数**（谁读到了、谁写错了），⛔ 不判「哪个槽位被门控」——
+    算式在 :func:`structure_gate_slots` 一处。
+    ⛔ 载荷只含**整数槽位 id**：落在 :mod:`graspo.flow.backend.native.trainer.rollout_shard`
+    已经具名登记的边界「标量、计数、字段名标识符」之内（⛔ 无 completion 文本、无标注对象）。
 
-    ``truncated_by_max`` 的口径与 :func:`compute_group_advantages` **同一个**
-    （被 max_len 硬截断 ⇒ 不标末尾 E ⇒ 不改 S 计数），否则会合出的 ``k`` 与算法层
-    实际用的计数不一致，仍会多 mask 或少 mask。
+    ``truncated_by_max`` 的口径与 ``compute_group_advantages`` **同一个**：
+    被 ``max_new_tokens`` 硬截断 ⇒ 不标末尾 E
+    ⇒ 那个位置不算「写错」。口径不一致会让会合出的「写错」集合与算法层实际用的错位。
 
     Returns:
-        与 ``completions`` 对齐的结构字符数列表（**已过** :func:`apply_tail_eos`）。
+        与 ``completions`` 对齐的 ``[(读到槽位集合, 写错槽位集合)]``。
 
     Raises:
-        ValueError: ``format_type`` 非法 / ``completions`` 与 ``annotations`` 不对齐。
+        ValueError: ``format_type`` 非法 / 两列表不对齐 / ``tool_call`` 却拿不到槽位身份
+            （与 ``compute_group_advantages`` 的同一条 fail-closed 判据：⛔ 不静默降级）。
     """
     if format_type not in ("tool_call", "json"):
         raise ValueError(f"format_type must be 'tool_call' or 'json', got {format_type!r}")
@@ -479,133 +714,70 @@ def group_structure_char_counts(
     truncated = truncated_by_max or [False] * len(completions)
     if len(truncated) != len(completions):
         raise ValueError("truncated_by_max must be aligned with completions")
-    return [
-        structure_char_count(apply_tail_eos(text, ann.tags, format_type, truncated_by_max=tr))
+    tags_list = [
+        apply_tail_eos(text, ann.tags, format_type, truncated_by_max=tr)
         for text, ann, tr in zip(completions, annotations, truncated, strict=True)
     ]
+    slots = identity_structure_slots(annotations, tags_list)
+    if slots is None:
+        if format_type == "tool_call":
+            raise ValueError(
+                "structure_gate_payload: tool_call annotations carry no structure_slots "
+                "(every rollout annotation must have a slot array aligned with its tags). "
+                "Refusing to send an empty gate: the whole group would then look "
+                "'all correct' at every structure position. json format is intentionally "
+                "exempt (it has no slot identity by design)."
+            )
+        # ``json``：有意不门控结构（没有 GT 槽位可比）⇒ 空集（中性元，不门控任何位置）。
+        return [(set(), set()) for _ in annotations]
+    reached = reached_structure_slots(tags_list, slots)
+    wrong = structure_wrong_slots(tags_list, slots)
+    return [(set(reads), set(errors)) for reads, errors in zip(reached, wrong, strict=True)]
 
 
-def all_correct_structure_chars(
-    tags_list: list[list[CharTag]], *, min_structure_chars: int | None = None
+def gated_structure_chars(
+    tags_list: list[list[CharTag]],
+    structure_slots: list[list[int | None]],
+    *,
+    gate: tuple[Iterable[int], Iterable[int]] | None = None,
 ) -> list[set[int]]:
-    """组内**每条都写对**的结构字符下标集合（P3：这些位置不进梯度）。
+    """P5：把「组内全对的槽位」落回**每条 rollout 自己的字符下标**（adv 置 0 的落点）。
 
-    ## 为什么是「各条 S 字符数的最小值」而不是「按 GT 位置身份对齐」
+    判据只有 :func:`all_correct_structure_slots` 一处；这里再按标签收一次（只取 ``S``）——
+    写错的位置（``E``）与没走到的字符（``D``）本就不在那一集里，这一道只是把「谁被置 0」
+    与标签语义钉在一起。
 
-    标注器（``tool_call_labeler``）的 S 标记语义是**严格前缀**：它按期望 mark 序列与模型输出
-    逐字符比对，字符相等标 S，**首个不相等字符标 E，其后全部 D**（工具名写错时该段标 V 后
-    drop）。因此一条 completion 上的 S 字符 ⟺ 「它写对的那部分结构的前缀」——S 之后的字符
-    全部没走到/写错，也就不可能被判为「写对」。
-
-    ⚠ 工具名字符**从不计入** S 字符数（P1 + B1，2026-11-24）：写对整段 ``VALUE(__tool_name__)``
-    （+1.0），写错整段 ``VALUE``（−1.0）——工具名是**值**（选错），不是结构（写错），所以
-    ``k`` 伸不进工具名内部（否则会把写对的工具名 mask 成 0.0）。
-
-    于是一个结构位置「组内每条都写对」的必要条件是：**每条都走到了这个位置**，即
-    ``位置序 < min(各条的 S 字符数)``。取 ``k = min S 字符数``，前 k 个 S 字符就是组内
-    **可能**全对的位置；而前 k 个 S 字符本身**必然**全对（公共前缀里的字符每条都写对了）。
-
-    这就是用户裁定的那句「对 ground truth 里面的所有结构字符做个统计，对于那些全对的
-    结构字符，就从最终的梯度优化中去掉这些 token 样本」。
-
-    已知的近似（实测不影响本批结果，故不做严格对齐）：参数是**无序集合**匹配，参数乱序时
-    「第 k 个 S 字符」在不同 rollout 上可能对应不同的 GT 单元身份。本批 800 条数据上两种口径
-    结果**完全一致**（都是每条 5 个 token）；严格口径要同时改 ``tool_call_labeler`` /
-    ``json_labeler`` / ``tokenize`` 并扩展跨卡 gather 契约（只允许标量+计数），代价远大于收益。
-
-    Args:
-        tags_list: 组内各条 completion 的字符标注（**已过** :func:`apply_tail_eos`）。
-        min_structure_chars: 显式给定的 ``k``（★ 分卡路径：**整组**各条结构字符数的
-            最小值，由设施层跨卡 ``min`` 归约后传回，见
-            :func:`group_structure_char_counts`）。``None`` ⇒ 用 ``tags_list`` 自己的
-            ``min``（= 单卡整组口径，dp=1 路径的行为）。
-
-    Returns:
-        与 ``tags_list`` 对齐的列表，每项是该条 completion 上「组内全对」的字符下标集合
-        （即它的前 ``k`` 个 S 字符；``k = min`` 各条 S 字符数）。
+    ``gate``：整组的 ``(读到, 写错)`` 槽位集合（★ dp>1 的跨卡会合结果）。给出时**不再**从
+    ``tags_list`` 现算整组判据（那是本卡切片的判据），一律走同一个算式
+    :func:`structure_gate_slots`；``None`` ⇒ 本列表就是整组（dp=1 路径，逐位不变）。
     """
-    if min_structure_chars is not None and min_structure_chars < 0:
-        raise ValueError(f"min_structure_chars must be >= 0, got {min_structure_chars}")
-    structure_counts = [structure_char_count(tags) for tags in tags_list]
-    if not structure_counts:
-        return []
-    k = min(structure_counts) if min_structure_chars is None else int(min_structure_chars)
-    prefix: list[set[int]] = []
-    for tags in tags_list:
-        structure_positions = [i for i, tag in enumerate(tags) if tag is CharTag.STRUCTURE]
-        prefix.append(set(structure_positions[:k]))
-    return prefix
-
-
-def structure_error_ranks(annotations: list[AnnotationResult]) -> list[int]:
-    """组内各条 completion 的**首个结构错误**的 rank（``INT_MAX`` 当"没有"）。
-
-    ★ 分卡路径（dp>1）的会合输入：每张卡只有本卡的 ``G//m`` 条，而 P4 要的是**整组**
-    最靠前的那一个错处（``min rank``）。这里把逐条的 rank 作为**整数标量**会合（与 P3 的
-    结构字符数同一条通道、同一个载荷形状），跨卡 ``min`` 后经
-    ``group_first_structure_error_rank`` 传回 :func:`compute_group_advantages`。
-
-    参与 P4 的条件就是"本条有 ``StructureError``"（含 ``correct_char == ""`` 的那四类：
-    多余参数名 / 闭合后多余内容 / 空值 / 参数名到文本末尾——惩罚只需要"错在哪"）。
-    ⛔ 不是"tags 里有 E"：值域错误的 E（工具名写错、参数值写错）不产生 ``StructureError``。
-
-    用整数上界而不是 ``None``：会合载荷是数值张量，字典/``None`` 过不了 ``all_gather``。
-    """
-    ranks: list[int] = []
-    for annotation in annotations:
-        error = annotation.structure_error
-        ranks.append(int(error.rank) if error is not None else _NO_STRUCTURE_ERROR)
-    return ranks
-
-
-def first_structure_error_chars(
-    annotations: list[AnnotationResult], *, group_first_rank: int | None = None
-) -> list[dict[int, float]] | None:
-    """P4：组内**最靠前**那个结构错处 ⇒ **只惩罚它**，其余全 0。
-
-    Args:
-        annotations: 组内各条 completion 的标注（``structure_error`` 由标注器给出）。
-        group_first_rank: 显式给定的整组最靠前 rank（★ 分卡路径：设施层跨卡 ``min`` 归约
-            后传回，见 :func:`structure_error_ranks`）。``None`` ⇒ 用本列表自己的 ``min``
-            （= 单卡整组口径，dp=1 路径的行为）。
-
-    Returns:
-        ``None`` = 本组**没有任何结构错误** ⇒ P4 不触发，调用方走既有口径（P3 + 值 ±1）。
-        否则与 ``annotations`` 对齐的列表，元素是 ``{字符下标: advantage}``：只有 rank 最小
-        的那（几）条是 ``{错处字符下标: −1.0}``，其余全为空字典（= 这条 rollout 全部不训练）。
-
-    为什么是 ``{字符: adv}`` 而不是 ``set[字符]``：错处在 ``tags`` 里是 **E**，
-    ``_token_advantage`` 对 E 也给 −1.0 —— 数值随字符一起返回，"惩罚哪些位置""给多少"
-    只有**一个**真相源，不必依赖下游对 E 的写法。
-
-    ★ 为什么是 ``−1.0`` 而不是 ``+1.0``：这个位置在**模型文本**里是模型写出来的**错字符**
-    （正确字符从未出现在序列里），token 级 advantage 只能作用在这些已生成的 token 上 ⇒
-    给正分会奖励错字符本身。详见模块 docstring 的 P4 段与 2026-11-26 11:09 · 43e1100f。
-    """
-    ranks = structure_error_ranks(annotations)
-    if not ranks:  # pragma: no cover - 调用方已保证非空
-        return None
-    known = [rank for rank in ranks if rank != _NO_STRUCTURE_ERROR]
-    if not known:
-        return None
-    first = min(known) if group_first_rank is None else int(group_first_rank)
-    kept: list[dict[int, float]] = []
-    for annotation, rank in zip(annotations, ranks, strict=True):
-        error = annotation.structure_error
-        if rank == first and error is not None:
-            kept.append({error.char_index: -1.0})
-        else:
-            kept.append({})
-    return kept
+    gated = (
+        all_correct_structure_slots(tags_list, structure_slots)
+        if gate is None
+        else structure_gate_slots(*gate)
+    )
+    chars: list[set[int]] = []
+    for tags, slots in zip(tags_list, structure_slots, strict=True):
+        chars.append(
+            {
+                index
+                for index, (tag, slot) in enumerate(zip(tags, slots, strict=True))
+                if tag is CharTag.STRUCTURE and slot in gated
+            }
+        )
+    return chars
 
 
 def _token_advantage(
-    tag: CharTag, start: int, end: int, spans: list[tuple[int, int, str, float | None]]
+    tag: CharTag,
+    start: int,
+    end: int,
+    spans: list[tuple[int, int, str, float | None]],
 ) -> float:
     """既有 per-token 规则的**唯一**出处：``S→+1.0 / V→±1.0 / E→−1.0 / T·W·D→0``。
 
-    ⛔ 组级判据（P3 / P4）不在这里判：它们只决定"这个 token 是否出局"，
-    出局就由调用方覆盖成 0（见 :func:`compute_group_advantages` 第 3 段）。
+    ⛔ 「这个位置组内都写对 ⇒ 出局」不在这里判：那是调用方（:func:`compute_group_advantages`
+    第 3 段）按逐位置门控覆盖成 ``0``；本函数只回答"就这条自己看，这个 token 值多少"。
     """
     if tag is CharTag.STRUCTURE:
         return 1.0
@@ -623,19 +795,6 @@ def _token_advantage(
     return 0.0
 
 
-def _structure_first_value(kept: dict[int, float], start: int, end: int) -> float:
-    """P4：token 与「被判罚的错处字符」有重叠 ⇒ 取那边的 adv（−1.0），否则 0。
-
-    用**重叠**而不是"完全落在里面"：判罚的字符只有一个，真实 tokenizer 下它常与邻居
-    合在一个 token 里（如 ``"etr"``）；"完全落在里面"会让这个唯一的信号在多数 tokenizer
-    下凭空消失（整组变成全 0，"浪费 rollout"变成"浪费整组信号"）。
-    """
-    for char in range(start, end):
-        if char in kept:
-            return kept[char]
-    return 0.0
-
-
 def compute_group_advantages(
     *,
     completions: list[str],
@@ -646,8 +805,9 @@ def compute_group_advantages(
     numeric_tolerance: float = 0.2,
     truncated_by_max: list[bool] | None = None,
     field_mean_override: dict[str, float] | None = None,
-    group_min_structure_chars: int | None = None,
-    group_first_structure_error_rank: int | None = None,
+    holds_group_shard: bool = False,
+    group_structure_slots: tuple[Iterable[int], Iterable[int]] | None = None,
+    group_value_field_counts: dict[str, tuple[int, int]] | None = None,
 ) -> list[list[float]]:
     """为一个 rollout group 计算 per-token advantage(ragged)。
 
@@ -665,24 +825,33 @@ def compute_group_advantages(
             只为不破坏 native 分卡调用方的签名（``flow/backend/native/trainer/rollout.py``
             仍在 gather 整组 ``(Σraw, n)`` 并传入）。值 token 已改为逐条闭合的 ±1，
             ``μ_f`` 没有可以作用的位置。
-        group_min_structure_chars: P3 的 ``k``（组内各条**结构字符数**的最小值）。
-            ``None`` ⇒ 用 ``completions`` 自己的 ``min``（单卡整组 = dp=1 路径的行为，
-            逐位不变）。★ **``native`` 在 ``dp>1`` 时必须传整组的 ``k``**：那时本函数的
-            ``completions`` 只是本卡切片（``G//m`` 条），本卡 ``min`` ≥ 整组 ``min`` ⇒
-            会把「本卡都写对、别的卡写短了」的结构位置也置 0（过度 mask，dp=1 与 dp=4
-            读数不可比）。取值出处见 :func:`group_structure_char_counts`。
-        group_first_structure_error_rank: P4 的"整组最靠前结构错处"的 ``rank``
-            （见 :func:`structure_error_ranks`）。``None`` ⇒ 用本列表自己的 ``min``
-            （dp=1 路径 = 整组，逐位不变）；★ **``native`` 在 ``dp>1`` 时必须传整组的值**，
-            理由与 P3 的 ``k`` 同构：本卡切片的 ``min`` ≥ 整组 ``min`` ⇒ 会把「别的卡上更靠前
-            的那个错处」错判成不存在，从而训练了本不应该训练的位置。
+        holds_group_shard: ★ **显式的「本次调用只持整组的一个分片（dp>1）」标志**
+            （``native`` 传 ``sharded``）。为真 ⇒ 下面两份整组载荷**必须到齐**，否则显式
+            ``ValueError``；为假 ⇒ 本函数手里就是整组（dp=1 / msswift 整组分片），
+            载荷可为 ``None``（本地现算）。
+            ⚠ 这是**证据**，不是门控输入：⛔ 不要靠"某个参数恰好非 None"来推断分片
+            （旧实现借 P3 的 ``k`` 当标志，已随 P3 一起删除）。
+        group_structure_slots: ★ P5 的整组结构门控载荷 ``(读到, 写错)`` 槽位集合
+            （出处 :func:`structure_gate_payload` → 设施层
+            ``gather_structure_gate`` 的整组并集）。``None`` ⇒ 用本列表现算整组判据
+            （dp=1 路径 = 整组，逐位不变）；★ **``dp>1`` 时必须传整组的值**，否则本函数只
+            看到 ``G//m`` 条、会把「本卡都写对、别的卡写错了」的位置也判成全对
+            （**不**允许这种退化：见下面那条显式 ``ValueError``）。
+        group_value_field_counts: ★ P5 的整组值门控载荷 ``{字段名: (读到条数, 满分条数)}``
+            （出处 :func:`value_gate_payload` → 设施层 ``gather_value_field_counts`` 的整组
+            **整数求和**）。``None`` ⇒ 用本列表 ``group_value_spans`` 现算（dp=1 路径 = 整组，
+            逐位不变）；★ **``dp>1`` 时必须传整组的值**，理由同上。
 
     Returns:
         ragged per-token advantage,与每条 completion 的生成 token 数对齐:
         ``S→+1.0 / V→±1.0（值对 +1、值错 −1）/ T·W·D→0 / E→−1.0``；
-        **组内全对的结构位置 → 0**（P3，见 :func:`all_correct_structure_chars`）。
-        ★ 组内有结构错误时，只惩罚最靠前那一个错处（``−1.0``），其余全 0（P4，
-        见 :func:`first_structure_error_chars`）——此时 P3 与值规则都不产生非零值。
+        **组内全对的结构位置 → 0**（逐位置门控，见 :func:`all_correct_structure_slots`）。
+        ★ **P4 逐 rollout**（2026-12-22 主席裁定，替换 11-24 的组级口径）：一条 rollout 有
+        结构错误 **只影响它自己** —— 该条第一个错处 ``−1.0``、其后全 ``0``（标注器的 ``E``
+        + ``drop_from``，本函数不另做覆盖）；错处**之前**的位置按下面这套口径照常
+        （逐位置门控 / 值 ±1）。⛔ 不再因别的 rollout 有结构错就清掉本条的信号。
+        ★★ **逐位置门控**（唯一口径，2026-12-22 转正）：口径与边界只写在模块 docstring 的
+        P5 段（判据落点：:func:`all_correct_structure_slots` / :func:`all_correct_value_fields`）。
     """
     if format_type not in ("tool_call", "json"):
         raise ValueError(f"format_type must be 'tool_call' or 'json', got {format_type!r}")
@@ -694,6 +863,30 @@ def compute_group_advantages(
     # ⚠ P2：`field_mean_override` **有意不读**（见 docstring）——保留签名只为 native 分卡
     #   调用方不崩。它唯一的用途曾是注入组内均值 μ_f，而 μ_f 已不参与 advantage。
     _ = field_mean_override
+    # ★ P5 需要**整组**：逐位置判定要看组内每条读到了哪里，而分卡（dp>1）只持 G//m 条。
+    #   两份整组载荷（结构槽位集合 / 值字段计数）由设施层用既有会合通道送来
+    #   （``flow/backend/native/trainer/rollout_shard.py`` 的 ``gather_structure_gate`` /
+    #   ``gather_value_field_counts``）。``holds_group_shard=True`` 是调用方**显式声明**
+    #   「本次调用只持整组的一个分片（dp>1）」（⛔ 不再借某个参数恰好非 None 来推断）。
+    #   ★★ **载荷缺席 ⇒ 显式失败**：⛔ 不退化成「按本卡切片判全对」（那条路会过度 mask /
+    #   误判全对，dp=1 与 dp≥2 读数不可比）。
+    if holds_group_shard:
+        missing = []
+        if group_value_field_counts is None:
+            missing.append("group_value_field_counts")
+        if format_type == "tool_call" and group_structure_slots is None:
+            missing.append("group_structure_slots")
+        if missing:
+            raise ValueError(
+                "逐位置门控需要整组，但 holds_group_shard=True —— 本次调用只持整组的一个"
+                f"分片（dp>1）而整组载荷缺席：{', '.join(missing)}。"
+                "Refusing to fall back to shard-local gating: a position that every local "
+                "rollout got right would be gated even if another rank got it wrong "
+                "(over-mask), making dp=1 and dp>=2 readings incomparable. "
+                "Fill the payload from ripple's structure_gate_payload + "
+                "rollout_shard's gather_structure_gate (and value_gate_payload + "
+                "gather_value_field_counts)."
+            )
 
     # ---- 1. 末尾 EOS 后处理 + token 级标注 ----
     tags_list = [
@@ -705,43 +898,54 @@ def compute_group_advantages(
         for text, tags, ann in zip(completions, tags_list, annotations, strict=True)
     ]
 
-    # ---- 1b. 组级判据：这组「训练什么」——P4 与 P3 的**唯一**出口 ----
-    # 两者判据不同、动作同构：都是"先决定哪些字符出局，再按 per-token 规则给 adv"。
-    #   P4（结构有错）：只惩罚最靠前那一个错处（−1.0），其余全部 0；
-    #   P3（结构全对）：组内全对的结构位置出局（0），其余按既有规则。
-    # ⛔ 结构不稳时值不学：P4 触发后 P3 与值规则都只是被 0 覆盖（不算两套逻辑）。
-    structure_first = first_structure_error_chars(
-        annotations, group_first_rank=group_first_structure_error_rank
-    )
-    # 见 :func:`all_correct_structure_chars`：k = 组内各条 S 字符数的最小值，前 k 个 S 字符
-    # 组内每条都写对，这些位置**没有可学的信号**（永远 +1.0 的常数偏置），adv 置 0。
-    # ★ 分卡路径（dp>1）的 k 由设施层跨卡 min 归约后传入（本卡切片只持 G//m 条）；
-    #   None ⇒ 本组（= 整组）本地 min，dp=1 路径逐位不变。
-    group_correct_chars = (
-        None
-        if structure_first is not None
-        else all_correct_structure_chars(tags_list, min_structure_chars=group_min_structure_chars)
-    )
+    # ---- 1b. 门控判据的落点（结构域）----
+    # ⛔ **没有**组级的「一条 rollout 结构错 ⇒ 整组不训」：那是 11-24 的 P4 口径，
+    #   2026-12-22 主席裁定改成**逐 rollout**（一条 rollout 的结构错只影响它自己，见模块
+    #   docstring 的 P4 段）。逐 rollout 那半句已经由标注器给出（``E`` + ``drop_from``）。
+    identity_slots = identity_structure_slots(annotations, tags_list)
+    # ★ fail-closed（与上面那条分片守卫同构）：``tool_call`` 格式却拿不到槽位身份 ⇒
+    #   **显式失败**。静默降级后的形态是最坏的一种：结构那笔恒定偏置全额回来、值域却被门控
+    #   —— 跑完一整天才会发现"这不是逐位置门控"。
+    #   ``json`` 是**有意**不门控结构的（没有 GT 槽位可比 ⇒ 维持 ``+1.0``），不在此列。
+    if format_type == "tool_call" and identity_slots is None:
+        raise ValueError(
+            "逐位置门控需要 per-slot 结构身份，但这两条 tool_call 标注没有 structure_slots "
+            "（每条 rollout 的标注都必须带与 tags 对齐的槽位数组）。⛔ 不静默降级："
+            "结构位置会退回恒定 +w 偏置（那正是门控要删掉的那笔），而值域仍被门控。"
+            "json 格式有意豁免（它本来就没有槽位身份）。"
+        )
+    # ★★ 逐位置门控（2026-12-21 口径，2026-12-22 转正为**唯一**口径）：组内全对的位置
+    #   （按 GT 槽位身份）⇒ 置 0。走到这里 ``identity_slots is None`` 只可能是 json
+    #   （tool_call 已在上面显式失败）⇒ 结构位置永不判「全对」⇒ 维持 +w。
+    #   ★ dp>1 ⇒ 整组载荷 ``group_structure_slots`` 给出整组的 `(读到, 写错)`，
+    #     判据仍是 :func:`structure_gate_slots` 那一处算式（本层不写第二遍）。
+    if identity_slots is None:
+        group_correct_chars = [set() for _ in tags_list]
+    elif group_structure_slots is not None:
+        group_correct_chars = gated_structure_chars(
+            tags_list, identity_slots, gate=group_structure_slots
+        )
+    else:
+        group_correct_chars = gated_structure_chars(tags_list, identity_slots)
 
     # ---- 2. 字段级 raw:每条 completion 的 V span → 字段分 ----
-    # group_spans: [completion_idx][(start, end, field, raw)]
-    # ★ raw = ``None`` 表示**该字段没有 GT 可比**（例：JSON 数组元素在标注里没有字段名，
-    #   ``gt_value_for_field`` 取不到）。这类 token 必须**没有信号（0）**，不能算"值错"——
-    #   旧式 ``raw − μ_f`` 下它们恰好是 ``0 − 0 = 0``（无信号）；P2 的 ±1 若把 None 当
-    #   0.0 就会凭空给一批"无法判对错"的 token 打 −1（实测踩到：J01/J02… 等 JSON 数组元素
-    #   用例——它们的 V span 没有字段名，GT 取不到）。
-    group_spans: list[list[tuple[int, int, str, float | None]]] = []
-    # ★ 值 span 用**标注器原始 tags**（``ann.tags`` = 上一步的 ``tags_list`` 之前那份）：
-    #   末尾 EOS 的 E 只说明"这里该结束却没结束"，不改变该字符的值归属（见 value_spans）。
-    #   ⛔ 改用 ``tags_list``（tail 后的 tags）会让值 span 少掉末字符 ⇒ 值写对也判错
-    #   ⇒ 整个值字段从 +1.0 翻成 −1.0。
-    for text, ann in zip(completions, annotations, strict=True):
-        spans: list[tuple[int, int, str, float | None]] = []
-        for s, e, f in value_spans(text, ann.tags, ann.fields):
-            gt = gt_value_for_field(targets, f)
-            raw = field_score(text[s:e], gt, numeric_tolerance) if gt is not None else None
-            spans.append((s, e, f, raw))
-        group_spans.append(spans)
+    # ★ 「值 span → 字段分」的唯一出处（值 span 用**标注器原始 tags**，
+    #   见 :func:`group_value_spans`）：
+    #   ``raw is None`` = 该字段没有 GT 可比 ⇒ 必须没有信号（⛔ 不能当"值错"打 −1）。
+    group_spans = group_value_spans(
+        completions=completions,
+        annotations=annotations,
+        targets=targets,
+        numeric_tolerance=numeric_tolerance,
+    )
+    # ---- 2b. 值域门控：组内都写对的字段 ⇒ 该字段所有值 token 置 0 ----
+    # ★ dp>1 ⇒ 整组载荷 ``group_value_field_counts``（跨卡整数求和后的计数）；
+    #   判据仍走 :func:`all_correct_value_fields_from_counts` 那一处。
+    gated_fields = (
+        all_correct_value_fields_from_counts(group_value_field_counts)
+        if group_value_field_counts is not None
+        else all_correct_value_fields(group_spans)
+    )
 
     # ---- 3. per-token adv（★ 值 token 逐条闭合；组级判据见 1b）----
     # P2（2026-11-18）：值 token 的旧式 ``raw − μ_f`` 已删除。``μ_f`` 是组内均值，属 GRPO 的
@@ -751,13 +955,11 @@ def compute_group_advantages(
     advantages: list[list[float]] = []
     # 组级判据未触发时用等长的 ``None`` 占位（保持 zip 严格对齐、逐条不需要分支）。
     no_prefix: list[set[int] | None] = [None] * len(completions)
-    no_first: list[dict[int, float] | None] = [None] * len(completions)
-    for text, labels, spans, prefix_chars, first_chars in zip(
+    for text, labels, spans, prefix_chars in zip(
         completions,
         token_labels,
         group_spans,
         group_correct_chars or no_prefix,
-        structure_first or no_first,
         strict=True,
     ):
         enc = tokenizer(text, return_offsets_mapping=True)
@@ -767,20 +969,19 @@ def compute_group_advantages(
         adv: list[float] = []
         for label in labels:
             start, end = offsets[label.token_index]
-            # ★ 唯一的 adv 赋值点：先取 per-token 规则（S/V/E/T/W/D），再由**组级判据**
-            #   决定这个 token 是否出局。P4 与 P3 都在这里生效 ⇒ 没有第二套循环。
+            # ★ 唯一的 adv 赋值点：先取 per-token 规则（S/V/E/T/W/D），再由**逐位置门控**
+            #   决定这个 token 是否出局 ⇒ 没有第二套循环。
             value = _token_advantage(label.tag, start, end, spans)
-            if first_chars is not None:
-                # P4：只惩罚最靠前那个错处（其余全部出局）。错处字符给 −1.0
-                # （= 压制模型在这里写出的那个错字符），由 ``first_chars`` 随字符一起携带
-                # （见 first_structure_error_chars）。
-                value = _structure_first_value(first_chars, start, end)
-            elif prefix_chars is not None and label.tag is CharTag.STRUCTURE:
-                # P3：组内全对的结构位置置 0（不进梯度）。只有 token 覆盖的字符**全部**
-                # 落在全对前缀内才算；跨出前缀的 token 后半段不在「全对」范围内，按原规则
-                # 给 +1.0（少 mask 一个 token 是保守方向，绝不反过来多 mask）。
+            if prefix_chars is not None and label.tag is CharTag.STRUCTURE:
+                # 组内全对的结构位置置 0（不进梯度）。只有 token 覆盖的字符**全部**落在
+                # 「全对」集合内才算；跨出集合的 token 后半段不在范围内，按原规则给 +1.0
+                # （少 mask 一个 token 是保守方向，绝不反过来多 mask）。
                 if all(char in prefix_chars for char in range(start, end)):
                     value = 0.0
+            elif label.tag is CharTag.VALUE and label.field in gated_fields:
+                # ★★ P5 值门控（2026-12-21）：组内发过该字段的 rollout 都写对 ⇒ 不训。
+                #   ⛔ 不做组内中心化（有分歧的字段幅度仍是 ±1），这里只管"全对的不训"。
+                value = 0.0
             adv.append(value)
         advantages.append(adv)
     return advantages
@@ -795,8 +996,8 @@ def compute_ripple_advantages(
 
     Advantages come from the annotation-driven pipeline
     (:func:`graspo.ripple.annotation.advantages.compute_group_advantages`):
-    ``S→+1.0 / V→±1.0 / T·W·D→0 / E→−1.0``（组内全对的结构位置为 0）,无组内归一化
-    (v0.20.0;P2 起值 token 为逐条闭合的 ±1,不含任何组内均值;P3 起全对结构位置置 0)。
+    ``S→+w / V→±1.0 / T·W·D→0 / E→−1.0``（组内全对的结构位置为 0）,无组内归一化
+    (v0.20.0;值 token 为逐条闭合的 ±1,不含任何组内均值;组内全对的位置置 0)。
 
     The ragged advantages are aligned to the ``old_log_probs`` tensor shape:
     prompt positions → 0, generated region → ragged advantages, trailing

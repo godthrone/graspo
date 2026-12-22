@@ -101,20 +101,17 @@ Rollout 完成后对每条 completion 做**字符级结构标注**，作为 toke
 
 **核心哲学**：不做 FORMAT/CONTENT 分类，每个 token 只关注"在当前前缀条件下与 GT 模板的对齐状态"。
 
-## Group 决策体系
+## 组不再是判定单位（token 级门控）
 
-每个 rollout group（同一个 prompt 的 G 个 completion）根据 reward 分布进入不同处理路径：
+**组不判了。** 训练与跳过的单位是 token：
 
-| 决策 | 条件 | 行为 |
-|------|------|------|
-| **perfect_skip** | 全组 reward 均 ≥ 阈值 | 跳过训练，节省计算 |
-| **trainable_max_correct** | 有方差 + best completion 正确 | 正常训练 |
-| **trainable_not_correct** | 有方差 + best completion 不完全正确 | 正常训练 |
-| **invalid** | best completion 有 parse error | retry（最多 5 次），仍失败则丢弃 |
-| **invalid_no_preference_gap** | reward 完全相同（无组内方差） | 丢弃（无偏好信号） |
-| **retry** | rollout 失败 | 重试（最多 5 次） |
-
-**防线角色**：`reject_unparseable_groups = True` 是防线——格式损坏的 group 被拦截在训练边界之外。
+- 组内每个**位置**看"读到它"的那些 rollout —— 全都写对 ⇒ 该位置所有 rollout 的正确 token
+  的 advantage 记 `0`（不训）；有分歧 ⇒ 不干预（写对 `+1.0` / 写错 `−1.0`）。
+- **唯一**的整组跳过理由 = 该组没有任何非零 advantage 的 token（读
+  `no_trainable_token_groups` 指标）。
+- `classify_group` 只回答"最高分达没达标"（`trainable_max_correct` /
+  `trainable_not_correct`）：它**不**产出 perfect-skip / retry / invalid 这类组判决
+  （2026-12-22 转正删除）。旧文档里的六路组决策表已作废。
 
 ## PPO Loss
 

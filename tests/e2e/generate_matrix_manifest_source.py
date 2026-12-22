@@ -38,7 +38,7 @@
 
       旧式（已废）``T = floor(subset_size / dp_size)`` ＋ ``ceil(T/Q)``：它假设
       **DP 分片数据**（每 rank 只拿 S/dp 条）。切片设计（rollout 分卡）下**每 rank 持全部 S 条**、
-      阈值 = ``Q × (G//dp_size)``（``schema.replay_buffer_optimize_threshold_for``，
+      阈值 = ``Q × (G//dp_size)``（``assignment.rollouts_per_rank`` × Q，
       ``optimize.py`` 消费）⇒ 阈值触发 ``floor(S/Q)`` 次 ＋ epoch 末一次 force flush。
       ★ 逐字裁定与出处见 ``.local/hb-workspace/20261014-sft-kickoff/task-m12m13-dpderive/report.md`` §1。
 
@@ -316,7 +316,7 @@ def v2_native_steps_per_epoch(subset_size: int, dp_size: int, q: int = Q) -> int
     ``.local/hb-workspace/20261014-sft-kickoff/task-m12m13-dpderive/report.md`` §1）：
     切片（rollout 分卡）之后**每 rank 持全部 ``S`` 条 prompt**（⛔ 不再按 dp/卡数均分数据）⇒
     每 rank 的 experience 数 = ``S × (G//dp)``，阈值 = ``Q × (G//dp)``（运行期
-    ``schema.replay_buffer_optimize_threshold_for(dp_size)``，``optimize.py`` 消费）
+    ``assignment.rollouts_per_rank(G, dp_size)`` 推出的 ``Q×(G//dp_size)``，``optimize.py`` 消费）
     ⇒ 阈值触发 ``floor(S×(G//dp) / (Q×(G//dp))) = floor(S/Q)`` 次，加 epoch 末一次 force flush::
 
         per_epoch = floor(S / Q) + 1        # ★ 与 dp_size **无关**
@@ -328,7 +328,7 @@ def v2_native_steps_per_epoch(subset_size: int, dp_size: int, q: int = Q) -> int
     也是"按 dp/卡数分片 vs 不切数据"这一点错）。
 
     ★ ``dp_size`` 仍作**入参**：它的作用不是缩放步数，而是 ① 供调用方按运行期语义核对
-    ``G % dp_size == 0 ∧ G//dp_size >= 1``（fail-closed，与 ``schema.rollout_slice_quantum``
+    ``G % dp_size == 0 ∧ G//dp_size >= 1``（fail-closed，与 ``assignment.rollouts_per_rank``
     同判据）② 让本函数的签名与调用点保留"步数依赖 dp 口径"的显式位置（⛔ 不悄悄丢弃参数）。
 
     ★ 这是**上界，不是保证**：``S % Q == 0`` 时阈值触发恰好把 buffer 排空，epoch 末 force flush
@@ -340,7 +340,7 @@ def v2_native_steps_per_epoch(subset_size: int, dp_size: int, q: int = Q) -> int
     if prompts_per_rank <= 0:
         return 0
     shards = max(1, int(dp_size))
-    # fail-closed：与运行期 `schema.rollout_slice_quantum` 同判据（消息点名该改哪个键）
+    # fail-closed：与运行期 `assignment.rollouts_per_rank` 同判据（消息点名该改哪个键）
     group_size = 8                                       # = schema.rollout_group_size 默认值
     if shards > group_size:
         raise AssertionError(
@@ -1052,7 +1052,7 @@ def build_v2_manifest(
         "steps": (
             "expected_optimizer_steps_per_epoch/_reachable 按**运行期切片语义**重算："
             "native GRASPO = floor(S/Q)+1（S = 全局 prompt 数；切片后每 rank 持全部 S 条 ⇒ 与 dp_size 无关；"
-            "切片阈值 = Q×(G//dp_size)，见 schema.replay_buffer_optimize_threshold_for）；"
+            "切片阈值 = Q×(G//dp_size)，见 assignment.rollouts_per_rank）；"
             "★ 2026-10-17（M12/M13）：旧式 ceil(floor(subset/dp_size)/Q)（假设 DP 分片数据）已废；"
             "★ 2026-10-16：`_reachable` = per_epoch × **该档 yaml 的 training.max_epochs**"
             "（改前误用 v1 常量 1 ⇒ 低估 2–8 倍）；`checkpoint_save_steps` = 该 yaml 的 "

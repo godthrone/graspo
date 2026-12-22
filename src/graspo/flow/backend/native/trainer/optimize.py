@@ -29,7 +29,7 @@ from typing import Any
 import torch
 import torch.distributed as dist
 
-from graspo.flow.backend.native.assignment import whole_group_count
+from graspo.flow.backend.native.assignment import rollouts_per_rank, whole_group_count
 from graspo.ripple.monitoring.summary import (
     compact_batch_summary,
     compact_optimize_metrics,
@@ -57,23 +57,14 @@ class OptimizeMixin:
     _last_checkpoint_time: float  # wall-clock monotonic seconds for time-based save
 
     def _ucd_threshold(self) -> int:
-        """★ replay 触发阈值（**切片口径** = ``Q × (G//m)``；dp≤1 与既有属性同值）。
+        """★ replay 触发阈值（**切片口径** = ``Q × (G//m)``；``m == 1`` 与既有属性同值）。
 
-        单一真相源 = ``core.schema.TrainingConfig.replay_buffer_optimize_threshold_for``。
-        ⛔ 本方法**不复制**该算式：它只是把"配置对象可能没有该方法"的两种非生产形态
-        （单测里的 ``SimpleNamespace`` / 旧配置对象）回落成**语义等价**的取值。
+        ⛔ 本方法**不复制** ``G // m`` 算式：它只把"每卡每条 prompt 的 rollout 数"
+        （:meth:`_ucd_quantum`，单一真相源 = ``assignment.rollouts_per_rank``）
+        乘上队列里的 prompt 数 ``Q``。
         """
-        training = self.config.training
-        compute = getattr(training, "replay_buffer_optimize_threshold_for", None)
-        if callable(compute):
-            return int(compute(self._ucd_dp_size()))
-        # 回落：既有的 `Q × G` 属性（dp≤1 语义），再按量子折算（等价变换）。
-        base = int(training.replay_buffer_optimize_threshold)
-        group_size = max(1, int(training.rollout_group_size))
-        quantum = self._ucd_quantum()
-        if quantum == group_size or group_size % max(quantum, 1) != 0:
-            return base
-        return base * quantum // group_size
+        threshold = int(self.config.training.rollout_queue_batch_size) * self._ucd_quantum()
+        return max(1, threshold)
 
     def _ucd_quantum(self) -> int:
         """★ 步边界**量子**（= 切片后每条 prompt 对 replay buffer 的贡献条数）。
@@ -83,18 +74,17 @@ class OptimizeMixin:
         （与**生成入参 / 读数除数**同源）；未进 ``train()``（单测 / 诊断）⇒ 现算一次。
 
         ⛔ **不得**在这里重写 ``G // dp_size`` 算式：单一真相源是
-        ``core.schema.TrainingConfig.rollout_slice_quantum``（§1.4）。
+        :func:`~graspo.flow.backend.native.assignment.rollouts_per_rank`（§1.4）。
         """
         preset = getattr(self, "_ucd_rollouts_per_rank", None)
         if preset is not None:
             return max(1, int(preset))
-        # 回落：配置对象可能没有该方法（单测的 `SimpleNamespace` / 旧配置对象）
-        # ⇒ 用 `G // m` 的**同一算式**（仍由 §1.4 的 `rollout_slice_quantum` 定义）。
-        compute = getattr(self.config.training, "rollout_slice_quantum", None)
-        dp_size = self._ucd_dp_size()
-        if callable(compute):
-            return max(1, int(compute(dp_size)))
-        return max(1, int(self.config.training.rollout_group_size) // dp_size)
+        return max(
+            1,
+            int(
+                rollouts_per_rank(int(self.config.training.rollout_group_size), self._ucd_dp_size())
+            ),
+        )
 
     def _ucd_dp_size(self) -> int:
         """切片口径下的 ``m``（= 实际 ``dp_size``）；取不到或 ≤1 ⇒ 1（**切片关闭**）。"""
@@ -113,11 +103,9 @@ class OptimizeMixin:
         """
         # ★ 阈值取**切片口径**（= 配置层单一真相源；dp≤1 与既有属性**同值**）。
         threshold = self._ucd_threshold()
-        # ★ **两个量分开命名**（W-1「一名两义」的落点，两处都在函数**入口**求值，
-        #   避免"只有某些分支才定义"的 NameError 与口径漂移）：
-        #   - `group_size` = **算法组大小 G**（语义面：`reward_batch_summary` 的"每组 G 条"）；
+        # ★ **两名分离**（W-1「一名两义」的落点，在函数**入口**求值）：
+        #   - 算法组大小 G（语义面）就近读 `config.training.rollout_group_size`；
         #   - `rollouts_per_rank` = **步边界量子**（切片后 = `G//m`；dp≤1 ⇒ = G）。
-        group_size = max(1, int(self.config.training.rollout_group_size))
         rollouts_per_rank = self._ucd_quantum()
         # 本地是否具备训练条件（保留原语义：不达阈值不训练，force 强制刷新）。
         local_wants_train = (force and len(self.replay_buffer) > 0) or (
@@ -297,13 +285,13 @@ class OptimizeMixin:
             "attempt_groups": self.stats.total_groups,
             "completions": self.stats.total_groups * int(self.config.training.rollout_group_size),
             "decisions": compact_decisions(
-                perfect_skip=self.stats.perfect_skipped,
                 trainable_max_correct=self.stats.trainable_max_correct,
                 trainable_not_correct=self.stats.trainable_not_correct,
                 invalid=self.stats.invalid,
-                invalid_no_preference_gap=self.stats.invalid_no_preference_gap,
                 retry_attempts=self.stats.retries,
             ),
+            # ★ P5：按 token 判据整组跳过的组数（P5 下 decision 层面恒为 trainable）。
+            "no_trainable_token_groups": self.stats.no_trainable_token_groups,
             "optimized_steps": self.stats.optimized_steps,
         }
 
@@ -321,13 +309,13 @@ class OptimizeMixin:
             "attempt_groups": stats.attempt_groups,
             "completions": stats.completion_count,
             "decisions": compact_decisions(
-                perfect_skip=stats.perfect_skipped,
                 trainable_max_correct=stats.trainable_max_correct,
                 trainable_not_correct=stats.trainable_not_correct,
                 invalid=stats.invalid,
-                invalid_no_preference_gap=stats.invalid_no_preference_gap,
                 retry_attempts=stats.retries,
             ),
+            # ★ P5：按 token 判据整组跳过的组数（口径同 `_run_summary`）。
+            "no_trainable_token_groups": stats.no_trainable_token_groups,
             "reward_mean": stats.reward_mean_sum / attempt_groups if stats.attempt_groups else 0.0,
             "content_mean": stats.content_mean_sum / attempt_groups
             if stats.attempt_groups

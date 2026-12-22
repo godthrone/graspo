@@ -22,6 +22,7 @@ from graspo.core.schema import (
     GraspoConfig,
     Sample,
 )
+from graspo.flow.backend.native.assignment import rollouts_per_rank
 from graspo.ripple.buffer import Experience
 from graspo.ripple.parsing.completion import ParsedCompletion
 
@@ -457,7 +458,8 @@ def validate_rollout_sharding_config(config: GraspoConfig, native: Any | None = 
     本函数只负责**配置面**的 fail-closed。
     ★ 第 5 条（``m == dp_size``）在本函数里**天然恒真**（``native.dp_size`` 就是 ``m``）
     ⇒ 不另设校验（写了也只是同义反复）。★ ``G % m != 0`` 与 ``G // m < 1`` 由
-    ``TrainingConfig.rollout_slice_quantum`` 统一抛出（单一真相源，§1.4）。
+    :func:`~graspo.flow.backend.native.assignment.rollouts_per_rank` 统一抛出
+    （单一真相源，§1.4 —— ⛔ 配置层不再复制这条算式）。
 
     ★ **dp_size <= 1 ⇒ 全部短路**（单卡与 ``dp==1`` 的 PP 档行为逐位不变）。
     """
@@ -470,7 +472,7 @@ def validate_rollout_sharding_config(config: GraspoConfig, native: Any | None = 
     micro_batch_size = int(getattr(native, "micro_batch_size", 1) or 1)
 
     # ① + ②：量子合法性 —— 由配置层的**单一真相源**抛出（消息已点名两个键）。
-    quantum = int(config.training.rollout_slice_quantum(dp_size))
+    quantum = int(rollouts_per_rank(group_size, dp_size))
 
     # ③ 步边界整批量：`training.py` 的循环 `range(0, len(indices)-batch_size+1, batch_size)`
     #    会**丢尾**；`micro_batch_size == 1`（当前全部 RL 配方）时无影响，>1 时丢尾比例

@@ -73,6 +73,7 @@ from graspo.flow.adapter.contract import (
 from graspo.flow.backend.msswift.alignment import keyed_rows_from_table
 from graspo.flow.backend.msswift.retry import plan_resample
 from graspo.ripple.annotation.char_tag import CharTag
+from graspo.ripple.group_decision import has_trainable_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,10 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         # 复位点在 `_compute_graspo_token_advantages`（每个 batch 一次），
         # 消费点是 `_overwrite_advantages`（跳过训练）与 `_record_ratio_metrics`（指标）。
         self._graspo_group_decisions: list[Any] = []
+        #: ★ P5：本批**按 token 判据跳过**的组数（没有任何非零 advantage 的 token）。
+        #: 转正后 ``decision.should_train`` 恒真（组判据退出）⇒ 跳过只能由 token 判据给出，
+        #: 这一条才是"该跳的组跳了没"的读数（复位点同 `_graspo_group_decisions`）。
+        self._graspo_no_trainable_token_groups: int = 0
         #: 本 step 是否真的把 graspo token 级 advantage 注进了 loss。false 时
         #: ``graspo/advantage_abs_mean`` 读的是 **ms-swift 的标量 advantage**（回退路径），
         #: 不是 graspo 的值——这个区分必须显式（E3 实测：两者会被混读）。
@@ -410,7 +415,8 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
 
         「预算耗尽」= 本批已把它标成要重采样，但上游换完一轮后它**还在**（上游
         ``max_resample_times`` 用完 ⇒ 退回原始批）。这类组把计数顶到上限，于是下游
-        ``classify_group`` 判 ``INVALID`` ⇒ 进 ``graspo/skipped_groups`` 台账并记 warning。
+        ``classify_group`` 判 ``INVALID``（转正后只剩空 rewards 这一种）⇒ 进
+        ``_graspo_skipped_keys`` 台账并记 warning。
         ⛔ 这是"不许静默 skip"的落点：无论换没换到，都会留下数字。
         """
         pending = set(self._graspo_retry_pending_groups)
@@ -564,9 +570,10 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
 
         **为什么必须注入 ``classify_group``**（G3 有效性缺口，2026-09-16）
 
-        native 侧在 rollout 之后先用 ``classify_group`` 把每个 group 判为
-        ``PERFECT_SKIP`` / ``RETRY`` / ``TRAINABLE`` / ``INVALID``，只有
-        ``should_train`` 的组才进 replay buffer（``flow/backend/native/trainer/rollout.py:262``）。
+        native 侧在 rollout 之后先用 ``classify_group`` 给每个 group 一个读数
+        （``trainable_max_correct`` / ``trainable_not_correct``／空组 ``invalid``）；
+        2026-12-22 转正前它还判 ``PERFECT_SKIP`` / ``RETRY``，那时只有 ``should_train`` 的组
+        才进 replay buffer（``flow/backend/native/trainer/rollout.py:262``）。
         msswift 路径原先只做"标注 → token 级 advantage"，**没有这层决策**：于是
         整组不可解析（8B 模型输出散文、无 JSON 围栏 → 标注全是 TEXT → 每个 token 的
         advantage 都是 0）时，链路会**静默产出全 0 advantage**——loss 0、梯度 0，
@@ -591,15 +598,33 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             samples: ms-swift 的 ``GRPOSample`` 列表（本进程可见的切片）。
             rewards_per_func: ``[N_global, num_reward_funcs]`` 的全局奖励表；``None`` 时
                 各条奖励按 0.0 参与分类（跳过决策仍生效，但 INVALID/RETRY 的判据会退化）。
+
+        ★★ **P5**（2026-12-21 口径，2026-12-22 转正为**唯一**口径）：``decision.should_train``
+        恒真（``classify_group`` 不再产出 perfect_skip / retry / invalid）⇒ 下面那道
+        ``if not decision.should_train`` 不再拦组；唯一的跳过理由换成「这组没有任何非零
+        advantage 的 token」（``has_trainable_tokens``），跳过数记进
+        ``_graspo_no_trainable_token_groups``（指标 ``graspo/no_trainable_token_groups``）。
+        ⚠ 只有 **graspo 的 RETRY 谓词**退出：上游 ``dynamic_sample``（``std == 0`` 谓词，
+        schema 默认 ``True``、``max_resample_times=3``）仍在，两臂对称。
+        ★ **dp>1 可用**：msswift 按整组分片（``msswift.group_sharding`` 的 V1）⇒ 整组在本
+        进程 ⇒ 逐位置门控不需要跨进程载荷（native 侧切的是组内槽位，那才要会合）。
         """
         tokenizer = self._resolve_tokenizer()
         self._graspo_token_advantages = {}
         self._graspo_skipped_keys = set()
+        # ★★ P5 在 msswift 的 dp>1 下**不需要**跨进程载荷：msswift 是**整组分片**
+        #   （``graspo.flow.backend.msswift.group_sharding`` 的 V1：每进程本地批恰为
+        #   ``k`` 个完整组，由 ``steps_per_generation_for`` 构造性保证；``_rollout_groups``
+        #   也在本地切组并机核每组件数）⇒ 整组就在本进程，逐位置门控直接可用。
+        #   ⛔ 不按「world size > 1」拦（那是 native 的切法：切的是**组内的 rollout 槽位**）。
         # ⛔ 这里**不再**复位 `_graspo_retry_counts`：它由 `_score_completions`（每批一次）
         #    复位，重采样阶段（`compute_std`/`_dynamic_sampling`，在评分阶段就跑完）写入的
         #    真实计数必须活到这里，否则 `classify_group` 又看到恒 0 的 retry_count
         #    ⇒ 预算耗尽的组重新退回 `RETRY`（= 静默 skip，正是缺陷 B）。
         self._graspo_group_decisions = []
+        # ★ P5 的跳过计数同处复位（每批一次）：`should_train` 在 P5 下恒真 ⇒
+        #   这个计数器是转正后**唯一**的"该跳的组跳了没"的读数。
+        self._graspo_no_trainable_token_groups = 0
         if tokenizer is None or not self._graspo_annotations:
             return
         rewards = _group_rewards(samples, rewards_per_func, getattr(self, "reward_weights", None))
@@ -653,8 +678,21 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             content_scores = record.content_scores
             decision = record.decision
             self._graspo_group_decisions.append((keys, group_rewards, content_scores, decision))
+            if not has_trainable_tokens(ragged):
+                # ★★ **唯一**的跳过理由：这组一个非零
+                #   advantage 的 token 都没有（整组全对 ⇒ 每个位置都被门控掉）。判据出处是
+                #   ripple 的 `has_trainable_tokens`（⛔ 不在本层重写）。
+                self._graspo_skipped_keys.update(keys)
+                self._graspo_no_trainable_token_groups += 1
+                logger.warning(
+                    "graspo: rollout group skipped — no token has a non-zero advantage "
+                    "(P5 token gating gated every position; keys=%s)",
+                    keys,
+                )
+                continue
             if not decision.should_train:
-                # 组决策生效：整组不进 advantage（native 侧同样不进 replay buffer）。
+                # ★ 2026-12-22 转正后 ``classify_group`` 只产出 ``trainable_*``（空组才是
+                #   invalid）⇒ 这一支实际只剩 fail-closed 意义（真出了意外取值就不进训练）。
                 # ★ P0：**必须登记**这些键——`_overwrite_advantages` 据此把它们的优势
                 #   **显式写成 0**。改前什么都不记，于是整批被判跳过时注入器早退、
                 #   父类的标量 z-score advantage 接管照训（实测 2000 次 loss 调用里 48 次，
@@ -794,7 +832,12 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         )
         metrics["graspo/groups_seen"].append(float(len(decisions)))
         metrics["graspo/groups_trainable"].append(float(trainable_groups))
-        metrics["graspo/skipped_groups"].append(float(len(decisions) - trainable_groups))
+        # ★ 2026-12-22 转正后**唯一**的跳过读数是下面这一条（按 token 判据：该组没有任何
+        #   非零 advantage 的 token）。旧的 ``graspo/skipped_groups``（decision 层面的跳过数）
+        #   已删：组判据退出后它结构性恒 0。
+        metrics["graspo/no_trainable_token_groups"].append(
+            float(getattr(self, "_graspo_no_trainable_token_groups", 0))
+        )
         # 不可解析（没有 S/V/E 标注）的组数：这是"真实 ARD 数据上几乎没有学习信号"
         # 的直接读数，与"链路坏了"区分开。
         metrics["graspo/unparseable_groups"].append(
@@ -1350,8 +1393,7 @@ def _local_sample_entries(samples: list[Any]) -> list[tuple[str, bool]]:
     ``samples`` 列表逐条出局部行），排序即错配。
     """
     return [
-        (_sample_key(sample), bool(getattr(sample, "request_id", "") or ""))
-        for sample in samples
+        (_sample_key(sample), bool(getattr(sample, "request_id", "") or "")) for sample in samples
     ]
 
 

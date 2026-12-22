@@ -12,6 +12,8 @@ G 条** —— 否则组决策 / retry / perfect-skip 会在部分组上做（`I
 | :func:`gather_rollout_values`（决策输入） | 每卡 `(P, G/m)` 的 ``rewards`` / ``content_scores`` / ``parse_error`` 标志 | 每 attempt 1 次（≈288 B/rank，P=8,G=8,m=2） |
 | :func:`gather_field_stats`（``μ_f``） | 每卡 `(P, F, 2)` 的 ``(Σraw, n)`` | 每**可训** attempt 1 次（≈640 B/rank） |
 | `gather_field_names`（字段维） | 每卡切片字段名标识符列表 | 每可训 attempt 1 次（dp≥2） |
+| :func:`gather_structure_gate` | 每组切片 ``(读到, 写错)`` 整数槽位 id 集合 | 每 attempt（dp≥2） |
+| :func:`gather_value_field_counts` | 每组切片 ``{字段名: (读到, 满分条数)}`` | 每 attempt（dp≥2） |
 
 ★ **载荷里没有文本、没有标注**：只有标量与其计数 ⇒ 「文本/标注不出卡」这条红线由**载荷类型**保证，
 不靠调用方自觉（β2 当年被否的理由正是"载荷是序列化 completion/标注"）。
@@ -32,6 +34,27 @@ G 条** —— 否则组决策 / retry / perfect-skip 会在部分组上做（`I
 （⇒ 改 μ，禁止）；对未知名 fail-closed 则会让 dp≥2 拒绝 dp=1 能处理的合法输入（⇒ 违反
 "分卡 == dp=1"）；改用名字哈希则碰撞即静默错值。⇒ 交换**短标识符**是本通道唯一无损且保契约的
 方案。
+
+## ★★ P5 的两份载荷（`gather_structure_gate` / `gather_value_field_counts`）
+
+P5（token 级逐位置门控）要的是**逐位置**的整组判定，不是组级标量：
+结构 = 「读到该 GT 槽位的 rollout 都写对」、值 = 「发出该字段的 rollout 都满分」。
+两份载荷因此都是**小对象**（整数集合 / 字段名+两个整数计数），走与
+:func:`gather_field_names` 同一条通道（``all_gather_object``，按整组取并/加）：
+
+- **为什么不塞进 :func:`gather_rollout_values`**：那个通道的形状契约是「每个 prompt 每 rank
+  恰好 ``G/m`` 个标量」（见 :func:`_assert_local_shape`），逐位置信息装不进去；
+  ⛔ 改它的形状会波及全部既有决策输入。
+- **载荷在已登记的边界内**：整数槽位 id 与短字段名 + 计数 = 上面 U2 段具名扩过的
+  「标量、计数、字段名标识符」；⛔ 无 completion 文本、⛔ 无标注对象。
+- **为什么不用 bitmap 定长张量**：槽位 id 的**取值集合**随 prompt/GT 不同（宽度随之变化），
+  引入宽度契约就要多一次宽度一致性会合，而 id 列表本身只有 O(10) 个整数。
+- **判据不在这里**：本模块只做**并**（结构）与**整数加**（值）——两个运算都与顺序无关 ⇒
+  各 rank 得到逐字节相同的整组结果。「哪个槽位/字段被门控」的算式只在
+  ``ripple.annotation.advantages``（``structure_gate_slots`` /
+  ``all_correct_value_fields_from_counts``），⛔ 不在此层重写。
+- 中性元存在（空集 / 空字典）⇒ 补齐行（``len(local) < cutoff``）天然可填，
+  不像 ``gather_rollout_values`` 要靠"补齐行的值不参与判定"。
 
 ## 加序契约（`μ_f` 的确定性和）
 
@@ -386,10 +409,169 @@ def union_field_names(per_prompt_stats: list[dict[str, tuple[float, int]]]) -> l
     return sorted(names)
 
 
+def _gather_whole_group_objects(
+    runtime: Any,
+    local_payloads: list[Any],
+    *,
+    cutoff: int,
+    pad: Any,
+    merge: Any,
+    what: str,
+) -> list[Any]:
+    """把每卡 per-prompt 的**小对象**载荷按整组合并（★ P5 两份载荷的共用骨架）。
+
+    ``resolve_dp_group`` 的短路口径与 :func:`gather_rollout_values` 同族：
+    **dp≤1 ⇒ 一个集合都不发**、原样返回（0 次新增集合 ⇒ dp=1 路径逐位不变）；
+    ★ 长度归一到 ``cutoff``（用 ``pad`` 补齐）**先于**短路 ⇒ 两种并行度返回长度语义一致。
+
+    :param merge: ``list[payload] -> 整组合并结果``；⛔ 必须是**顺序无关**的运算
+        （集合取并 / 整数求和）——那是「各 rank 得到逐字节相同结果」的唯一依据。
+    :param pad: 补齐用载荷（中性元：空集 / 空字典）。
+
+    Raises:
+        RuntimeError: ``cutoff`` 为负；会合组成员数 ≠ ``tp_state.dp_size``；
+            ``all_gather_object`` 返回份数不符；``cutoff == 0``（会合载荷无法构造）。
+    """
+    import torch.distributed as dist
+
+    if cutoff < 0:
+        raise RuntimeError(f"[rollout 分卡] cutoff 不能为负：{cutoff}")
+    payloads = list(local_payloads[:cutoff])
+    while len(payloads) < cutoff:
+        payloads.append(pad)
+
+    group, dp_size, _device = resolve_dp_group(runtime)
+    if group is None:
+        # ★ dp ≤ 1：一个集合都不发（与 gather_rollout_values / gather_field_names 同锚）。
+        return [merge([payload]) for payload in payloads]
+
+    # ── ★ 空表边角（与 gather_rollout_values / gather_field_stats 同族）────────────
+    if cutoff == 0:
+        raise RuntimeError(
+            f"[rollout 分卡] {what}：cutoff=0（本次会合一个条目都没有）⇒ 会合载荷的行数为 0，"
+            "无法构造整组结果。生产路径上 cutoff 由 `_collective_any_pending` 的 MAX 保证 ≥ 1。"
+        )
+    members = int(dist.get_world_size(group))
+    if members != dp_size:
+        raise RuntimeError(
+            f"[rollout 分卡] {what}：会合组有 {members} 个成员，但 tp_state.dp_size="
+            f"{dp_size} —— 两者不一致（整组合并域与会合域不符）。"
+        )
+    gathered: list[Any] = [None] * members
+    dist.all_gather_object(gathered, payloads, group=group)
+    if len(gathered) != members:
+        raise RuntimeError(
+            f"[rollout 分卡] {what}：会合返回 {len(gathered)} 份，应为 {members} 份。"
+        )
+    # ★ 加序契约：``gathered[i]`` = rank i 的载荷，每份长度都是 ``cutoff``
+    #   ⇒ 逐 prompt 把各卡的切片合起来（并/加都与顺序无关）。
+    for index, part in enumerate(gathered):
+        if not isinstance(part, list) or len(part) != cutoff:
+            raise RuntimeError(
+                f"[rollout 分卡] {what}：rank {index} 的会合载荷长度应为 {cutoff}，"
+                f"实际 {type(part).__name__}"
+                f"{'（长度 ' + str(len(part)) + '）' if isinstance(part, list) else ''}。"
+            )
+    return [merge([part[prompt] for part in gathered]) for prompt in range(cutoff)]
+
+
+def _union_gate(
+    parts: list[tuple[frozenset[int], frozenset[int]]],
+) -> tuple[frozenset[int], frozenset[int]]:
+    """整组的 ``(读到, 写错)`` 槽位集合 = 各切片**取并**（顺序无关）。"""
+    reached = frozenset().union(*(reads for reads, _errors in parts))
+    wrong = frozenset().union(*(errors for _reads, errors in parts))
+    return (frozenset(reached), frozenset(wrong))
+
+
+def _sum_field_counts(
+    parts: list[dict[str, tuple[int, int]]],
+) -> dict[str, tuple[int, int]]:
+    """整组的 ``{字段名: (读到条数, 满分条数)}`` = 各切片**整数求和**（顺序无关）。"""
+    totals: dict[str, tuple[int, int]] = {}
+    for part in parts:
+        for field, (reached, perfect) in part.items():
+            old = totals.get(field, (0, 0))
+            totals[field] = (old[0] + int(reached), old[1] + int(perfect))
+    return totals
+
+
+def _int_slot_ids(values: Any, *, what: str) -> frozenset[int]:
+    """把槽位 id 集合归一成 ``frozenset[int]``；⛔ 非整数 ⇒ 显式失败（载荷红线）。"""
+    ids: set[int] = set()
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise RuntimeError(
+                f"[rollout 分卡] {what}：载荷只允许**整数**槽位 id，实测 {value!r}"
+                f"（{type(value).__name__}）—— ⛔ completion 文本 / 标注对象不得过卡。"
+            )
+        ids.add(int(value))
+    return frozenset(ids)
+
+
+def gather_structure_gate(
+    runtime: Any,
+    local_gates: list[tuple[Any, Any]],
+    *,
+    cutoff: int,
+    what: str = "P5 结构门控（读到/写错 槽位集合）",
+) -> list[tuple[frozenset[int], frozenset[int]]]:
+    """★ P5：把各卡切片的 ``(读到, 写错)`` 结构槽位集合按整组**取并**。
+
+    :param local_gates: 本卡每条的 ``(读到槽位 id, 写错槽位 id)``（出处
+        ``ripple.annotation.advantages.structure_gate_payload``）。
+    :returns: 长度 ``cutoff``，每项是该 prompt **整组**的 ``(读到, 写错)``。
+        判据不在这里——调用方把结果交给 ``compute_group_advantages(group_structure_slots=...)``，
+        由 ``structure_gate_slots`` 那一处算式算「哪个槽位被门控」。
+    """
+    normalized = [
+        (
+            _int_slot_ids(reads, what=f"{what}[{index}] 读到"),
+            _int_slot_ids(errors, what=f"{what}[{index}] 写错"),
+        )
+        for index, (reads, errors) in enumerate(local_gates)
+    ]
+    return _gather_whole_group_objects(
+        runtime,
+        normalized,
+        cutoff=cutoff,
+        pad=(frozenset(), frozenset()),
+        merge=_union_gate,
+        what=what,
+    )
+
+
+def gather_value_field_counts(
+    runtime: Any,
+    local_counts: list[dict[str, tuple[int, int]]],
+    *,
+    cutoff: int,
+    what: str = "P5 值门控（逐字段 读到/满分 计数）",
+) -> list[dict[str, tuple[int, int]]]:
+    """★ P5：把各卡切片的 ``{字段名: (读到条数, 满分条数)}`` 按整组**整数求和**。
+
+    :param local_counts: 本卡每条的逐字段计数（出处
+        ``ripple.annotation.advantages.value_gate_payload``）。
+    :returns: 长度 ``cutoff``，每项是该 prompt **整组**的逐字段计数。
+        判据不在这里——调用方交给 ``compute_group_advantages(group_value_field_counts=...)``，
+        由 ``all_correct_value_fields_from_counts`` 那一处判据算「哪个字段被门控」。
+    """
+    return _gather_whole_group_objects(
+        runtime,
+        list(local_counts),
+        cutoff=cutoff,
+        pad={},
+        merge=_sum_field_counts,
+        what=what,
+    )
+
+
 __all__ = [
     "gather_field_names",
     "gather_field_stats",
     "gather_rollout_values",
+    "gather_structure_gate",
+    "gather_value_field_counts",
     "resolve_dp_group",
     "union_field_names",
 ]

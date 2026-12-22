@@ -198,49 +198,56 @@ def test_synthetic_group_per_token_value_advantage():
             assert adv[i][token] == pytest.approx(expected), f"completion {i} 的 action_type"
         for token in idx["angle_deg"]:
             assert adv[i][token] == pytest.approx(expected), f"completion {i} 的 angle_deg"
-        # 非全对的结构位置仍是 +1.0（与值评分无关；组里的 STRUCTURELESS 使前缀非全对）
-        assert adv[i][0] == 1.0
+        # 结构位置按 GT 槽位逐位置门控：这一组的结构都写对（STRUCTURELESS 没有槽位身份、
+        # 不参与判定）⇒ 结构位置一律 0.0（转正后的口径；值评分与它无关）
+        assert adv[i][0] == 0.0
 
 
-def test_single_clean_completion_values_are_plus_one():
-    """n=1（组内只有一条）：正确值恒为 +1.0——旧式的"安全零"正是 P2 要删的信号黑洞。
+def test_a_fully_correct_group_has_no_trainable_token():
+    """★ 整组全对 ⇒ **一个非零 token 都没有**（2026-12-21 裁定「组内全对就不训」）。
 
-    结构 token 是另一回事：n=1 时它写对的结构前缀构成「组内全对」⇒ P3 置 0（见
-    ``test_group_structure_mask.py``）。值 token 不受 P3 影响，仍是 +1.0。
+    ⚠ 这条替换掉了 P2 时代的 ``test_single_clean_completion_values_are_plus_one``：
+    「正确值恒为 +1.0」在逐位置门控下只在**有分歧**时成立（见上一条与
+    ``test_value_advantage_sign.py``）；组内全对的字段/结构位置一律 0。
+    P2 要杀的是旧式 ``raw − μ_f`` 造出的"信号黑洞"，P5 要做的是"全对的位置本来就没有
+    可学的信号"——两件事的判据不同（一个看组内均值，一个看组内是否都写对）。
     """
     comp = ROBOT.format("逆时针旋转", "16.9")  # 两个字段都与 GT 一致
     adv = _group_adv([comp], "tool_call", GT_ROBOT)[0]
-    idx = _v_token_indices(comp, "tool_call", GT_ROBOT)
-    for token in idx["action_type"] + idx["angle_deg"]:
-        assert adv[token] == 1.0, f"单条组的正确值必须 +1.0，实测 {adv[token]}"
-    assert adv[0] == 0.0, "n=1 且结构全对 ⇒ P3 把结构前缀置 0"
     assert len(adv) == len(comp)
+    nonzero = [(index, value) for index, value in enumerate(adv) if value]
+    assert all(value == 0.0 for value in adv), (
+        f"整组（这里 n=1）全对 ⇒ 没有任何可训 token，实测非零 {nonzero}"
+    )
 
 
-def test_all_correct_group_value_tokens_are_plus_one():
-    """组内 8 条全对：值 token 恒 +1.0（旧式 μ_f=1 ⇒ 0，真实数据里 0 组全对时也一直为 0）。"""
+def test_all_correct_group_value_tokens_are_gated_to_zero():
+    """★ 组内 8 条全对：值 token **一律 0**（组内都写对 ⇒ 门控 ⇒ 不训）。
+
+    ⚠ 本条替换掉 P2 时代的「全对组值 token 恒 +1.0」：那条是要证明"旧式 μ_f 把信号清零"
+    是 bug；现在「组内全对不训」是 2026-12-21 的**裁定**（同一个现象、不同判据）。值 token
+    的 ±1 只在**有分歧**的字段上出现（见 ``test_synthetic_group_per_token_value_advantage``）。
+    """
     comp = ROBOT.format("逆时针旋转", "16.9")
     comps = [comp] * 8
     adv = _group_adv(comps, "tool_call", GT_ROBOT)
     for i in range(8):
-        idx = _v_token_indices(comps[i], "tool_call", GT_ROBOT)
-        for token in idx["action_type"] + idx["angle_deg"]:
-            assert adv[i][token] == 1.0, f"全对组里正确 token 必须 +1.0，实测 {adv[i][token]}"
-        # 结构前缀 8 条全写对 ⇒ P3 置 0
-        assert adv[i][0] == 0.0
+        assert all(value == 0.0 for value in adv[i]), (
+            f"全对组第 {i} 条必须全 0，实测非零 {[(j, v) for j, v in enumerate(adv[i]) if v]}"
+        )
 
 
 # ── 标注驱动 broken ────────────────────────────────────────────────────────────
 
 
 def test_broken_typo_prefix_eos_truncation():
-    """T04 拼错闭合：**只有错处那一个位置**进梯度（−1.0），其余全部 0。
+    """T04 拼错闭合：错处那一个位置进梯度（−1.0），**其后全 0**。
 
-    ★ P4（2026-11-24，负责人裁定「一组里存在结构错误 ⇒ 只训练最靠前那一个错处的正确
-    写法，其它全扔，因为结构都不稳定别的也没必要学了」）推翻了改前的形态
-    「前缀 S +1、E −1、其后 D 0」：结构错误会让整组只剩错处一个非零值。
-    ★ 2026-11-26（43e1100f 裁定「(b) 错处给 −1.0」）：这个非零值是 **−1.0**——
-    错处上模型写的是错字符（``</parametr>`` 里的 ``r``），给正分等于奖励它。
+    ★ 2026-11-26（43e1100f 裁定「(b) 错处给 −1.0」）：错处上模型写的是错字符
+    （``</parametr>`` 里的 ``r``），给正分等于奖励它。
+    ⚠ 本用例原断言「整条只有一个非零」是 **11-24 的组级 P4**（一条 rollout 结构错 ⇒ 整组只剩
+    最靠前那一个错处）的产物；2026-12-22 主席裁定 **P4 逐 rollout** 后，错处**之前**的位置
+    按既有口径照常（逐位置门控 / 值 ±1）⇒ 这里只钉「错处 −1 且其后全 0」。
     """
     comp = (
         "<tool_call>\n<function=robot_atomic_control>\n<parameter=action_type>\n"
@@ -251,8 +258,8 @@ def test_broken_typo_prefix_eos_truncation():
     # E 存在于 </parametr> 的错字符处(首个不匹配)
     e_pos = comp.find("r", comp.find("</parametr>") + 8)  # </paramet> 后
     assert adv[e_pos] == -1.0, "错处 → −1.0（惩罚模型在这里写出的错字符）"
-    assert [(i, a) for i, a in enumerate(adv) if a != 0.0] == [(e_pos, -1.0)], (
-        "P4：除错处外全部 0（含前缀 S、值段、错处之后的 D 段，以及同组其它 rollout）"
+    assert all(a == 0.0 for a in adv[e_pos + 1 :]), (
+        "错处之后必须全 0（drop_from：后面的 token 不训）"
     )
 
 
@@ -276,7 +283,9 @@ def test_tail_eos_incomplete_tool_call():
     )
     adv = _group_adv([comp, STRUCTURELESS], "tool_call", GT_ROBOT)[0]
     assert adv[-1] == -1.0  # 末尾非空白字符(>)
-    assert adv[0] == 1.0
+    # 结构位置按槽位门控：这条写对的结构槽位整组都写对 ⇒ 0.0（末尾那个 E 是**有分歧**的位置，
+    # 它保持 −1.0 / 写对的同伴 +1.0，见 test_token_gating.py 的末尾 EOS 用例）
+    assert adv[0] == 0.0
 
 
 def test_tail_eos_truncated_by_max_skipped():
@@ -311,8 +320,8 @@ def test_tail_eos_json_truncated():
 def test_tail_eos_already_has_error_skipped():
     """已有 E 定位(如拼错)→ 不叠加末尾 EOS。
 
-    ★ P4 后错处取 −1.0，这条用例要钉的**末尾不叠加**语义没变：末尾那个字符仍是 0.0，
-    整条只有错处一个非零值（若末尾 EOS 被叠加，那里也会是非零 ⇒ 断言红）。
+    这条用例要钉的**末尾不叠加**语义与 P4 的口径无关：错处取 −1.0，末尾那个字符仍是 0.0
+    （若末尾 EOS 被叠加，那里也会是非零 ⇒ 断言红）。
     """
     comp = (
         "<tool_call>\n<function=robot_atomic_control>\n<parameter=action_type>\n"
@@ -320,10 +329,13 @@ def test_tail_eos_already_has_error_skipped():
         "</function>\n</tool_call>"
     )
     adv = _group_adv([comp], "tool_call", GT_ROBOT)[0]
-    # 恰好一个非零(E 定位处),末尾不重复
+    # 错处是 E 定位处,末尾不重复叠加
     error_position = comp.find("r", comp.find("</parametr>") + 8)
-    assert [(i, a) for i, a in enumerate(adv) if a != 0.0] == [(error_position, -1.0)]
-    assert adv[-1] == 0.0
+    assert adv[error_position] == -1.0, "错处 → −1.0"
+    assert adv[-1] == 0.0, "末尾 EOS 不得叠加（已有 E 定位）"
+    assert all(a == 0.0 for a in adv[error_position + 1 :]), (
+        "错处之后全 0 ⇒ 末尾那个字符确实没有第二个 −1.0"
+    )
 
 
 # ── structure_incomplete / apply_tail_eos 单元 ────────────────────────────────
@@ -396,8 +408,19 @@ def test_output_length_matches_tokens():
 
 # ── 数据集驱动的**字面**期望值（⛔ 不调用被测实现算期望）───────────────────────
 
-#: 非值 token 的期望优势（P2 口径，S/E/T/W/D → 固定值）。
-_NON_VALUE_ADV = {"S": 1.0, "E": -1.0, "T": 0.0, "W": 0.0, "D": 0.0}
+#: 非值 token 的期望优势。★ 2026-12-22 转正后 **S 按格式分叉**：
+#: - ``tool_call``：结构位置按 GT 槽位身份逐位置门控 ⇒ 组内全对 ⇒ ``0.0``
+#:   （组内有分歧时才留 ``+1.0``，那由 ``test_token_gating.py`` 钉）；
+#: - ``json``：有意不门控结构（无 GT 槽位可比）⇒ 仍是 ``+1.0``。
+#: ``E=−1.0 / T·W·D=0.0`` 一概不变。
+_NON_VALUE_ADV_BY_FORMAT = {
+    "tool_call": {"S": 0.0, "E": -1.0, "T": 0.0, "W": 0.0, "D": 0.0},
+    "json": {"S": 1.0, "E": -1.0, "T": 0.0, "W": 0.0, "D": 0.0},
+}
+
+#: 「必错但形态合法」的值哨兵（造同伴条用；数值字段必须给数字，给非数字会走 E+drop ⇒
+#: 该字段不算「读到」）。
+_WRONG_NUMBER = "-123456.789"
 
 #: 数据集每行「值段期望优势」，按出现顺序列出 ``(completion 里的字面值文本, 期望优势)``。
 #: **来源**：人工拿 ``row["ground_truth"]`` 与这些字面值逐字段比对得出（数值按
@@ -405,7 +428,9 @@ _NON_VALUE_ADV = {"S": 1.0, "E": -1.0, "T": 0.0, "W": 0.0, "D": 0.0}
 #: ``gt_value_for_field``——否则就是拿实现验证实现（B3）。
 #: 只登记「完整且无错误定位」的行（else 分支）；带 E / 结构不完整的行走另一支。
 #: ⚠ 工具名写对的行（B1，2026-11-24）也有一项：名字是 ``VALUE(__tool_name__)``，与 GT 名
-#: 一致 ⇒ +1.0，排在参数值之前（模型输出的顺序）。
+#: 一致，排在参数值之前（模型输出的顺序）。★ 2026-12-22 转正后整组都写对的字段被**门控**
+#: ⇒ 名字那一项是 ``0.0``（同伴条不敢把名字弄错，否则 ``drop_from`` 掉后面所有参数）。
+#: 名字**写错**的行（T13/T34/T46）有分歧 ⇒ 仍是 ``−1.0``。
 _VALUE_ADV: dict[str, list[tuple[str, float]]] = {
     # JSON：数组元素没有字段名 ⇒ gt_value_for_field 取不到 GT ⇒ 0.0（无信号，不是"值错"）
     "J01": [('"9999999000001"', 0.0), ('"999999900000001"', 0.0), ('"EXMPL-APN-00000"', 0.0)],
@@ -425,25 +450,57 @@ _VALUE_ADV: dict[str, list[tuple[str, float]]] = {
     "J19": [('"hello\\nworld"', 1.0), ('"C:\\\\Users"', 1.0)],
     "J21": [('"CMIOT"', 0.0), ('"sub1"', 0.0), ('"sub2"', 0.0), ('"APN"', 0.0)],
     # tool_call：值字面与 GT 一致 ⇒ +1.0（数值在容差死区内也算对）
-    "T01": [("rotate_arm", 1.0), ("逆时针旋转", 1.0), ("40.0", 1.0)],
-    "T03": [("rotate_arm", 1.0), ("逆时针旋转", 1.0), ("40.0", 1.0)],
-    "T11": [("rotate_arm", 1.0), ("顺时针旋转", 1.0), ("30", 1.0)],
+    "T01": [("rotate_arm", 0.0), ("逆时针旋转", 1.0), ("40.0", 1.0)],
+    "T03": [("rotate_arm", 0.0), ("逆时针旋转", 1.0), ("40.0", 1.0)],
+    "T11": [("rotate_arm", 0.0), ("顺时针旋转", 1.0), ("30", 1.0)],
     # 工具名写错（P1）⇒ 名字段整段 VALUE ⇒ 每个字符 −1.0
     "T13": [("bot_contol", -1.0)],
-    "T15": [("rotate_arm", 1.0), ("顺时针旋转", 1.0), ("15", 1.0)],
-    "T16": [("rotate_arm", 1.0), ("40.0", 1.0), ("逆时针旋转", 1.0)],
+    "T15": [("rotate_arm", 0.0), ("顺时针旋转", 1.0), ("15", 1.0)],
+    "T16": [("rotate_arm", 0.0), ("40.0", 1.0), ("逆时针旋转", 1.0)],
     # 两个字段都与 GT 不符 ⇒ 整段 −1.0
-    "T18": [("rotate_arm", 1.0), ("逆时针旋转", -1.0), ("100", -1.0)],
-    "T19": [("rotate_arm", 1.0), ("顺时针旋转", 1.0), ("16.9", 1.0)],
-    "T27": [("rotate_arm", 1.0), ("45.0", 1.0)],
-    "T30": [("get_weather", 1.0), ("Beijing", 1.0)],
+    "T18": [("rotate_arm", 0.0), ("逆时针旋转", -1.0), ("100", -1.0)],
+    "T19": [("rotate_arm", 0.0), ("顺时针旋转", 1.0), ("16.9", 1.0)],
+    "T27": [("rotate_arm", 0.0), ("45.0", 1.0)],
+    "T30": [("get_weather", 0.0), ("Beijing", 1.0)],
     "T34": [("extend_arm", -1.0)],
     # 值本身含 '<'：与 GT 不符 ⇒ −1.0（值里的 '<' 不影响名字段的判据）
-    "T39": [("rotate_arm", 1.0), ("a<b", -1.0), ("40.0", 1.0)],
-    "T41": [("rotate_arm", 1.0), ("逆时针旋转", 1.0), ("40.0", 1.0)],
+    "T39": [("rotate_arm", 0.0), ("a<b", -1.0), ("40.0", 1.0)],
+    "T41": [("rotate_arm", 0.0), ("逆时针旋转", 1.0), ("40.0", 1.0)],
     # 名字写错但 '>' 在位 ⇒ P1 的名字段 V（−1.0），5 个字符
     "T46": [("think", -1.0)],
 }
+
+
+def _wrong_value_literal(literal: str) -> str:
+    """把一个值字面换成**必错但形态合法**的文本（保持同型：字符串仍加引号、数字仍是数字）。"""
+    stripped = literal.strip()
+    if stripped.startswith('"') and stripped.endswith('"'):
+        return '"~~"'
+    if stripped in ("true", "false"):
+        return "false" if stripped == "true" else "true"
+    if stripped == "null":
+        return "false"
+    return _WRONG_NUMBER
+
+
+def _divergent_companion(completion: str, annotation: str, *, format_type: str) -> str:
+    """同一条 completion 的**值写错**版本（结构/字段名一字不动）——组里要有分歧才看得到 ±1。
+
+    ★ 为什么要它（2026-12-22 转正）：逐位置门控下「组内全对」的字段与结构位置一律 ``0``
+    ⇒ 一条 self-consistent 的组**什么信号都没有**。要让 per-token 规则在数据集用例里可见，
+    组里必须有一条在**每个参数值**上都写错的同伴（有分歧 ⇒ 门控不插手 ⇒ ±1 照旧）。
+
+    ⚠ ``tool_call`` **不动工具名**（第一个 V 段）：名字写错会 ``drop_from`` 掉它后面的一切，
+    同伴就只剩名字那一 exposures,参数的「分歧」也就造不出来。⇒ 工具名字段在 ``tool_call`` 下
+    仍会被门控成 0（整组都写对），所以 ``_VALUE_ADV`` 里名字那一项改成 ``0.0``。
+    """
+    runs = _value_runs(annotation)
+    if format_type == "tool_call" and runs:
+        runs = runs[1:]  # 工具名是第一个 V 段 ⇒ 不动它
+    out = list(completion)
+    for start, end in reversed(runs):
+        out[start:end] = list(_wrong_value_literal(completion[start:end]))
+    return "".join(out)
 
 
 def _value_runs(annotation: str) -> list[tuple[int, int]]:
@@ -485,8 +542,9 @@ def test_testset_advantages(row: dict[str, str]) -> None:
     truncated = cid in {"T20"}  # T20 演示 max_len 截断场景(人为)
     # 组里带一条 STRUCTURELESS：公共结构前缀为空 ⇒ 本行的 S 位置不会被 P3 置 0，
     # 才能按数据集 ``annotation`` 列的字面期望逐字符比对（P3 另有专门测试）。
+    companion = _divergent_companion(completion, row["annotation"], format_type=format_type)
     adv = _group_adv(
-        [completion, STRUCTURELESS],
+        [completion, companion],
         format_type,
         row["ground_truth"],
         truncated=[truncated, False],
@@ -501,30 +559,16 @@ def test_testset_advantages(row: dict[str, str]) -> None:
         assert -1.0 not in adv
         return
     if has_error or structure_incomplete(completion, format_type):
-        # 有错误定位或结构不完整(缺闭合/乱码/半截)。
-        # ★ P4（2026-11-24，负责人裁定「一组里存在结构错误 ⇒ 只训练最靠前那一个错处的
-        #   正确写法，其它全扔」）：**结构错误**（标注器给了 ``StructureError``）会让整组
-        #   只剩错处一个非零值（前后所有 token 都被 0 覆盖）。值域错误（工具名、参数值）与
-        #   "没有错处"的结构不完整（末尾 EOS 事后打的 E）不触发 P4 ⇒ 仍是既有口径
-        #   （≥1 个 −1.0）。数据集列里没有"有/无 StructureError"这一维，所以这里按两种形态
-        #   分别钉。
-        # ★ 2026-11-26（43e1100f「(b) 错处给 −1.0」）后两种形态的**取值**相同（都是 −1.0），
-        #   区分只能靠**非零 token 数**：P4 = 恰好 1 个，既有口径 = 多个。
+        # 有错误定位或结构不完整（缺闭合/乱码/半截）。
+        # ⚠ 2026-12-22 转正后**没有**组级的「一条结构错 ⇒ 整组只剩一个 −1.0」（P4 逐 rollout）；
+        #   这里只钉两件与口径无关的事：E 处 −1.0、它之后全 0（``drop_from``）。
         first_error = row["annotation"].find("E")
         if first_error < 0:
-            # 无 E 的"结构不完整"行：末尾 EOS 惩罚走既有口径
+            # 无 E 的"结构不完整"行：末尾 EOS 惩罚
             assert adv.count(-1.0) >= 1
             return
-        nonzero = [(i, value) for i, value in enumerate(adv) if value != 0.0]
-        if len(nonzero) == 1:
-            # P4 触发形态：**恰好**一个非零，位置 = 数据集标的那个 E 字符，取值 −1.0
-            assert nonzero == [(first_error, -1.0)], (
-                f"{cid}: P4 触发后只允许错处一个 −1.0，实测非零 = {nonzero}"
-            )
-            return
-        # 既有口径：值域错误（工具名/参数值）/ 没有错处的结构不完整（末尾 EOS）
-        # ⇒ E 仍是 −1.0，前后 token 按 S/V 规则取值。
-        assert adv.count(-1.0) >= 1, f"{cid}: 既有口径下必须有 −1.0，实测非零 = {nonzero}"
+        assert adv[first_error] == -1.0, f"{cid}: 数据集标的 E 处必须 −1.0"
+        assert adv.count(-1.0) >= 1, f"{cid}: 有错误定位的行必须有 −1.0"
     else:
         # 完整且无错误定位：**逐字符**断言整条优势等于预先写死的期望值。
         # 期望的两个来源都不是被测实现（B3 修复：原写法用 value_spans/field_score 现场重算，
@@ -532,7 +576,17 @@ def test_testset_advantages(row: dict[str, str]) -> None:
         #   a) tag 序列取自数据集的 ``annotation`` 列（数据集本身就是标注规范）；
         #   b) 值段的期望优势取自 ``_VALUE_ADV``（人工按 ground_truth 比对写死的字面值）。
         # V 段先占 0.0 占位，随后整段被 ``_VALUE_ADV`` 覆盖（漏登记 ⇒ 下面的逐字符比对必红）
-        expected = [_NON_VALUE_ADV.get(row["annotation"][i], 0.0) for i in range(len(completion))]
+        non_value = _NON_VALUE_ADV_BY_FORMAT[format_type]
+        expected = [non_value.get(row["annotation"][i], 0.0) for i in range(len(completion))]
+        if format_type == "tool_call":
+            # ★ 已知近似（少门控方向，2026-12-21 审查 W5）：**工具名写错**时与 GT 相同的
+            #   那半截名字标 ``S`` 但**没有槽位身份** ⇒ 永不判「全对」⇒ 那 c 个字符仍拿 +1.0。
+            #   名字段 = ``<function=`` 之后到下一个 ``>``（模板常量，与实现无关）。
+            name_start = completion.index("<function=") + len("<function=")
+            name_end = completion.index(">", name_start)
+            for position in range(name_start, name_end):
+                if row["annotation"][position] == "S":
+                    expected[position] = 1.0
         runs = _value_runs(row["annotation"])
         literal_values = [completion[start:end] for start, end in runs]
         want = _VALUE_ADV.get(cid, [])
@@ -567,7 +621,9 @@ def test_value_tokens_of_json_literals_are_plus_one():
     """
     gt = json.dumps({"ok": True, "flag": False, "text": "第一行\n第二行"}, ensure_ascii=False)
     completion = '```json\n{"ok": true, "flag": false, "text": "第一行\\n第二行"}\n```'
-    adv = _group_adv([completion], "json", gt)[0]
+    # ★ 组里必须有一条**值写错**的同伴：转正后「组内全对」的字段一律 0（有分歧才看得到 ±1）。
+    companion = '```json\n{"ok": false, "flag": true, "text": "~~"}\n```'
+    adv = _group_adv([completion, companion], "json", gt)[0]
 
     for literal in ("true", "false", '"第一行\\n第二行"'):
         start = completion.index(literal)

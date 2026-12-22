@@ -87,16 +87,28 @@ def _annotate(completion: str):
     )
 
 
-def _advantage(completion: str) -> list[float]:
-    """同一构造给两条 + 一条 STRUCTURELESS 同伴。
+def _other_name(completion: str) -> str:
+    """把工具名换成**另一个**名字（结构、参数一字不动），用来造「名字字段有分歧」的同伴。"""
+    start, end = _name_span(completion)
+    current = completion[start:end]
+    replacement = "robot_atomic_control" if current != "robot_atomic_control" else "extend_arm"
+    return completion[:start] + replacement + completion[end:]
 
-    P2 起值 token 逐条闭合，组内条数不影响值 token；但 P3 起「组内全对的结构位置」置 0，
-    所以组里必须有一条**结构从第一个字符就写错**的同伴（S 字符数 = 0，全 W），组内公共
-    结构前缀才为空——否则本文件期望的那 22 个前导结构 +1.0 会被 P3 清零，测不到 P1 判据。
+
+def _advantage(completion: str) -> list[float]:
+    """组 = [本条, 本条, **名字写错的同伴**]（本文件测的就是工具名的取值）。
+
+    ★ 2026-12-22 转正后逐位置门控生效：「组内全对」的字段 / 结构位置一律 ``0``。要测工具名
+    的 ±1 就必须让**名字字段有分歧** ⇒ 同伴条只换工具名。
+    ⛔ 不换参数值：参数在同伴里被 ``drop_from`` 砍掉（名字错 ⇒ 后面全 D），所以参数的字段只由
+    本文件这两条贡献（都写对 ⇒ 被门控成 0）——本文件测的是名字，参数被门控不影响判据。
+    ⚠ 原来那条 ``STRUCTURELESS`` 同伴（P3 时代让"公共结构前缀为空"）已不再需要：结构位置
+    现在按 GT 槽位判，与 S 字符数无关。
     """
+    companion = _other_name(completion)
     return compute_group_advantages(
-        completions=[completion, completion, STRUCTURELESS],
-        annotations=[_annotate(completion), _annotate(completion), _annotate(STRUCTURELESS)],
+        completions=[completion, completion, companion],
+        annotations=[_annotate(completion), _annotate(completion), _annotate(companion)],
         targets=TARGETS,
         tokenizer=FakeTokenizer(),
         format_type="tool_call",
@@ -117,16 +129,18 @@ def _name_span(completion: str) -> tuple[int, int]:
 def test_wrong_tool_name_advantages_sum_far_below_correct_one():
     """★ 参数完全相同、只有工具名不同：错的优势总和必须**明显低于**对的。
 
-    实测（同一构造）：名字全对 ``sum = +109``；换成 ``extend_arm``（整段名字都错）
-    只有 ``+12``（22 个结构 token − 10 个名字 token），差 97。
-    改前同一对构造是 ``+104`` vs ``+21``——错的条**仍是正的（+21）**，正是 P1 的缺陷。
+    实测（转正后的口径）：名字全对 ``sum = +20``（20 个名字 token 各 +1）；换成
+    ``extend_arm``（整段名字都错）是 ``−10``（10 个名字 token 各 −1），差 30。
+    判据是「名字 = 值：整段对 ⇒ 整段 +1、整段错 ⇒ 整段 −1」。
+    ⚠ 历史值（P3 时代把结构前缀也算进来）：``+109`` vs ``+12`` —— 结构位置现在按 GT 槽位
+    逐位置门控（组内全对 ⇒ 0），那一笔恒定偏置没有了。
     """
     good_adv = _advantage(GOOD)
     other_adv = _advantage(OTHER_TOOL)
 
-    assert sum(good_adv) == pytest.approx(109.0), "构造前提：名字全对的条优势总和"
-    assert sum(other_adv) == pytest.approx(12.0), "整段名字都错：（22 结构 − 10 名字）"
-    assert sum(good_adv) - sum(other_adv) == pytest.approx(97.0)
+    assert sum(good_adv) == pytest.approx(20.0), "名字全对的条：20 个名字 token 各 +1"
+    assert sum(other_adv) == pytest.approx(-10.0), "名字全错的条：10 个名字 token 各 −1"
+    assert sum(good_adv) - sum(other_adv) == pytest.approx(30.0)
 
 
 def test_one_letter_typo_costs_that_letter_and_stops_the_rest():
@@ -157,10 +171,11 @@ def test_correct_tool_name_tokens_are_value_plus_one():
     """回归点（B1，2026-11-24 改口径）：工具名**写对**时名字段是 ``VALUE(__tool_name__)``，
     取值仍是 ``+1.0``。
 
-    为什么不标 S：工具名算**值**（选错），不算结构（写错）。标 S 会让名字字符进入
-    ``all_correct_structure_chars`` 的 S 字符计数 ⇒ P3 的 mask 可能伸进写对的工具名
-    （反例见 ``test_group_structure_mask.py`` 第 3 节）。advantage 取值不变（都是 +1.0），
-    变的只是「它属于哪个域」。
+    为什么不标 S：工具名算**值**（选错），不算结构（写错）。标 S 会让名字字符进入结构
+    字符计数 ⇒ 旧的位置代理（P3 的 ``k``）会把 mask 伸进写对的工具名。advantage 取值不变
+    （都是 +1.0），变的只是「它属于哪个域」。
+    ⚠ 转正后这一条没变：名字整组都写对时它会被逐位置门控成 0（本用例的组里名字**有分歧**
+    ——见 :func:`_advantage` 的同伴条——所以仍看得到 +1.0）。
     """
     adv = _advantage(GOOD)
     name_start, name_end = _name_span(GOOD)
@@ -260,10 +275,11 @@ _NAME_END = 22 + len("robot_atomic_control")  # `<tool_call>\n<function=` = 22 �
 def _assert_missing_gt_shape(completion: str) -> list[float]:
     """断言「缺 ``>``」形态：名字段全 S、缺 ``>`` 处 E、其后全 D，且不含任何 V。
 
-    ★ P4（2026-11-24）后 adv 形态变了：缺 ``>`` 是**结构错误**（GT 正确写法 = ``>``）
-    ⇒ 整条只剩错处一个非零值（改前是「22+20 个前缀/名字 +1、E −1」）。标注（tags）
-    一个字符都没变，变的只是 advantage 的赋值口径——这条用例同时钉住这两件事。
-    ★ 2026-11-26（43e1100f 裁定「(b) 错处给 −1.0」）：那个非零值是 **−1.0**。
+    缺 ``>`` 是**结构错误**（GT 正确写法 = ``>``）⇒ 错处 ``−1.0``、其后全 ``0``
+    （2026-11-26 · 43e1100f 裁定「(b) 错处给 −1.0」）。
+    ⚠「整条只剩错处一个非零」是 11-24 的**组级** P4 的产物；2026-12-22 主席裁定
+    **P4 逐 rollout** 后，错处**之前**的位置按既有口径照常 ⇒ 这里只钉
+    「错处 −1、其后全 0、且不得产生 V 段」。
     """
     result = _annotate(completion)
     name_start = 22
@@ -277,9 +293,8 @@ def _assert_missing_gt_shape(completion: str) -> list[float]:
     assert value_spans(completion, result.tags, result.fields) == [], "不得有值 span"
     adv = _advantage(completion)
     assert adv[name_end] == -1.0, "缺 `>` 处 → −1.0（惩罚模型在这里写的错字符）"
-    nonzero = [(i, a) for i, a in enumerate(adv) if a != 0.0]
-    assert nonzero == [(name_end, -1.0)], (
-        f"P4：除错处外全部 0（不得把后续标签算成值错），实测非零 {nonzero}"
+    assert all(a == 0.0 for a in adv[name_end + 1 :]), (
+        f"错处之后必须全 0（不得把后续标签算成值错），实测 {adv[name_end + 1 :]}"
     )
     return adv
 
