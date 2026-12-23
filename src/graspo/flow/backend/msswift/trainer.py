@@ -55,7 +55,6 @@ import os
 from collections import Counter, OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
-from statistics import median
 from typing import Any, NamedTuple
 
 from graspo.flow.backend.msswift._config_mapping import graspo_to_ms_swift_argv, launcher_env
@@ -72,7 +71,7 @@ from graspo.flow.adapter.contract import (
     assert_complete_group,
 )
 from graspo.flow.backend.msswift.alignment import keyed_rows_from_table
-from graspo.flow.backend.msswift.token_alignment import align_text_tokens_to_columns
+from graspo.flow.backend.msswift.token_column_alignment import align_text_tokens_to_columns
 from graspo.ripple.per_prompt_norm import completion_token_ids
 from graspo.flow.backend.msswift.per_prompt_norm import (
     DIAGNOSTIC_KEYS,
@@ -907,7 +906,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
 
         文本侧 id 走 ``completion_token_ids``（下标与 label 下标同序），批侧 id 是
         ``model_inputs['input_ids']`` 在 ``mask[row]`` 的 True 列上的取值。⛔ 不写死位移量：
-        见 ``msswift/token_alignment.py``（换模型/换模板不能跑偏）。
+        见 ``msswift/token_column_alignment.py``（换模型/换模板不能跑偏）。
         """
         input_ids = (encoded.get("model_inputs") or {}).get("input_ids")
         if input_ids is None:
@@ -937,29 +936,22 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         return mappings
 
     def _record_alignment_metrics(self, mappings: list[dict[int, int]]) -> None:
-        """把「文本 token → 批列」的对齐情况落账（**开关关着也记**：修的是 ±1 落点）。
+        """落一个**覆盖量**：每行有几个文本 token 对上了批列（**开关关着也记**）。
 
-        - ``graspo/advantage_alignment_lead``：对齐的**领先量** = 各对上 token 的
-          ``文本下标 − 批列号`` 的**中位数**。= 0 表示文本与批同起点；**= 4 就是 2026-12-23
-          那个前缀偏移的签名**（文本多了 4 个不进 mask 的前缀 token）。
-          ⚠ 用中位数而不是"第一个对上的下标"：前缀里的 token（换行）可能在正文里也出现，
-          那一个 token 会被对到后面去 ⇒ 取最小值会给出假的领先量。
-        - ``graspo/advantage_alignment_matched_tokens``：每行对上的 token 数（少了就是有 token
-          没落点 —— 该看是不是前缀/suffix 变多）。
+        ``graspo/advantage_alignment_matched_tokens``：对上的 token 数。少了就说明有 token
+        没落点（前缀/suffix 变多、或文本与批真的分叉了）。
+
+        ⚠ **它不是「落点修好了没有」的判据**：映射本身（例如 ``{4+j → j}``）是「文本比批多
+        4 个 token」的**形状签名**，修前修后长一样 ⇒ 拿"下标−列"这类量当验收读数会得出
+        「修后还读 4 ⇒ 没修对」的错误结论。落点对不对只看真实 batch 上的读数
+        （``per_prompt_answer_token_match_rate`` / ``answer_pi_y_mean`` /
+        ``answer_position_norm_mean`` / ``per_prompt_grad_norm_mean``）。
         """
         if not mappings:
             return
         mode = "train" if self.model.training else "eval"
         metrics = self._metrics[mode]
-        leads = [
-            float(median(index - column for index, column in mapping.items()))
-            for mapping in mappings
-            if mapping
-        ]
         matched = [float(len(mapping)) for mapping in mappings]
-        metrics["graspo/advantage_alignment_lead"].append(
-            float(sum(leads) / len(leads)) if leads else -1.0
-        )
         metrics["graspo/advantage_alignment_matched_tokens"].append(
             float(sum(matched) / len(matched)) if matched else 0.0
         )

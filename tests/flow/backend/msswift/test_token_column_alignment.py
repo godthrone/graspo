@@ -1,4 +1,4 @@
-"""``token_alignment``：文本 token 下标 → 批的 ``completion_mask`` 列（按 token id 对齐）。
+"""``token_column_alignment``：文本 token 下标 → 批的 ``completion_mask`` 列（按 token id）。
 
 2026-12-23（WP-X）：真机上「文本第 i 个 token」与「mask 第 i 个 True 列」不是同一个位置
 （文本含非思考前缀 4 个 token，而前缀 loss_mask=0 ⇒ 不进 mask）⇒ ±1 整体晚 4 个正文 token。
@@ -7,7 +7,8 @@
 
 from __future__ import annotations
 
-from graspo.flow.backend.msswift.token_alignment import align_text_tokens_to_columns
+from graspo.flow.adapter.contract import AlignmentError
+from graspo.flow.backend.msswift.token_column_alignment import align_text_tokens_to_columns
 
 
 def test_identical_sequences_map_one_to_one() -> None:
@@ -53,10 +54,10 @@ def test_columns_are_taken_as_given_not_recomputed() -> None:
 
 
 def test_mismatched_lengths_are_a_loud_error() -> None:
-    """批 id 与列数不同长 ⇒ 直接报错（调用方拼错了，不该静默）。"""
+    """批 id 与列数不同长 ⇒ 直接失败（调用方拼错了，不该静默；失败用契约的 AlignmentError）。"""
     try:
         align_text_tokens_to_columns([1, 2], [1, 2], [0])
-    except ValueError as error:
+    except AlignmentError as error:
         assert "columns" in str(error)
     else:  # pragma: no cover - 走到了就说明没报错
-        raise AssertionError("长度不同长必须报 ValueError")
+        raise AssertionError("长度不同长必须显式失败")

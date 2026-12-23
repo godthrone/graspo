@@ -1,5 +1,8 @@
 """把「文本 token 下标」对齐到「批的 ``completion_mask`` 列」—— **按 token id 对齐**。
 
+⚠ 与同目录的 ``alignment.py`` **不是一回事**：那个是契约 I2 的「奖励 ↔ 样本**按键**对齐」
+（禁止按行号回退）；本模块是「文本 token **下标** ↔ 批**列号**」的对应关系。
+
 ## 为什么需要它（2026-12-23 真机，N2c）
 
 graspo 的 ``a_t`` 是按**文本**算的（``char_to_token_labels``：把 ``completion_text``
@@ -31,12 +34,19 @@ graspo 的 ``a_t`` 是按**文本**算的（``char_to_token_labels``：把 ``com
 
 本模块只算**下标对应关系**，不判口径、不算 ``a_t``、不改任何数值。对不上的 token 不进映射
 （那一段就不写 ±1），调用方据此决定"零"而不是"猜一个位"。
+
+⚠ **它证不了「落点修好了没有」**：``{4+j → j}`` 这种映射本身就是「文本比批多 4 个 token」的
+形状签名，修前修后都会是它。落点对不对，只能看真实 batch 上的读数
+（``per_prompt_answer_token_match_rate`` / ``answer_pi_y_mean`` / ``answer_position_norm_mean``
+/ ``per_prompt_grad_norm_mean``）。
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from difflib import SequenceMatcher
+
+from graspo.flow.adapter.contract import AlignmentError
 
 __all__ = ["align_text_tokens_to_columns"]
 
@@ -59,7 +69,7 @@ def align_text_tokens_to_columns(
         批里多出来的 suffix 都对不上，它们本来就不该拿到 ±1）。
     """
     if len(batch_token_ids) != len(columns):
-        raise ValueError(
+        raise AlignmentError(
             f"batch_token_ids({len(batch_token_ids)}) 与 columns({len(columns)}) 必须同长"
         )
     # autojunk=False：id 里 '\n' 这类高频元素很多，默认的 autojunk 会把它们当噪声丢进 junk，

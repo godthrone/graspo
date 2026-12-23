@@ -73,8 +73,9 @@ class AnswerPosition(NamedTuple):
     - ``label_index``：**文本侧**下标（``completion_token_labels`` 的第几个 token）。
       与 ``column`` 一起把「文本下标 ↔ 批列」两个数分开摆出来 —— 2026-12-23 N2c 就是靠它
       发现两者差 4 个 token（非思考前缀被算进文本、但不进 ``completion_mask``）。
-    - ``column``：完成区帧的**张量列**（completion token 序 → 列的映射照抄
-      ``trainer._overwrite_advantages`` 写 ``a_t`` 的那一套 ``mask[row].nonzero()``）。
+    - ``column``：完成区帧的**张量列** —— 由 ``trainer._overwrite_advantages`` 里**写 ``a_t``
+      用的同一套映射**给出（按 token id 对齐到 ``completion_mask`` 的 True 列；⛔ 不是"文本
+      下标直接当列号"）。
     - ``advantage``：该位置的 **a_t（标注侧的 ±1）**。⛔ 不从张量里读：张量里的 a_t 是
       按同一套列映射写进去的，两者一致时相同；不一致时（列错位）**标注侧的值才是这一题的
       真 a_t**。2026-12-23 第二次真机排查把它显式带出来，就是为了不让权重跟着错位走。

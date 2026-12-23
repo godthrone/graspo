@@ -135,9 +135,12 @@ def test_the_advantage_lands_on_the_token_the_annotation_means(prefix_length: in
         "（整体晚 prefix 位 = 2026-12-23 那个 bug）"
     )
     assert float(advantages[0, HIT]) == pytest.approx(1.0)
-    # 「落点自检读数」：对齐领先量 = 前缀长度（= 4 就是那个 bug 的签名；对齐后不会再是 4）
-    assert stub._metrics["train"]["graspo/advantage_alignment_lead"] == [float(prefix_length)]
+    # 落一个**覆盖量**（对上几个 token）。⚠ 它不是「落点修好了没有」的判据：映射的形状
+    # （``{prefix+j → j}`` = 文本比批多 prefix 个 token）修前修后一样，拿它当验收会误判。
     assert stub._metrics["train"]["graspo/advantage_alignment_matched_tokens"] == [float(len(BODY))]
+    assert not [key for key in stub._metrics["train"] if "alignment_lead" in key], (
+        "「下标−列」这类量**不再落账**：零区分度，会让人读出「修后还是 4 ⇒ 没修对」"
+    )
 
 
 def test_a_row_whose_tokens_never_match_the_mask_fails_loudly() -> None:

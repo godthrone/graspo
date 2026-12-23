@@ -141,6 +141,30 @@ def test_row_answer_positions_survive_a_fully_gated_row():
     assert [item.advantage for item in positions] == [0.0, 0.0, 0.0]
 
 
+def test_row_answer_positions_skip_tokens_without_a_column():
+    """★ 对不上批列的 token（前缀 / 批里没有的 token）**跳过**，⛔ 不猜位、不按长度硬塞。
+
+    2026-12-23（WP-X）：文本下标 → 批列的映射来自按 token id 的对齐，可能缺项（例如文本比批
+    多出来的前缀 token）。缺项时这一行少一个答案位置（而不是拿文本下标当列号）。
+    """
+    completion = GOOD
+    full = {index: index for index in range(len(completion))}
+    partial = {index: column for index, column in full.items() if index != VALUE_COLUMN}
+    positions = row_answer_positions(
+        completion_text=completion,
+        annotation=_annotation(completion),
+        advantages=[0.0] * len(completion),
+        tokenizer=_FakeTokenizer(),
+        format_type="tool_call",
+        truncated_by_max=False,
+        text_to_column=partial,
+    )
+    assert [item.column for item in positions] == [TOOL_COLUMN, ANGLE_COLUMN], (
+        "映射里没有 VALUE_COLUMN 这一项 ⇒ 该答案位置必须被跳过（宁少不猜位）"
+    )
+    assert [item.label_index for item in positions] == [TOOL_COLUMN, ANGLE_COLUMN]
+
+
 # ── 2/3. loss 上的落点 ────────────────────────────────────────────────────────
 class _FakeModel:
     """只需要 ``__call__(**model_inputs).logits`` 与 ``.training``；记调用次数。"""
