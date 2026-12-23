@@ -52,7 +52,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -153,6 +153,13 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         # 拿到 token id 列表（实测踩过：拿 `str([1,2,3])` 去做字符级标注 → 全 0 优势）。
         self._graspo_completion_text: dict[str, str] = {}
         self._graspo_token_advantages: dict[str, list[float]] = {}
+        #: ★ 每题梯度单位范数用：``{样本键: 组实例键}``（题级身份，见 :func:`_graspo_group_key`）。
+        #: ⛔ 分桶**不许**用样本键 ``_sample_key``：它优先 ``request_id``（逐条 completion 的
+        #: uuid4）⇒ 同一题的 8 行会变成 8 个桶，「每题一个标量」退化成「每条一个标量」
+        #: （2026-12-23 真机实测：``per_prompt_norm_groups=8`` 而 ``groups_seen=1``，
+        #: ``|G_RL|`` 掉到 2.9e-07、loss −1.006e+06）。复位点在
+        #: ``_compute_graspo_token_advantages``（每批一次），填充点同处。
+        self._graspo_sample_group_keys: dict[str, str] = {}
         #: ★ P0：本 batch 被 ``classify_group`` 判为**不该训**（perfect_skip / retry / invalid）
         #: 的样本键。这些样本没有训练信号，但优势必须由 graspo **显式写成 0**——改前这里
         #: 什么都不记，整批被判跳过时 ``_overwrite_advantages`` 直接早退、父类的标量 z-score
@@ -633,6 +640,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         """
         tokenizer = self._resolve_tokenizer()
         self._graspo_token_advantages = {}
+        self._graspo_sample_group_keys = {}
         self._graspo_skipped_keys = set()
         # ★★ P5 在 msswift 的 dp>1 下**不需要**跨进程载荷：msswift 是**整组分片**
         #   （``graspo.flow.backend.msswift.group_sharding`` 的 V1：每进程本地批恰为
@@ -652,6 +660,15 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         rewards = _group_rewards(samples, rewards_per_func, getattr(self, "reward_weights", None))
         num_generations = int(getattr(self, "num_generations", 1) or 1)
         groups = _rollout_groups(samples, num_generations)
+        # ★ 每题梯度单位范数：把**题级（组实例）身份**记在每行旁边。⛔ 不用 `_sample_key`：
+        #   那是逐条 completion 的 request_id，一道题的 8 行会各不相同（见 __init__ 的字段注释）。
+        #   开关关 ⇒ 连这个字典都不建（"关着一件事都不多做"这条要字面成立）。
+        if _per_prompt_unit_norm_enabled(self):
+            self._graspo_sample_group_keys = {
+                _sample_key(sample): _graspo_group_key(group)
+                for group in groups
+                for sample in group
+            }
         records = self._graspo_classify_groups(groups, rewards)
         # 逐批摘要走 DEBUG（不是 WARNING）：它是排查用的上下文，不是用户需要被告知的事件。
         # 用户需要知道的只有"这个组没产出训练信号"（下面的 WARNING）。
@@ -805,8 +822,8 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             if _per_prompt_unit_norm_enabled(self) and controlled:
                 attach_row_answer_columns(
                     grpo_batch,
-                    keys,
-                    self._graspo_answer_columns(chunk, keys, trainable, controlled, mask),
+                    self._graspo_row_group_keys(keys),
+                    self._graspo_answer_columns(chunk, keys, trainable, mask),
                 )
         if not controlled:
             # 没有任何组可判：优势已清零，loss 由 `_compute_loss_and_metrics` 显式置 0。
@@ -822,12 +839,42 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             ADVANTAGE_STATE_INJECTED_NONZERO if trainable else ADVANTAGE_STATE_INJECTED_ZERO
         )
 
+    def _graspo_row_group_keys(self, keys: list[str]) -> list[str]:
+        """本 micro-batch 每行的**题级（组实例）键** —— 即「这几行是哪一道题」。
+
+        ⛔ 不用 ``_sample_key``（逐条 completion 的 ``request_id``）：那样同一题的 8 行会被
+        当成 8 道题 ⇒ 每题一个标量退化成每条一个标量（2026-12-23 真机实测）。
+
+        **组不许被切开**：组实例键与它在整批里的行数对不上 ⇒ ``AlignmentError``。
+        组跨 micro-batch 时本 micro-batch 只能看到组的一部分，``|G_RL|`` 就会算在残缺的
+        行集上（⛔ 不静默出错误权重）。本档 ``pdb=8 / G=8 ⇒ steps_per_generation=1``
+        ⇒ 一 micro-batch 恰是一个整组，这条守卫恒不触发。
+        """
+        mapping = getattr(self, "_graspo_sample_group_keys", {}) or {}
+        missing = [key for key in keys if key not in mapping]
+        if missing:
+            raise AlignmentError(
+                f"每题梯度单位范数需要题级组键，但 {missing[:3]} 不在本批的组映射里"
+                "（挂载点在 _compute_graspo_token_advantages）。"
+            )
+        group_keys = [mapping[key] for key in keys]
+        sizes = Counter(mapping.values())
+        counts = Counter(group_keys)
+        partial = {g: (counts[g], sizes[g]) for g in counts if counts[g] != sizes[g]}
+        if partial:
+            raise AlignmentError(
+                f"每题梯度单位范数要求整组落在同一 micro-batch，但这些组被切开了"
+                f"（组键: (本批行数, 该组总行数)）：{sorted(partial.items())[:3]}。"
+                "⛔ 退化成用残缺点集算 |G_RL| 会给出错的题级权重：请让 pdb 是 G 的整数倍"
+                "（steps_per_generation 已由 _config_mapping 构造性保证）。"
+            )
+        return group_keys
+
     def _graspo_answer_columns(
         self,
         chunk: list[Any],
         keys: list[str],
         trainable: dict[str, list[float]],
-        controlled: bool,
         mask: Any,
     ) -> list[list[int]]:
         """本 chunk 每行的**答案位置列下标**（完成区帧）——取 π 的定标点。
@@ -836,6 +883,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         token 序 → 张量列的映射照抄 ``_overwrite_advantages`` 里写 ``a_t`` 的那一套
         （``mask[row].nonzero()``）⛔ 不另立。
         """
+
         tokenizer = self._resolve_tokenizer()
         if tokenizer is None:
             raise AlignmentError(
@@ -854,7 +902,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                 row_answer_columns(
                     completion_text=self._completion_text(sample),
                     annotation=annotation,
-                    advantages=(trainable.get(key) if controlled else None) or [],
+                    advantages=trainable.get(key) or [],
                     tokenizer=tokenizer,
                     format_type=_format_type(sample),
                     truncated_by_max=bool(getattr(sample, "is_truncated", False)),
@@ -864,7 +912,14 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         return columns_per_row
 
     def _record_per_prompt_norm_metrics(self, stats: dict[str, float]) -> None:
-        """落四个读数：没有它们，「开关到底动没动」只能靠读代码（E3 的教训）。"""
+        """落四个读数：没有它们，「开关到底动没动」只能靠读代码（E3 的教训）。
+
+        ⚠ ``graspo/per_prompt_norm_groups`` 与 ``graspo/groups_seen`` 看着重叠，**保留**：
+        两者口径不同 —— ``groups_seen`` 是**本批**的组数（``_graspo_group_decisions``），
+        这里是**本 micro-batch 的分桶数**。本档（一 micro-batch 一个整组）二者必须相等；
+        **不相等就是 2026-12-23 那个 bug 的签名**（分桶键错用逐条 ``request_id`` ⇒ 8 桶 vs
+        1 组，同窗还把 ``|G_RL|`` 打到 2.9e-07）。所以它是**回归检测面**，不是冗余读数。
+        """
         mode = "train" if self.model.training else "eval"
         metrics = self._metrics[mode]
         metrics["graspo/per_prompt_norm_groups"].append(stats["groups"])

@@ -54,7 +54,9 @@ __all__ = [
 ]
 
 #: 挂在 ``grpo_batch`` 上的两个字段名（单一出处：读与写都用这两个常量，⛔ 不各写一遍字符串）。
-ROW_KEYS_ATTR = "graspo_row_keys"
+#: ``ROW_GROUP_KEYS`` 装的是**题级（组实例）键**，⛔ 不是逐条 completion 的 ``request_id``
+#: （用后者会把同一题的 8 行拆成 8 个桶，2026-12-23 真机实测过）。
+ROW_GROUP_KEYS_ATTR = "graspo_row_group_keys"
 ANSWER_COLUMNS_ATTR = "graspo_answer_columns"
 
 
@@ -88,11 +90,11 @@ def row_answer_columns(
 
 def attach_row_answer_columns(
     grpo_batch: Any,
-    keys: Sequence[str],
+    group_keys: Sequence[str],
     columns_per_row: Sequence[Sequence[int]],
 ) -> None:
-    """把「行 → 题（``keys[row]``）+ 答案位置列」挂到 ``grpo_batch`` 上（就地）。"""
-    grpo_batch.__setattr__(ROW_KEYS_ATTR, list(keys))
+    """把「行 → 题（``group_keys[row]``，**题级**键）+ 答案位置列」挂到 ``grpo_batch``（就地）。"""
+    grpo_batch.__setattr__(ROW_GROUP_KEYS_ATTR, list(group_keys))
     grpo_batch.__setattr__(ANSWER_COLUMNS_ATTR, [list(cols) for cols in columns_per_row])
 
 
@@ -121,12 +123,12 @@ def prompt_unit_norm_row_weights(
             "行↔列不再是这套映射。⛔ 不猜、不近似 —— 请关掉 padding_free/packing，"
             "或关掉这个开关。"
         )
-    keys = getattr(grpo_batch, ROW_KEYS_ATTR, None)
+    keys = getattr(grpo_batch, ROW_GROUP_KEYS_ATTR, None)
     columns = getattr(grpo_batch, ANSWER_COLUMNS_ATTR, None)
     if keys is None or columns is None:
         raise AlignmentError(
             "training.per_prompt_unit_norm 开着，但本 micro-batch 的 grpo_batch 上没有 "
-            f"{ROW_KEYS_ATTR}/{ANSWER_COLUMNS_ATTR}（挂载点在 _overwrite_advantages）。"
+            f"{ROW_GROUP_KEYS_ATTR}/{ANSWER_COLUMNS_ATTR}（挂载点在 _overwrite_advantages）。"
             "缺映射时**不**退化成权重恒 1：那会让「开关开着」与「开关关着」的读数不可分。"
         )
     input_ids = model_inputs["input_ids"]
@@ -196,6 +198,8 @@ def prompt_unit_norm_row_weights(
     tok_t = torch.tensor(token_ids, dtype=torch.long, device=probs.device)
 
     # ── 逐题定标：w = 1/|G_RL,题| ─────────────────────────────────────────────
+    # 桶键 = **题级（组实例）键**（见 ROW_GROUP_KEYS_ATTR 的说明）：同一题的 8 行必须落在
+    # 同一个桶里，否则「每题一个标量」会退化成「每条 completion 一个标量」。
     buckets: dict[str, list[int]] = {}
     for index, row in enumerate(row_index):
         buckets.setdefault(keys[row], []).append(index)

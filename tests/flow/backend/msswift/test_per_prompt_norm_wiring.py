@@ -1,15 +1,21 @@
 """每题梯度单位范数在 **msswift 路径**上的落点（设施层：取组 + 取 π）。
 
-五条断言，一条对一个行为：
+断言与行为一一对应：
 1. 答案位置的**列下标**取自「真拿到 ±1 的首 token」的字段（工具名 / 值字段各一个）；
 2. **开关关**（默认）⇒ 一次模型前向都不多跑、一个指标都不多落、loss 与 HEAD 相同；
 3. **开关开** ⇒ 这一题那一组行乘上 ``1/|G_RL|``，且 ``grpo_batch.advantages`` 一条都没被改；
 4. 开着但映射/入参缺失 ⇒ 显式失败（⛔ 不静默退化成权重恒 1）；
-5. ``padding_free`` / 不认识的 logits 帧 ⇒ 显式失败（⛔ 不猜行↔列映射）。
+5. ``padding_free`` / 不认识的 logits 帧 ⇒ 显式失败（⛔ 不猜行↔列映射）；
+6. ★ **同一题的 8 行必须进同一个桶**（⛔ 分桶键不能用逐条 ``request_id``）——
+   2026-12-23 真机实测的阻断 bug：``per_prompt_norm_groups=8`` 而 ``groups_seen=1``、
+   ``|G_RL|`` 掉到 2.9e-07、``w_max/w_min`` 4.425（应当 1.0）；
+7. ★ ``per_prompt_norm_groups == 本批组数``（``groups_seen`` 口径）——分桶数与组数不一致
+   就是那个 bug 的签名。
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections import defaultdict
 from types import SimpleNamespace
@@ -21,7 +27,9 @@ torch = pytest.importorskip("torch")
 from graspo.flow.adapter.contract import AlignmentError  # noqa: E402
 from graspo.flow.backend.msswift import trainer as trainer_module  # noqa: E402
 from graspo.flow.backend.msswift.per_prompt_norm import (  # noqa: E402
+    ROW_GROUP_KEYS_ATTR,
     attach_row_answer_columns,
+    prompt_unit_norm_row_weights,
     row_answer_columns,
 )
 from graspo.ripple.algorithm_core import GraspoAlgorithmCore  # noqa: E402
@@ -140,6 +148,8 @@ class _FakeModel:
 
 
 def _grpo_batch(*, mask, advantages, logits_to_keep, keys=None, columns=None):
+    """``keys`` = **题级（组实例）键**，逐行一个（同一题的 8 行同值）。"""
+
     batch = SimpleNamespace(
         completion_mask=mask,
         old_per_token_logps=torch.zeros_like(mask),
@@ -243,7 +253,7 @@ def test_switch_on_without_the_row_mapping_fails_loudly():
     )
     model = _FakeModel(_logits(rows=2, frame_rows=4))
     stub = _loss_stub(config=_config(enabled=True), logps=torch.zeros(2, 3), model=model)
-    with pytest.raises(AlignmentError, match="graspo_row_keys"):
+    with pytest.raises(AlignmentError, match=ROW_GROUP_KEYS_ATTR):
         trainer_module.GraspoMsSwiftGRPOTrainer._compute_loss_and_metrics(
             stub, model, _inputs(rows=2, seq_len=5, written=[0, 0]), batch
         )
@@ -302,3 +312,157 @@ def test_the_knob_defaults_to_off():
 
     config = GraspoConfig.model_validate({"backend": "msswift"})
     assert config.training.per_prompt_unit_norm is False
+
+
+# ── 6/7. 分桶键必须是**题级**（组实例）键 ─────────────────────────────────────
+ARD_TARGETS = [{"id": None, "output": {"content": {"answer": "4"}, "reasoning": None}}]
+GOOD_JSON = '```json\n{"answer": "4"}\n```'
+BAD_JSON = '```json\n{"answer": "5"}\n```'
+
+
+def _json_sample(request_id: str, completion: str, prompt_id: str) -> SimpleNamespace:
+    """一条 completion：``request_id`` 逐条唯一（真训练里是 uuid4），``prompt_id`` 是题的身份。"""
+    return SimpleNamespace(
+        request_id=request_id,
+        prompt_id=prompt_id,
+        is_truncated=False,
+        messages=[{"role": "assistant", "content": completion}],
+        extra={"targets": json.dumps(ARD_TARGETS)},
+    )
+
+
+def _group(prompt_id: str, offset: int, rows: int = 8) -> list[SimpleNamespace]:
+    """一题 ``rows`` 条：前一半写对、后一半写错（有 ±1 可定标）。"""
+    return [
+        _json_sample(
+            f"chatcmpl-{prompt_id}-{offset + row:04d}",
+            GOOD_JSON if row < rows // 2 else BAD_JSON,
+            prompt_id,
+        )
+        for row in range(rows)
+    ]
+
+
+def _chain_stub(*, num_generations: int, enabled: bool = True) -> SimpleNamespace:
+    """能跑「建组 → 算 token 优势 → 写 grpo_batch → 算 loss」整条链的最小替身。"""
+    config = _config(enabled=enabled)
+    stub = SimpleNamespace(
+        _graspo_config=config,
+        _graspo=GraspoAlgorithmCore(
+            reward_config=config.reward,
+            policy_ratio_clip_eps=config.training.policy_ratio_clip_eps,
+        ),
+        num_generations=num_generations,
+        reward_weights=torch.ones(1),
+        _graspo_annotations={},
+        _graspo_completion_text={},
+        _graspo_token_advantages={},
+        _graspo_sample_group_keys={},
+        _graspo_skipped_keys=set(),
+        _graspo_group_decisions=[],
+        _graspo_no_trainable_token_groups=0,
+        _graspo_injection_failures=0,
+        _graspo_retry_counts={},
+        _graspo_advantages_injected=False,
+        _graspo_advantage_state="",
+        split_by_mini_batches=lambda samples: [samples],
+        _metrics={"train": defaultdict(list), "eval": defaultdict(list)},
+        model=SimpleNamespace(training=True),
+        template=SimpleNamespace(padding_free=False),
+        _resolve_tokenizer=lambda: _FakeTokenizer(),
+        _record_ratio_metrics=lambda *args: None,
+    )
+    for name in (
+        "_completion_text",
+        "_warn_injection",
+        "_annotate_with_graspo",
+        "_ensure_annotations",
+        "_graspo_classify_groups",
+        "_graspo_row_group_keys",
+        "_graspo_answer_columns",
+        "_record_per_prompt_norm_metrics",
+    ):
+        method = getattr(trainer_module.GraspoMsSwiftGRPOTrainer, name)
+        setattr(
+            stub,
+            name,
+            (lambda bound, **_: bound)(method.__get__(stub, type(stub))),
+        )
+    return stub
+
+
+def _run_chain(stub: SimpleNamespace, samples: list[SimpleNamespace], batch: SimpleNamespace):
+    """走真实路径：建组 → token 级优势 → 覆盖 advantages（+ 挂题级桶键与答案位置列）。"""
+    trainer = trainer_module.GraspoMsSwiftGRPOTrainer
+    trainer._ensure_annotations(stub, samples)  # 真训练里由 _score_completions 先补标注
+    trainer._compute_graspo_token_advantages(stub, samples, torch.ones(len(samples), 1))
+    trainer._overwrite_advantages(stub, samples, [{"grpo_batch": batch}])
+    return batch
+
+
+def _chain_batch(rows: int, tokens: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        completion_mask=torch.ones(rows, tokens),
+        advantages=torch.zeros(rows, tokens),
+        old_per_token_logps=torch.zeros(rows, tokens),
+        logits_to_keep=tokens,
+    )
+
+
+def test_eight_completions_of_one_prompt_fall_into_one_bucket():
+    """★ 2026-12-23 阻断 bug：8 行同一题（``prompt_id`` 同、``request_id`` 互不相同）⇒
+    **只有 1 个桶、1 个权重**。⛔ 分桶键若退回逐条 ``request_id``（= ``_sample_key``）
+    这里就是 8 个桶 ⇒ 本条变红。"""
+    samples = _group("prompt_0", offset=0)
+    tokens = max(len(GOOD_JSON), len(BAD_JSON))
+    batch = _run_chain(_chain_stub(num_generations=8), samples, _chain_batch(8, tokens))
+
+    bucket_keys = getattr(batch, ROW_GROUP_KEYS_ATTR)
+    assert len(bucket_keys) == 8, "8 行都要有桶键"
+    assert len(set(bucket_keys)) == 1, (
+        "同一题的 8 行必须同桶；现在是 "
+        f"{len(set(bucket_keys))} 个桶（键 = {sorted(set(bucket_keys))[:3]}…）"
+    )
+
+    model = _FakeModel(
+        torch.zeros(8, tokens + 1, 1000).scatter_(
+            -1, torch.zeros(8, tokens + 1, 1, dtype=torch.long), 1.0
+        )
+    )
+    model_inputs = {"input_ids": torch.full((8, tokens + 2), 97, dtype=torch.long)}
+    weights, stats = prompt_unit_norm_row_weights(model, model_inputs, batch)
+    assert stats["groups"] == 1.0, f"分桶数必须是 1（实测 {stats['groups']}）"
+    assert stats["weight_max_over_min"] == 1.0, (
+        f"一题一个桶 ⇒ 题间权重没有差（实测 {stats['weight_max_over_min']}）"
+    )
+    assert len(set(weights.tolist())) == 1, "同一题的 8 行共享同一个题级标量"
+    assert stats["grad_norm_mean"] > 0.0, "|G_RL| 不该塌成 0（坍了就是分桶/位置取错）"
+
+
+def test_bucket_count_matches_the_group_count_of_the_rollout_groups():
+    """★ ``per_prompt_norm_groups`` 必须等于**组数**（``groups_seen`` 口径）：
+    本 micro-batch 覆盖整批 ⇒ 2 道题 × 8 条 ⇒ 分桶数 2 = 组数 2。
+    ⛔ 用 ``_sample_key`` 分桶时它是 16（= 行数）。"""
+    samples = _group("prompt_0", offset=0) + _group("prompt_1", offset=100)
+    tokens = max(len(GOOD_JSON), len(BAD_JSON))
+    stub = _chain_stub(num_generations=8)
+    batch = _run_chain(stub, samples, _chain_batch(16, tokens))
+
+    model = _FakeModel(
+        torch.zeros(16, tokens + 1, 1000).scatter_(
+            -1, torch.zeros(16, tokens + 1, 1, dtype=torch.long), 1.0
+        )
+    )
+    logps = torch.zeros(16, tokens)
+    stub._get_per_token_logps_and_entropies = lambda m, mi, gb, compute_entropy=False: (logps, None)
+    trainer_module.GraspoMsSwiftGRPOTrainer._compute_loss_and_metrics(
+        stub, model, {"input_ids": torch.full((16, tokens + 2), 97, dtype=torch.long)}, batch
+    )
+
+    groups_seen = len(stub._graspo_group_decisions)
+    assert groups_seen == 2, f"这一批是 2 道题（实测 groups_seen={groups_seen}）"
+    assert stub._metrics["train"]["graspo/per_prompt_norm_groups"] == [2.0], (
+        "分桶数必须等于组数："
+        f"{stub._metrics['train']['graspo/per_prompt_norm_groups']} vs groups_seen={groups_seen}"
+    )
+    assert len(set(getattr(batch, ROW_GROUP_KEYS_ATTR))) == 2, "16 行 = 2 个题级桶"
