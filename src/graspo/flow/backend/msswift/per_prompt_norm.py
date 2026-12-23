@@ -35,7 +35,7 @@ logits_to_keep``，``utils.py:1933-1936``）。``padding_free`` 一开，帧会�
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
 import torch
@@ -98,13 +98,15 @@ def row_answer_positions(
     tokenizer: Any,
     format_type: str,
     truncated_by_max: bool,
-    columns: Sequence[int],
+    text_to_column: Mapping[int, int],
 ) -> list[AnswerPosition]:
     """一行的**答案位置**（列下标 + a_t + 文本侧期望 token id）。
 
-    为什么要 ``columns``：completion token 序 → 张量列的映射在
-    ``trainer._overwrite_advantages`` 里已经定了（``mask[row].nonzero()``，那里也是
-    ``a_t`` 的写点）⛔ 这里不另立一套。
+    为什么要 ``text_to_column``：文本 token 下标 → 批列的映射在
+    ``trainer._overwrite_advantages`` 里已经定了（按 token id 对齐，那里也是 ``a_t`` 的写点）
+    ⛔ 这里不另立一套 —— 2026-12-23 的 ±1 落点偏移就是"两处各算一次下标"招来的。
+
+    对不上批列的答案位置**跳过**（不猜位、不按长度硬塞）。
     """
     labels = completion_token_labels(
         completion_text,
@@ -117,13 +119,14 @@ def row_answer_positions(
     token_ids = completion_token_ids(completion_text, tokenizer)
     positions: list[AnswerPosition] = []
     for index in indices:
-        # ``i < len(columns)``：该行完成区比 token 列表短时（不该发生）不越界取值，宁少不崩。
-        if index >= len(columns):
+        # 对不上批列的 token（前缀 / 批里没有的 token）没有落点 ⇒ 跳过，宁少不崩。
+        column = text_to_column.get(int(index))
+        if column is None:
             continue
         positions.append(
             AnswerPosition(
                 label_index=int(index),
-                column=int(columns[index]),
+                column=int(column),
                 advantage=float(advantages[index]) if index < len(advantages) else 0.0,
                 expected_token_id=(int(token_ids[index]) if index < len(token_ids) else -1),
             )

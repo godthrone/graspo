@@ -129,7 +129,11 @@ def _decision_stub() -> SimpleNamespace:
 
 
 def _overwrite_stub() -> SimpleNamespace:
-    """只带 ``_overwrite_advantages`` 所需状态的最小对象（父类优势先填成 1.0）。"""
+    """只带 ``_overwrite_advantages`` 所需状态的最小对象（父类优势先填成 1.0）。
+
+    ★ 2026-12-23（WP-X）：``_overwrite_advantages`` 现在按 **token id** 把文本下标对齐到
+    ``completion_mask`` 列，所以替身还得多带 tokenizer / 文本 / 指标桶。
+    """
     from graspo.flow.backend.msswift import trainer as trainer_module
 
     stub = SimpleNamespace(
@@ -138,13 +142,35 @@ def _overwrite_stub() -> SimpleNamespace:
         _graspo_advantages_injected=False,
         _graspo_advantage_state="",
         _graspo_injection_failures=0,
+        _graspo_completion_text={},
+        _metrics={"train": defaultdict(list), "eval": defaultdict(list)},
+        model=SimpleNamespace(training=True),
+        _resolve_tokenizer=lambda: _FakeTokenizer(),
         split_by_mini_batches=lambda samples: [samples],
         _warn_injection=lambda reason: trainer_module.GraspoMsSwiftGRPOTrainer._warn_injection(
             stub, reason
         ),
+        _completion_text=lambda sample: sample.messages[-1]["content"],
         _overwrite=trainer_module.GraspoMsSwiftGRPOTrainer._overwrite_advantages,
+        _graspo_text_to_columns=lambda chunk, keys, encoded, mask: (
+            trainer_module.GraspoMsSwiftGRPOTrainer._graspo_text_to_columns(
+                stub, chunk, keys, encoded, mask
+            )
+        ),
+        _record_alignment_metrics=lambda mappings: (
+            trainer_module.GraspoMsSwiftGRPOTrainer._record_alignment_metrics(stub, mappings)
+        ),
     )
     return stub
+
+
+def _model_inputs(samples: list[SimpleNamespace], tokens: int) -> dict[str, object]:
+    """``input_ids`` = 每行文本的假分词器 id（一字符一 token），宽度 = mask 宽。"""
+    input_ids = torch.zeros(len(samples), tokens, dtype=torch.long)
+    for row, sample in enumerate(samples):
+        for column, char in enumerate(sample.messages[-1]["content"][:tokens]):
+            input_ids[row, column] = ord(char) % 1000
+    return {"input_ids": input_ids}
 
 
 def _batch(rows: int = 2, tokens: int = 4) -> SimpleNamespace:
@@ -182,7 +208,9 @@ def test_skipped_group_advantages_are_written_as_zeros():
     batch = _batch()
     samples = [_sample("r1", PROSE), _sample("r2", PROSE)]
 
-    stub._overwrite(stub, samples, [{"grpo_batch": batch}])
+    stub._overwrite(
+        stub, samples, [{"grpo_batch": batch, "model_inputs": _model_inputs(samples, 4)}]
+    )
 
     assert torch.count_nonzero(batch.advantages) == 0, (
         f"组被判跳过时必须显式全 0，实测非零 {batch.advantages.tolist()}"
@@ -219,7 +247,9 @@ def test_injected_group_keeps_real_token_advantages():
     batch = _batch()
     samples = [_sample("r1", GOOD_JSON), _sample("r2", BAD_JSON)]
 
-    stub._overwrite(stub, samples, [{"grpo_batch": batch}])
+    stub._overwrite(
+        stub, samples, [{"grpo_batch": batch, "model_inputs": _model_inputs(samples, 4)}]
+    )
 
     assert batch.advantages[0].tolist() == [1.0, 2.0, -1.0, 0.0]
     assert stub._graspo_advantages_injected is True

@@ -117,7 +117,7 @@ def test_row_answer_positions_are_the_first_scoring_token_of_each_field():
         tokenizer=_FakeTokenizer(),
         format_type="tool_call",
         truncated_by_max=False,
-        columns=columns,
+        text_to_column={index: index for index in columns},
     )
     assert [item.column for item in positions] == [TOOL_COLUMN, VALUE_COLUMN, ANGLE_COLUMN]
     # a_t 从**标注侧**带出来；文本侧期望 token id 也带出来（设施层拿它比对批里的 token）
@@ -135,7 +135,7 @@ def test_row_answer_positions_survive_a_fully_gated_row():
         tokenizer=_FakeTokenizer(),
         format_type="tool_call",
         truncated_by_max=False,
-        columns=list(range(len(completion))),
+        text_to_column={index: index for index in range(len(completion))},
     )
     assert [item.column for item in positions] == [TOOL_COLUMN, VALUE_COLUMN, ANGLE_COLUMN]
     assert [item.advantage for item in positions] == [0.0, 0.0, 0.0]
@@ -396,6 +396,8 @@ def _chain_stub(*, num_generations: int, enabled: bool = True) -> SimpleNamespac
         "_graspo_classify_groups",
         "_graspo_row_group_keys",
         "_graspo_answer_positions",
+        "_graspo_text_to_columns",
+        "_record_alignment_metrics",
         "_record_per_prompt_norm_metrics",
     ):
         method = getattr(trainer_module.GraspoMsSwiftGRPOTrainer, name)
@@ -407,12 +409,36 @@ def _chain_stub(*, num_generations: int, enabled: bool = True) -> SimpleNamespac
     return stub
 
 
+def _chain_model_inputs(samples: list[SimpleNamespace], tokens: int) -> dict[str, object]:
+    """``model_inputs``：每行的 ``input_ids`` = 该行 completion 文本的（假分词器）token id。
+
+    ``_FakeTokenizer`` 一字符一 token（id = ``ord(c) % 1000``）⇒ 掩码全 1 时文本下标与批列
+    逐位相同（这条链测试走的是**移位 0** 的情形；移位 4 的情形见
+    ``test_the_advantage_lands_on_the_token_the_annotation_means``）。
+    """
+    input_ids = torch.zeros(len(samples), tokens, dtype=torch.long)
+    for row, sample in enumerate(samples):
+        text = sample.messages[-1]["content"]
+        for column, char in enumerate(text[:tokens]):
+            input_ids[row, column] = ord(char) % 1000
+    return {"input_ids": input_ids}
+
+
 def _run_chain(stub: SimpleNamespace, samples: list[SimpleNamespace], batch: SimpleNamespace):
-    """走真实路径：建组 → token 级优势 → 覆盖 advantages（+ 挂题级桶键与答案位置列）。"""
+    """走真实路径：建组 → token 级优势 → 覆盖 advantages（+ 挂题级桶键与答案位置）。"""
     trainer = trainer_module.GraspoMsSwiftGRPOTrainer
     trainer._ensure_annotations(stub, samples)  # 真训练里由 _score_completions 先补标注
     trainer._compute_graspo_token_advantages(stub, samples, torch.ones(len(samples), 1))
-    trainer._overwrite_advantages(stub, samples, [{"grpo_batch": batch}])
+    trainer._overwrite_advantages(
+        stub,
+        samples,
+        [
+            {
+                "grpo_batch": batch,
+                "model_inputs": _chain_model_inputs(samples, batch.completion_mask.shape[-1]),
+            }
+        ],
+    )
     return batch
 
 

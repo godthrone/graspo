@@ -55,6 +55,7 @@ import os
 from collections import Counter, OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
+from statistics import median
 from typing import Any, NamedTuple
 
 from graspo.flow.backend.msswift._config_mapping import graspo_to_ms_swift_argv, launcher_env
@@ -71,6 +72,8 @@ from graspo.flow.adapter.contract import (
     assert_complete_group,
 )
 from graspo.flow.backend.msswift.alignment import keyed_rows_from_table
+from graspo.flow.backend.msswift.token_alignment import align_text_tokens_to_columns
+from graspo.ripple.per_prompt_norm import completion_token_ids
 from graspo.flow.backend.msswift.per_prompt_norm import (
     DIAGNOSTIC_KEYS,
     attach_row_answer_positions,
@@ -806,17 +809,38 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             # 起点是**全 0**（不是父类的优势）：被判跳过的样本留在这里就是 0 优势，
             # 无组可判（fallback）时也同样是全 0 —— 父类标量优势一滴都不许漏进来。
             advantages = torch.zeros(mask.shape, dtype=dtype, device=mask.device)
+            # ★ 2026-12-23（WP-X）：`a_t` 按**文本**算，loss 按**批**的 completion_mask 列算，
+            #   两者不是同一套下标（文本含 non-thinking 前缀 4 个 token，而前缀 loss_mask=0
+            #   ⇒ 不进 mask）⇒ ±1 整体晚 4 个正文 token。**按 token id 对齐**再写，⛔ 不写死位移。
+            mappings = (
+                self._graspo_text_to_columns(chunk, keys, encoded, mask) if controlled else []
+            )
             for row, key in enumerate(keys):
                 per_token = trainable.get(key) if controlled else None
                 if per_token is None:
                     continue  # 该组被判不该训（或无组可判）⇒ 该行保持全 0
-                positions = mask[row].nonzero(as_tuple=True)[0]
-                count = min(len(per_token), int(positions.numel()))
-                if count:
-                    advantages[row, positions[:count]] = torch.tensor(
-                        per_token[:count], dtype=dtype, device=mask.device
+                mapping = mappings[row]
+                if per_token and not mapping:
+                    raise AlignmentError(
+                        f"样本 {key!r} 有 {len(per_token)} 个文本 token 的 a_t，但与批的 "
+                        "completion_mask 列**一个 token 都对不上**（文本/批不同源）⇒ 落点无法"
+                        "确定，⛔ 不猜、不按长度硬塞。"
+                    )
+                indexes = [index for index in range(len(per_token)) if index in mapping]
+                if indexes:
+                    advantages[
+                        row,
+                        torch.tensor(
+                            [mapping[index] for index in indexes],
+                            dtype=torch.long,
+                            device=mask.device,
+                        ),
+                    ] = torch.tensor(
+                        [per_token[index] for index in indexes], dtype=dtype, device=mask.device
                     )
             grpo_batch.advantages = advantages * mask.to(dtype)
+            if controlled:
+                self._record_alignment_metrics(mappings)
             # ★ 每题梯度单位范数（默认关）：把「行 → 题 + 答案位置列」挂在**同一个**
             #   grpo_batch 上，loss 那边（`_compute_loss_and_metrics`）直接读，不另立行序契约。
             #   ⚠ 只在 `controlled` 时挂：没有组可判时（缺标注/缺 tokenizer）这一步的 loss
@@ -825,7 +849,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                 attach_row_answer_positions(
                     grpo_batch,
                     self._graspo_row_group_keys(keys),
-                    self._graspo_answer_positions(chunk, keys, trainable, mask),
+                    self._graspo_answer_positions(chunk, keys, trainable, mappings),
                 )
         if not controlled:
             # 没有任何组可判：优势已清零，loss 由 `_compute_loss_and_metrics` 显式置 0。
@@ -872,18 +896,85 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             )
         return group_keys
 
+    def _graspo_text_to_columns(
+        self,
+        chunk: list[Any],
+        keys: list[str],
+        encoded: dict[str, Any],
+        mask: Any,
+    ) -> list[dict[int, int]]:
+        """本 chunk 每行：**文本 token 下标 → 批的 completion_mask 列**（按 token id 对齐）。
+
+        文本侧 id 走 ``completion_token_ids``（下标与 label 下标同序），批侧 id 是
+        ``model_inputs['input_ids']`` 在 ``mask[row]`` 的 True 列上的取值。⛔ 不写死位移量：
+        见 ``msswift/token_alignment.py``（换模型/换模板不能跑偏）。
+        """
+        input_ids = (encoded.get("model_inputs") or {}).get("input_ids")
+        if input_ids is None:
+            raise AlignmentError(
+                "graspo 的 a_t 要按 token id 对齐到 completion_mask 列，但本 micro-batch 的 "
+                "model_inputs 里没有 input_ids ⇒ 落点无法确定（⛔ 不按长度硬塞、不静默用老映射）。"
+            )
+        tokenizer = self._resolve_tokenizer()
+        if tokenizer is None:
+            raise AlignmentError(
+                "graspo 的 a_t 要按 token id 对齐到 completion_mask 列，但 trainer 上没有 "
+                "tokenizer（⛔ 不静默用老映射）。"
+            )
+        window = int(mask.shape[-1])
+        seq_len = int(input_ids.shape[-1])
+        if window > seq_len:
+            raise AlignmentError(
+                f"completion_mask 宽 {window} > 序列长度 {seq_len}：帧不自洽，⛔ 不猜。"
+            )
+        start = seq_len - window
+        mappings: list[dict[int, int]] = []
+        for row, (sample, key) in enumerate(zip(chunk, keys, strict=True)):
+            columns = mask[row].nonzero(as_tuple=True)[0].tolist()
+            batch_ids = [int(input_ids[row, start + column]) for column in columns]
+            text_ids = completion_token_ids(self._completion_text(sample), tokenizer)
+            mappings.append(align_text_tokens_to_columns(text_ids, batch_ids, columns))
+        return mappings
+
+    def _record_alignment_metrics(self, mappings: list[dict[int, int]]) -> None:
+        """把「文本 token → 批列」的对齐情况落账（**开关关着也记**：修的是 ±1 落点）。
+
+        - ``graspo/advantage_alignment_lead``：对齐的**领先量** = 各对上 token 的
+          ``文本下标 − 批列号`` 的**中位数**。= 0 表示文本与批同起点；**= 4 就是 2026-12-23
+          那个前缀偏移的签名**（文本多了 4 个不进 mask 的前缀 token）。
+          ⚠ 用中位数而不是"第一个对上的下标"：前缀里的 token（换行）可能在正文里也出现，
+          那一个 token 会被对到后面去 ⇒ 取最小值会给出假的领先量。
+        - ``graspo/advantage_alignment_matched_tokens``：每行对上的 token 数（少了就是有 token
+          没落点 —— 该看是不是前缀/suffix 变多）。
+        """
+        if not mappings:
+            return
+        mode = "train" if self.model.training else "eval"
+        metrics = self._metrics[mode]
+        leads = [
+            float(median(index - column for index, column in mapping.items()))
+            for mapping in mappings
+            if mapping
+        ]
+        matched = [float(len(mapping)) for mapping in mappings]
+        metrics["graspo/advantage_alignment_lead"].append(
+            float(sum(leads) / len(leads)) if leads else -1.0
+        )
+        metrics["graspo/advantage_alignment_matched_tokens"].append(
+            float(sum(matched) / len(matched)) if matched else 0.0
+        )
+
     def _graspo_answer_positions(
         self,
         chunk: list[Any],
         keys: list[str],
         trainable: dict[str, list[float]],
-        mask: Any,
+        mappings: list[dict[int, int]],
     ) -> list[list[Any]]:
-        """本 chunk 每行的**答案位置列下标**（完成区帧）——取 π 的定标点。
+        """本 chunk 每行的**答案位置**（文本下标 + 对齐后的批列）——取 π 的定标点。
 
         「答案位置」的口径与链接在算法层（``ripple.per_prompt_norm.answer_positions``）；
-        token 序 → 张量列的映射照抄 ``_overwrite_advantages`` 里写 ``a_t`` 的那一套
-        （``mask[row].nonzero()``）⛔ 不另立。
+        文本下标 → 批列用**与写 a_t 同一套**对齐映射（``_graspo_text_to_columns``）⛔ 不另立。
         """
 
         tokenizer = self._resolve_tokenizer()
@@ -908,7 +999,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                     tokenizer=tokenizer,
                     format_type=_format_type(sample),
                     truncated_by_max=bool(getattr(sample, "is_truncated", False)),
-                    columns=mask[row].nonzero(as_tuple=True)[0].tolist(),
+                    text_to_column=mappings[row],
                 )
             )
         return positions_per_row
