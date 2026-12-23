@@ -52,6 +52,8 @@ from graspo.ripple.per_prompt_norm import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "DIAGNOSTIC_KEYS",
+    "NO_ANSWER_POSITION",
     "AnswerPosition",
     "attach_row_answer_positions",
     "prompt_unit_norm_row_weights",
@@ -68,6 +70,9 @@ ANSWER_POSITIONS_ATTR = "graspo_answer_positions"
 class AnswerPosition(NamedTuple):
     """一行的**一个**答案位置（取 π 的定标点）。
 
+    - ``label_index``：**文本侧**下标（``completion_token_labels`` 的第几个 token）。
+      与 ``column`` 一起把「文本下标 ↔ 批列」两个数分开摆出来 —— 2026-12-23 N2c 就是靠它
+      发现两者差 4 个 token（非思考前缀被算进文本、但不进 ``completion_mask``）。
     - ``column``：完成区帧的**张量列**（completion token 序 → 列的映射照抄
       ``trainer._overwrite_advantages`` 写 ``a_t`` 的那一套 ``mask[row].nonzero()``）。
     - ``advantage``：该位置的 **a_t（标注侧的 ±1）**。⛔ 不从张量里读：张量里的 a_t 是
@@ -79,6 +84,7 @@ class AnswerPosition(NamedTuple):
       （< 1 就是「我在张量里选中的位置不是文本里那个答案 token」）。
     """
 
+    label_index: int
     column: int
     advantage: float
     expected_token_id: int
@@ -116,6 +122,7 @@ def row_answer_positions(
             continue
         positions.append(
             AnswerPosition(
+                label_index=int(index),
                 column=int(columns[index]),
                 advantage=float(advantages[index]) if index < len(advantages) else 0.0,
                 expected_token_id=(int(token_ids[index]) if index < len(token_ids) else -1),
@@ -139,6 +146,39 @@ def attach_row_answer_positions(
 #: 一次性诊断（每个进程只打一条 `logger.warning`）。真机 stdout 只显示 warning 及以上
 #: （`logger.info` 在跑次里 grep 不到，2026-12-23 实测），所以逐位置诊断必须走这里。
 _DIAGNOSIS_LOGGED = False
+
+#: `stats` 里**逐位置诊断**的键（★ 单一真相源：返回方与消费方都遍历它）。
+#: 为什么必须收成一处（2026-12-23 审查 B1）：早退分支曾经只返回定标的 4 个键，而消费方
+#: 读 9 个新键 ⇒ `KeyError('answer_pi_y_mean')`。空完成窗 / 没写出字段的 micro-batch 会
+#: 走那条路 ⇒ 训练直接崩。两处共用同一份键表，这类漏键就不可能再发生。
+DIAGNOSTIC_KEYS: tuple[str, ...] = (
+    "answer_pi_y_mean",
+    "answer_argmax_hit_rate",
+    "answer_position_norm_mean",
+    "answer_adv_abs_mean",
+    "answer_token_match_rate",
+    "logits_rows",
+    "logits_offset",
+    "completion_window",
+    "sequence_length",
+)
+
+#: 逐位置诊断的**哨兵**：本 micro-batch 一个答案位置都没有（空完成窗 / 没写出字段 / 整组
+#: 被门控）⇒ 没测到，给 -1。⛔ 不能用 0.0：那会与「真取了位置、读数恰好是 0」混起来
+#: （`answer_position_norm_mean` 可以是 0 附近 —— 那恰恰是"位置取错"的现场特征）。
+NO_ANSWER_POSITION = -1.0
+
+
+def _no_answer_position_stats() -> dict[str, float]:
+    """一个答案位置都没有时的读数：定标读数给「不重排」的中性值，逐位置诊断给哨兵。"""
+    stats = {
+        "groups": 0.0,
+        "zero_norm_groups": 0.0,
+        "grad_norm_mean": 0.0,
+        "weight_max_over_min": 1.0,
+    }
+    stats.update({key: NO_ANSWER_POSITION for key in DIAGNOSTIC_KEYS})
+    return stats
 
 
 def _describe_position(tokenizer: Any, row_ids: Any, seq_pos: int, width: int = 12) -> str:
@@ -182,7 +222,12 @@ def prompt_unit_norm_row_weights(
       ``pi_y`` ≈1.0 / ``position_norm`` ≈0：**选中的位置是"必然后续" token，位置取错了**。
     - ``answer_token_match_rate`` < 1：**文本侧 token ≠ 批里那个位置的 token**
       （重新分词错位）；= 1 则位置来源没问题。
-    - ``answer_adv_abs_mean`` 必须 = 1.0（a_t 是 ±1）；≈0 说明 a_t 取错。
+    - ``answer_adv_abs_mean``：**不是**「必须 = 1.0」—— 被逐位置门控掉的字段，它的答案位置
+      `a_t` **合法为 0**（P5：组内都写对的字段整字段置 0），所以现场读到 0.6–0.7 是正常的
+      混合（有的字段进梯度、有的被门控）；**整批系统性 0** 才说明 a_t 取错
+      （那时 `|G|` 也会是 0，看 `zero_norm_groups` 就知道）。
+    - 哨兵 ``-1``：本 micro-batch 一个答案位置都没有（空完成窗 / 没写出字段 / 整组被门控）
+      ⇒ ⛔ 没测到，不是 0。
     """
     if padding_free:
         raise AlignmentError(
@@ -214,8 +259,17 @@ def prompt_unit_norm_row_weights(
     if keep > seq_len:
         raise AlignmentError(f"logits_to_keep={keep} > 序列长度 {seq_len}（帧不自洽）。")
 
+    if not any(len(row_positions) for row_positions in positions):
+        # 一个答案位置都没有（空完成窗 / 没写出任何字段 / 整组被门控掉）⇒ **不重排**：
+        # 权重恒 1（= 与关着一样），⛔ 连那次 π 前向都不跑。诊断给哨兵 -1（不是 0，见常量）。
+        return (
+            torch.ones(rows, dtype=torch.float32, device=input_ids.device),
+            _no_answer_position_stats(),
+        )
+
     # ── 取 π：答案位置的行 → logits 行 ────────────────────────────────────────
     row_index: list[int] = []
+    label_indices: list[int] = []
     logit_index: list[int] = []
     token_ids: list[int] = []
     expected_ids: list[int] = []
@@ -240,6 +294,7 @@ def prompt_unit_norm_row_weights(
             for position in row_positions:
                 col = position.column
                 row_index.append(row)
+                label_indices.append(int(position.label_index))
                 logit_index.append(offset + col)
                 seq_pos = seq_len - keep + col
                 seq_positions.append(seq_pos)
@@ -249,17 +304,6 @@ def prompt_unit_norm_row_weights(
                 expected_ids.append(int(position.expected_token_id))
                 # a_t 用**标注侧**的值（见 AnswerPosition）：列错位时它才是这一题的真 a_t。
                 adv_values.append(float(position.advantage))
-        if not row_index:
-            # 这一批一个答案位置都没有（全被门控/丢弃）⇒ 所有权重恒 1（= 不重排）。
-            return (
-                torch.ones(rows, dtype=torch.float32, device=input_ids.device),
-                {
-                    "groups": 0.0,
-                    "zero_norm_groups": 0.0,
-                    "grad_norm_mean": 0.0,
-                    "weight_max_over_min": 1.0,
-                },
-            )
         row_t = torch.tensor(row_index, dtype=torch.long, device=logits.device)
         logit_t = torch.tensor(logit_index, dtype=torch.long, device=logits.device)
         # π = softmax(logits / temperature)：上游在同一条 logps 路径上先
@@ -325,12 +369,22 @@ def prompt_unit_norm_row_weights(
         "completion_window": float(keep),
         "sequence_length": float(seq_len),
     }
+    # 键表自检（fail-loud）：正常路径返回的键**必须**覆盖消费方要读的那份表。
+    # ⛔ 不允许"某个分支少返回几个键"——2026-12-23 审查 B1 就是这样崩的训练。
+    missing = [key for key in DIAGNOSTIC_KEYS if key not in stats]
+    if missing:
+        raise AlignmentError(
+            f"每题梯度单位范数的读数缺键 {missing}（消费方按 DIAGNOSTIC_KEYS 遍历）⇒ "
+            "任一条返回路径都必须给全套键（没测到的用哨兵 "
+            f"{NO_ANSWER_POSITION}）。"
+        )
     _log_position_diagnosis(
         tokenizer=tokenizer,
         input_ids=input_ids,
         stats=stats,
         seq_positions=seq_positions,
         row_index=row_index,
+        label_indices=label_indices,
         token_ids=token_ids,
         expected_ids=expected_ids,
         adv_values=adv_values,
@@ -348,6 +402,7 @@ def _log_position_diagnosis(
     stats: dict[str, float],
     seq_positions: Sequence[int],
     row_index: Sequence[int],
+    label_indices: Sequence[int],
     token_ids: Sequence[int],
     expected_ids: Sequence[int],
     adv_values: Sequence[float],
@@ -364,10 +419,12 @@ def _log_position_diagnosis(
         return
     _DIAGNOSIS_LOGGED = True
     try:
+        window_start = int(stats["sequence_length"] - stats["completion_window"])
         lines = [
             "[per-prompt-norm diag] "
             f"logits_rows={stats['logits_rows']:.0f} offset={stats['logits_offset']:.0f} "
             f"completion_window={stats['completion_window']:.0f} "
+            f"window_start={stats['sequence_length'] - stats['completion_window']:.0f} "
             f"sequence_length={stats['sequence_length']:.0f} groups={stats['groups']:.0f} "
             f"|G|={stats['grad_norm_mean']:.3e} "
             f"pi_y={stats['answer_pi_y_mean']:.3f} "
@@ -389,7 +446,8 @@ def _log_position_diagnosis(
                 except Exception:  # noqa: BLE001 诊断绝不抛
                     pass
             lines.append(
-                f"  pos{i}: row={row} seq_pos={seq_pos} keep_window_col={seq_pos} "
+                f"  pos{i}: row={row} 文本下标={label_indices[i]} 批列={seq_pos - window_start} "
+                f"seq_pos={seq_pos} "
                 f"y={token_ids[i]} {piece!r} "
                 f"{'==' if token_ids[i] == expected_ids[i] else '!='} 文本侧={expected_ids[i]} "
                 f"a_t={adv_values[i]:+.1f} pi_y={pi_y[i]:.3e} "

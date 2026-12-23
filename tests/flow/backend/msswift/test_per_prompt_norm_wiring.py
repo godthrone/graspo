@@ -27,6 +27,7 @@ torch = pytest.importorskip("torch")
 from graspo.flow.adapter.contract import AlignmentError  # noqa: E402
 from graspo.flow.backend.msswift import trainer as trainer_module  # noqa: E402
 from graspo.flow.backend.msswift.per_prompt_norm import (  # noqa: E402
+    ANSWER_POSITIONS_ATTR,
     ROW_GROUP_KEYS_ATTR,
     AnswerPosition,
     attach_row_answer_positions,
@@ -155,8 +156,10 @@ class _FakeModel:
 
 
 def _pos(column: int, advantage: float = 1.0, expected: int = 0) -> AnswerPosition:
-    """一个答案位置：张量列 / 标注侧 a_t / 文本侧期望 token id。"""
-    return AnswerPosition(column=column, advantage=advantage, expected_token_id=expected)
+    """一个答案位置：文本下标（与列同值）/ 张量列 / 标注侧 a_t / 文本侧期望 token id。"""
+    return AnswerPosition(
+        label_index=column, column=column, advantage=advantage, expected_token_id=expected
+    )
 
 
 def _grpo_batch(*, mask, advantages, logits_to_keep, keys=None, positions=None):
@@ -554,3 +557,64 @@ def test_advantage_comes_from_the_label_side_and_token_mismatch_is_reported():
     assert metrics["graspo/per_prompt_answer_token_match_rate"] == [0.0], (
         "批里的 token(0) 与文本侧期望(999) 不一致 ⇒ 匹配率必须报 0（真机上 <1 就是位置错位）"
     )
+
+
+# ── 10/11. 早退分支（2026-12-23 审查 B1）与「标注侧 a_t == 张量侧 a_t」（W2）────────
+def test_no_answer_position_branch_does_not_raise_and_uses_a_sentinel():
+    """★ 审查 B1：某 micro-batch 一个答案位置都没有（空完成窗 / 没写出字段 / 整组被门控）。
+
+    那时**没有**逐位置读数 —— 必须给**哨兵 -1**（⛔ 不是 0：0 会与「有位置且读数就是 0」
+    混起来，而 `‖e_y-π‖≈0` 恰恰是"位置取错"的现场特征）。权重必须恒 1（= 不重排）。
+    """
+    from graspo.flow.backend.msswift.per_prompt_norm import DIAGNOSTIC_KEYS, NO_ANSWER_POSITION
+
+    mask = torch.ones(2, 3)
+    batch = _grpo_batch(
+        mask=mask,
+        advantages=torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+        logits_to_keep=3,
+        keys=["prompt-a", "prompt-b"],
+        positions=[[], []],  # ← 一个答案位置都没有
+    )
+    model = _FakeModel(_logits(rows=2, frame_rows=4))
+    stub = _loss_stub(config=_config(enabled=True), logps=torch.zeros(2, 3), model=model)
+    loss, _ = trainer_module.GraspoMsSwiftGRPOTrainer._compute_loss_and_metrics(
+        stub, model, _inputs(rows=2, seq_len=5, written=[0, 0]), batch
+    )
+    # 不抛错（修前这里 KeyError('answer_pi_y_mean')）
+    assert float(loss) == pytest.approx(-1.0), "没有答案位置 ⇒ 权重恒 1 ⇒ loss 与 HEAD 相同"
+    assert model.calls == 0, "没有答案位置 ⇒ 连那次 π 前向都不跑"
+    metrics = stub._metrics["train"]
+    for name in DIAGNOSTIC_KEYS:
+        assert metrics[f"graspo/per_prompt_{name}"] == [NO_ANSWER_POSITION], (
+            f"graspo/per_prompt_{name} 必须是哨兵 {NO_ANSWER_POSITION}（没测到 ≠ 0）"
+        )
+    assert metrics["graspo/per_prompt_norm_groups"] == [0.0]
+    assert metrics["graspo/per_prompt_weight_max_over_min"] == [1.0]
+
+
+def test_the_two_a_t_sides_agree_when_the_columns_are_aligned():
+    """★ W2：`a_t` 改从**标注侧**带出之后，必须与 loss 真乘的那份（张量表）对得上。
+
+    走的正是训练那条链：``_compute_graspo_token_advantages`` 算 ±1 →
+    ``_overwrite_advantages`` 把 ``per_token[i]`` 写到 ``mask[row].nonzero()[i]`` 并挂
+    ``AnswerPosition``。**两边同源**：标注侧 ``advantage`` 必须逐位等于
+    ``grpo_batch.advantages[row, column]``。任一边单独改口径 ⇒ 本条变红。
+    """
+    samples = _group("prompt_0", offset=0)  # 8 条同题：4 对 4 错（有 ±1 也有被门控的 0）
+    tokens = max(len(GOOD_JSON), len(BAD_JSON))
+    batch = _run_chain(_chain_stub(num_generations=8), samples, _chain_batch(8, tokens))
+
+    positions = getattr(batch, ANSWER_POSITIONS_ATTR)
+    checked = 0
+    for row, row_positions in enumerate(positions):
+        for position in row_positions:
+            assert float(batch.advantages[row, position.column]) == pytest.approx(
+                position.advantage
+            ), (
+                f"第 {row} 行第 {position.column} 列：张量侧 a_t="
+                f"{float(batch.advantages[row, position.column])} vs 标注侧 "
+                f"{position.advantage} ⇒ 两边口径分叉"
+            )
+            checked += 1
+    assert checked >= 8, f"这一批应当至少 8 个答案位置（实测 {checked}）"

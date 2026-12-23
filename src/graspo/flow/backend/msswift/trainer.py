@@ -72,6 +72,7 @@ from graspo.flow.adapter.contract import (
 )
 from graspo.flow.backend.msswift.alignment import keyed_rows_from_table
 from graspo.flow.backend.msswift.per_prompt_norm import (
+    DIAGNOSTIC_KEYS,
     attach_row_answer_positions,
     prompt_unit_norm_row_weights,
     row_answer_positions,
@@ -927,19 +928,11 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         metrics["graspo/per_prompt_norm_zero_norm_groups"].append(stats["zero_norm_groups"])
         metrics["graspo/per_prompt_grad_norm_mean"].append(stats["grad_norm_mean"])
         metrics["graspo/per_prompt_weight_max_over_min"].append(stats["weight_max_over_min"])
-        # ★ 逐位置诊断（2026-12-23 第二次真机排查）：`|G_RL|` 掉到 8.5e-07 时靠这 9 个数判。
+        # ★ 逐位置诊断（2026-12-23 第二次真机排查）：`|G_RL|` 掉到 8.5e-07 时靠这些数判。
         #   读法写在 `msswift/per_prompt_norm.py::prompt_unit_norm_row_weights` 的 docstring。
-        for name in (
-            "answer_pi_y_mean",
-            "answer_argmax_hit_rate",
-            "answer_position_norm_mean",
-            "answer_adv_abs_mean",
-            "answer_token_match_rate",
-            "logits_rows",
-            "logits_offset",
-            "completion_window",
-            "sequence_length",
-        ):
+        #   ★ 键表**遍历设施层导出的那一份**（`DIAGNOSTIC_KEYS`）—— 两处各写一遍就会像
+        #   2026-12-23 审查 B1 那样：早退分支只返回 4 个键，这里读 9 个 ⇒ KeyError 崩训练。
+        for name in DIAGNOSTIC_KEYS:
             metrics[f"graspo/per_prompt_{name}"].append(stats[name])
         logger.info(
             "graspo per-prompt unit norm: groups=%s zero_norm_groups=%s |G_RL|_mean=%.6f "
