@@ -28,9 +28,10 @@ from graspo.flow.adapter.contract import AlignmentError  # noqa: E402
 from graspo.flow.backend.msswift import trainer as trainer_module  # noqa: E402
 from graspo.flow.backend.msswift.per_prompt_norm import (  # noqa: E402
     ROW_GROUP_KEYS_ATTR,
-    attach_row_answer_columns,
+    AnswerPosition,
+    attach_row_answer_positions,
     prompt_unit_norm_row_weights,
-    row_answer_columns,
+    row_answer_positions,
 )
 from graspo.ripple.algorithm_core import GraspoAlgorithmCore  # noqa: E402
 from graspo.ripple.annotation.labeler import AnnotationInput, annotate  # noqa: E402
@@ -102,13 +103,13 @@ def _annotation(completion: str):
 
 
 # ── 1. 答案位置的列下标 ────────────────────────────────────────────────────────
-def test_row_answer_columns_are_the_first_scoring_token_of_each_field():
+def test_row_answer_positions_are_the_first_scoring_token_of_each_field():
     completion = GOOD
     columns = list(range(len(completion)))
     filled = [0.0] * len(completion)
     filled[TOOL_COLUMN] = 1.0
     filled[VALUE_COLUMN] = 1.0
-    assert row_answer_columns(
+    positions = row_answer_positions(
         completion_text=completion,
         annotation=_annotation(completion),
         advantages=filled,
@@ -116,13 +117,17 @@ def test_row_answer_columns_are_the_first_scoring_token_of_each_field():
         format_type="tool_call",
         truncated_by_max=False,
         columns=columns,
-    ) == [TOOL_COLUMN, VALUE_COLUMN, ANGLE_COLUMN]
+    )
+    assert [item.column for item in positions] == [TOOL_COLUMN, VALUE_COLUMN, ANGLE_COLUMN]
+    # a_t 从**标注侧**带出来；文本侧期望 token id 也带出来（设施层拿它比对批里的 token）
+    assert [item.advantage for item in positions] == [1.0, 1.0, 0.0]
+    assert all(item.expected_token_id >= 0 for item in positions)
 
 
-def test_row_answer_columns_survive_a_fully_gated_row():
+def test_row_answer_positions_survive_a_fully_gated_row():
     """整行 a_t 全 0（位置被门控掉）⇒ 仍是这两个字段的首 token（贡献 0，⛔ 不跳过这题）。"""
     completion = GOOD
-    assert row_answer_columns(
+    positions = row_answer_positions(
         completion_text=completion,
         annotation=_annotation(completion),
         advantages=[0.0] * len(completion),
@@ -130,7 +135,9 @@ def test_row_answer_columns_survive_a_fully_gated_row():
         format_type="tool_call",
         truncated_by_max=False,
         columns=list(range(len(completion))),
-    ) == [TOOL_COLUMN, VALUE_COLUMN, ANGLE_COLUMN]
+    )
+    assert [item.column for item in positions] == [TOOL_COLUMN, VALUE_COLUMN, ANGLE_COLUMN]
+    assert [item.advantage for item in positions] == [0.0, 0.0, 0.0]
 
 
 # ── 2/3. loss 上的落点 ────────────────────────────────────────────────────────
@@ -147,7 +154,12 @@ class _FakeModel:
         return SimpleNamespace(logits=self._logits)
 
 
-def _grpo_batch(*, mask, advantages, logits_to_keep, keys=None, columns=None):
+def _pos(column: int, advantage: float = 1.0, expected: int = 0) -> AnswerPosition:
+    """一个答案位置：张量列 / 标注侧 a_t / 文本侧期望 token id。"""
+    return AnswerPosition(column=column, advantage=advantage, expected_token_id=expected)
+
+
+def _grpo_batch(*, mask, advantages, logits_to_keep, keys=None, positions=None):
     """``keys`` = **题级（组实例）键**，逐行一个（同一题的 8 行同值）。"""
 
     batch = SimpleNamespace(
@@ -157,7 +169,7 @@ def _grpo_batch(*, mask, advantages, logits_to_keep, keys=None, columns=None):
         logits_to_keep=logits_to_keep,
     )
     if keys is not None:
-        attach_row_answer_columns(batch, keys, columns)
+        attach_row_answer_positions(batch, keys, positions)
     return batch
 
 
@@ -172,6 +184,7 @@ def _loss_stub(*, config, logps, model, padding_free=False):
         _metrics={"train": defaultdict(list), "eval": defaultdict(list)},
         model=model,
         template=SimpleNamespace(padding_free=padding_free),
+        _resolve_tokenizer=lambda: _FakeTokenizer(),
         _get_per_token_logps_and_entropies=(lambda m, mi, gb, compute_entropy=False: (logps, None)),
         _record_ratio_metrics=lambda *args, **kwargs: None,
     )
@@ -224,7 +237,7 @@ def test_switch_on_scales_the_prompt_group_and_leaves_the_advantages_alone():
         advantages=advantages,
         logits_to_keep=3,
         keys=["prompt-a", "prompt-b"],
-        columns=[[0], [0]],
+        positions=[[_pos(0, advantage=1.0)], [_pos(0, advantage=0.0)]],
     )
     model = _FakeModel(_logits(rows=2, frame_rows=4))
     stub = _loss_stub(config=_config(enabled=True), logps=torch.zeros(2, 3), model=model)
@@ -266,7 +279,7 @@ def test_padding_free_is_refused():
         advantages=torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
         logits_to_keep=3,
         keys=["prompt-a", "prompt-b"],
-        columns=[[0], [0]],
+        positions=[[_pos(0)], [_pos(0)]],
     )
     model = _FakeModel(_logits(rows=2, frame_rows=4))
     stub = _loss_stub(
@@ -286,7 +299,7 @@ def test_an_unknown_logits_frame_is_refused():
         advantages=torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
         logits_to_keep=3,
         keys=["prompt-a", "prompt-b"],
-        columns=[[0], [0]],
+        positions=[[_pos(0)], [_pos(0)]],
     )
     model = _FakeModel(_logits(rows=2, frame_rows=2))
     stub = _loss_stub(config=_config(enabled=True), logps=torch.zeros(2, 3), model=model)
@@ -379,7 +392,7 @@ def _chain_stub(*, num_generations: int, enabled: bool = True) -> SimpleNamespac
         "_ensure_annotations",
         "_graspo_classify_groups",
         "_graspo_row_group_keys",
-        "_graspo_answer_columns",
+        "_graspo_answer_positions",
         "_record_per_prompt_norm_metrics",
     ):
         method = getattr(trainer_module.GraspoMsSwiftGRPOTrainer, name)
@@ -466,3 +479,78 @@ def test_bucket_count_matches_the_group_count_of_the_rollout_groups():
         f"{stub._metrics['train']['graspo/per_prompt_norm_groups']} vs groups_seen={groups_seen}"
     )
     assert len(set(getattr(batch, ROW_GROUP_KEYS_ATTR))) == 2, "16 行 = 2 个题级桶"
+
+
+# ── 8/9. π 与 y_t 必须取自**同一个位置**；a_t 来自标注侧 ────────────────────────
+def test_logits_row_and_token_come_from_the_same_position():
+    """★ 2026-12-23 第二次真机排查：``|G_RL|`` 掉到 8.5e-07（离线 ≈5.1）。
+
+    构造：完成区第 2 列写出的 token 是 7，**且**第 2 列的 π 几乎全压在 7 上
+    （其余列压在 9 上）⇒ 取对了位置则 ``‖e_y − π‖ ≈ 0``；只要行↔列错开一位
+    （``offset`` / ``token_ids`` 任一处不同源），``‖e_y − π‖`` 立刻变成 ≈√2。
+    所以这条断言是「π 与 y_t 同源」的探针（改 offset ⇒ 红）。
+    """
+    mask = torch.ones(2, 3)
+    batch = _grpo_batch(
+        mask=mask,
+        advantages=torch.zeros(2, 3),
+        logits_to_keep=3,
+        keys=["prompt-a", "prompt-b"],
+        positions=[[_pos(2, advantage=1.0, expected=7)], [_pos(2, advantage=1.0, expected=7)]],
+    )
+    logits = torch.zeros(2, 4, 1000)
+    logits[:, 2, 7] = 30.0  # 第 2 列：π 压在 7 上（= 批里那一列写出的 token）
+    logits[:, 0, 9] = 30.0
+    logits[:, 1, 9] = 30.0
+    logits[:, 3, 9] = 30.0
+    model = _FakeModel(logits)
+    stub = _loss_stub(config=_config(enabled=True), logps=torch.zeros(2, 3), model=model)
+    trainer_module.GraspoMsSwiftGRPOTrainer._compute_loss_and_metrics(
+        stub, model, _inputs(rows=2, seq_len=5, written=[7, 7]), batch
+    )
+    metrics = stub._metrics["train"]
+    assert metrics["graspo/per_prompt_answer_argmax_hit_rate"] == [1.0]
+    assert metrics["graspo/per_prompt_answer_token_match_rate"] == [1.0]
+    assert metrics["graspo/per_prompt_answer_pi_y_mean"][0] == pytest.approx(1.0, abs=1e-6)
+    assert metrics["graspo/per_prompt_answer_position_norm_mean"][0] < 1e-3, (
+        "π 与 y_t 必须取自同一列；错位时 ‖e_y−π‖ ≈ √2（这里是 "
+        f"{metrics['graspo/per_prompt_answer_position_norm_mean'][0]}）"
+    )
+    # 帧数值也落账（现场没有它们就只能靠猜）
+    assert metrics["graspo/per_prompt_logits_rows"] == [4.0]
+    assert metrics["graspo/per_prompt_logits_offset"] == [0.0]
+    assert metrics["graspo/per_prompt_completion_window"] == [3.0]
+    assert metrics["graspo/per_prompt_sequence_length"] == [5.0]
+
+
+def test_advantage_comes_from_the_label_side_and_token_mismatch_is_reported():
+    """a_t 用**标注侧**的值（张量里是 0 也不影响）；批里的 token 与文本侧不一致要报出来。"""
+    mask = torch.ones(2, 3)
+    batch = _grpo_batch(
+        mask=mask,
+        advantages=torch.zeros(2, 3),  # 张量侧 a_t 全 0（假装 ±1 被写到了别处）
+        logits_to_keep=3,
+        keys=["prompt-a", "prompt-b"],
+        positions=[
+            [_pos(0, advantage=1.0, expected=999)],
+            [_pos(0, advantage=0.0, expected=999)],
+        ],
+    )
+    model = _FakeModel(torch.zeros(2, 4, 1000))  # π 均匀 ⇒ ‖e_y−π‖ ≈ 1
+    stub = _loss_stub(config=_config(enabled=True), logps=torch.zeros(2, 3), model=model)
+    trainer_module.GraspoMsSwiftGRPOTrainer._compute_loss_and_metrics(
+        stub, model, _inputs(rows=2, seq_len=5, written=[0, 0]), batch
+    )
+    metrics = stub._metrics["train"]
+    # 两个答案位置的 |a_t| = |1.0| 与 |0.0| ⇒ 均值 0.5（取自张量会是 0.0）
+    assert metrics["graspo/per_prompt_answer_adv_abs_mean"] == [pytest.approx(0.5)], (
+        "a_t 必须来自标注侧（张量侧写的是 0）；取自张量这批会被算成 0"
+    )
+    # 题 A：均匀 π + a=+1 ⇒ |G| = ‖e_y − π‖ ≈ 1；题 B：a_t=0 ⇒ |G|=0 ⇒ 两桶均值 ≈ 0.5
+    assert metrics["graspo/per_prompt_grad_norm_mean"][0] == pytest.approx(0.5, abs=1e-2), (
+        "|G_RL| 必须用标注侧的 ±1 算（取自张量会是 0 ⇒ 这里的均值会是 0）"
+    )
+    assert metrics["graspo/per_prompt_norm_zero_norm_groups"] == [1.0], "题 B 的 |G|=0 ⇒ 计数 1"
+    assert metrics["graspo/per_prompt_answer_token_match_rate"] == [0.0], (
+        "批里的 token(0) 与文本侧期望(999) 不一致 ⇒ 匹配率必须报 0（真机上 <1 就是位置错位）"
+    )

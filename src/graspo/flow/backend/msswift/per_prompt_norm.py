@@ -34,8 +34,9 @@ logits_to_keep``，``utils.py:1933-1936``）。``padding_free`` 一开，帧会�
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import torch
 
@@ -43,24 +44,47 @@ from graspo.flow.adapter.contract import AlignmentError
 from graspo.ripple.per_prompt_norm import (
     answer_gradient_norm,
     answer_positions,
+    completion_token_ids,
     completion_token_labels,
     prompt_unit_norm_weight,
 )
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
-    "attach_row_answer_columns",
+    "AnswerPosition",
+    "attach_row_answer_positions",
     "prompt_unit_norm_row_weights",
-    "row_answer_columns",
+    "row_answer_positions",
 ]
 
 #: 挂在 ``grpo_batch`` 上的两个字段名（单一出处：读与写都用这两个常量，⛔ 不各写一遍字符串）。
 #: ``ROW_GROUP_KEYS`` 装的是**题级（组实例）键**，⛔ 不是逐条 completion 的 ``request_id``
 #: （用后者会把同一题的 8 行拆成 8 个桶，2026-12-23 真机实测过）。
 ROW_GROUP_KEYS_ATTR = "graspo_row_group_keys"
-ANSWER_COLUMNS_ATTR = "graspo_answer_columns"
+ANSWER_POSITIONS_ATTR = "graspo_answer_positions"
 
 
-def row_answer_columns(
+class AnswerPosition(NamedTuple):
+    """一行的**一个**答案位置（取 π 的定标点）。
+
+    - ``column``：完成区帧的**张量列**（completion token 序 → 列的映射照抄
+      ``trainer._overwrite_advantages`` 写 ``a_t`` 的那一套 ``mask[row].nonzero()``）。
+    - ``advantage``：该位置的 **a_t（标注侧的 ±1）**。⛔ 不从张量里读：张量里的 a_t 是
+      按同一套列映射写进去的，两者一致时相同；不一致时（列错位）**标注侧的值才是这一题的
+      真 a_t**。2026-12-23 第二次真机排查把它显式带出来，就是为了不让权重跟着错位走。
+    - ``expected_token_id``：**文本侧**这个位置应该是什么 token（``char_to_token_labels``
+      是重新分词文本，与批里的生成 token 序不保证逐位相同）。设施层拿它与批里
+      ``input_ids`` 的实际 token 比对 ⇒ 指标 ``graspo/per_prompt_answer_token_match_rate``
+      （< 1 就是「我在张量里选中的位置不是文本里那个答案 token」）。
+    """
+
+    column: int
+    advantage: float
+    expected_token_id: int
+
+
+def row_answer_positions(
     *,
     completion_text: str,
     annotation: Any,
@@ -69,8 +93,8 @@ def row_answer_columns(
     format_type: str,
     truncated_by_max: bool,
     columns: Sequence[int],
-) -> list[int]:
-    """一行的**答案位置列下标**（完成区帧的张量列）。
+) -> list[AnswerPosition]:
+    """一行的**答案位置**（列下标 + a_t + 文本侧期望 token id）。
 
     为什么要 ``columns``：completion token 序 → 张量列的映射在
     ``trainer._overwrite_advantages`` 里已经定了（``mask[row].nonzero()``，那里也是
@@ -84,18 +108,50 @@ def row_answer_columns(
         truncated_by_max=truncated_by_max,
     )
     indices = answer_positions(labels, advantages)
-    # ``i < len(columns)``：该行完成区比 token 列表短时（不该发生）不越界取值，宁少不崩。
-    return [int(columns[i]) for i in indices if i < len(columns)]
+    token_ids = completion_token_ids(completion_text, tokenizer)
+    positions: list[AnswerPosition] = []
+    for index in indices:
+        # ``i < len(columns)``：该行完成区比 token 列表短时（不该发生）不越界取值，宁少不崩。
+        if index >= len(columns):
+            continue
+        positions.append(
+            AnswerPosition(
+                column=int(columns[index]),
+                advantage=float(advantages[index]) if index < len(advantages) else 0.0,
+                expected_token_id=(int(token_ids[index]) if index < len(token_ids) else -1),
+            )
+        )
+    return positions
 
 
-def attach_row_answer_columns(
+def attach_row_answer_positions(
     grpo_batch: Any,
     group_keys: Sequence[str],
-    columns_per_row: Sequence[Sequence[int]],
+    positions_per_row: Sequence[Sequence[AnswerPosition]],
 ) -> None:
-    """把「行 → 题（``group_keys[row]``，**题级**键）+ 答案位置列」挂到 ``grpo_batch``（就地）。"""
+    """把「行 → 题（``group_keys[row]``，**题级**键）+ 答案位置」挂到 ``grpo_batch``（就地）。"""
     grpo_batch.__setattr__(ROW_GROUP_KEYS_ATTR, list(group_keys))
-    grpo_batch.__setattr__(ANSWER_COLUMNS_ATTR, [list(cols) for cols in columns_per_row])
+    grpo_batch.__setattr__(
+        ANSWER_POSITIONS_ATTR, [list(positions) for positions in positions_per_row]
+    )
+
+
+#: 一次性诊断（每个进程只打一条 `logger.warning`）。真机 stdout 只显示 warning 及以上
+#: （`logger.info` 在跑次里 grep 不到，2026-12-23 实测），所以逐位置诊断必须走这里。
+_DIAGNOSIS_LOGGED = False
+
+
+def _describe_position(tokenizer: Any, row_ids: Any, seq_pos: int, width: int = 12) -> str:
+    """把选中位置前后各几个 token 解码出来（`⟦…⟧` 里是被选中的那个 token）。"""
+    if tokenizer is None:
+        return "<no tokenizer>"
+    try:
+        before = tokenizer.decode(row_ids[max(0, seq_pos - width) : seq_pos])
+        piece = tokenizer.decode(row_ids[seq_pos : seq_pos + 1])
+        after = tokenizer.decode(row_ids[seq_pos + 1 : seq_pos + 1 + width // 3])
+        return f"{before}⟦{piece}⟧{after}"
+    except Exception as exc:  # noqa: BLE001 诊断绝不影响训练
+        return f"<decode failed: {exc!r}>"
 
 
 def prompt_unit_norm_row_weights(
@@ -105,6 +161,7 @@ def prompt_unit_norm_row_weights(
     *,
     temperature: float = 1.0,
     padding_free: bool = False,
+    tokenizer: Any = None,
 ) -> tuple[torch.Tensor, dict[str, float]]:
     """这一 micro-batch 的**逐行**权重：``w_row = 1 / |G_RL,题|``（题级标量）。
 
@@ -113,8 +170,19 @@ def prompt_unit_norm_row_weights(
         - ``row_weights``：``(B,)`` float32，与 ``grpo_batch.advantages`` 的行对齐；
           没有答案位置的题（或答案位置全被门控掉的题）是 ``1.0``（见算法层的
           ``prompt_unit_norm_weight``）。
-        - ``stats``：四个读数（``groups`` / ``zero_norm_groups`` / ``grad_norm_mean`` /
-          ``weight_max_over_min``），供训练指标落账 —— 没有它们，"开关到底动没动"只能靠读代码。
+        - ``stats``：定标读数（``groups`` / ``zero_norm_groups`` / ``grad_norm_mean`` /
+          ``weight_max_over_min``）+ **逐位置诊断**（2026-12-23 第二次真机排查加）：
+          ``answer_pi_y_mean`` / ``answer_argmax_hit_rate`` / ``answer_position_norm_mean`` /
+          ``answer_adv_abs_mean`` / ``answer_token_match_rate`` / ``logits_rows`` /
+          ``logits_offset`` / ``completion_window`` / ``sequence_length``。
+
+    **诊断怎么读**（`|G_RL|` 掉到 8.5e-07 时逐个对）：
+    - ``answer_pi_y_mean`` ≈0.4–0.6、``answer_argmax_hit_rate`` ≈0.5、
+      ``answer_position_norm_mean`` ≈1.28：位置对（离线 100 题的口径）。
+      ``pi_y`` ≈1.0 / ``position_norm`` ≈0：**选中的位置是"必然后续" token，位置取错了**。
+    - ``answer_token_match_rate`` < 1：**文本侧 token ≠ 批里那个位置的 token**
+      （重新分词错位）；= 1 则位置来源没问题。
+    - ``answer_adv_abs_mean`` 必须 = 1.0（a_t 是 ±1）；≈0 说明 a_t 取错。
     """
     if padding_free:
         raise AlignmentError(
@@ -124,27 +192,24 @@ def prompt_unit_norm_row_weights(
             "或关掉这个开关。"
         )
     keys = getattr(grpo_batch, ROW_GROUP_KEYS_ATTR, None)
-    columns = getattr(grpo_batch, ANSWER_COLUMNS_ATTR, None)
-    if keys is None or columns is None:
+    positions = getattr(grpo_batch, ANSWER_POSITIONS_ATTR, None)
+    if keys is None or positions is None:
         raise AlignmentError(
             "training.per_prompt_unit_norm 开着，但本 micro-batch 的 grpo_batch 上没有 "
-            f"{ROW_GROUP_KEYS_ATTR}/{ANSWER_COLUMNS_ATTR}（挂载点在 _overwrite_advantages）。"
+            f"{ROW_GROUP_KEYS_ATTR}/{ANSWER_POSITIONS_ATTR}（挂载点在 _overwrite_advantages）。"
             "缺映射时**不**退化成权重恒 1：那会让「开关开着」与「开关关着」的读数不可分。"
         )
     input_ids = model_inputs["input_ids"]
-    advantages = getattr(grpo_batch, "advantages", None)
     keep = getattr(grpo_batch, "logits_to_keep", None)
-    if advantages is None or not isinstance(keep, int):
+    if not isinstance(keep, int):
         raise AlignmentError(
-            "training.per_prompt_unit_norm 需要 grpo_batch.advantages 与整型 "
-            f"logits_to_keep，得到 advantages={type(advantages).__name__}, "
-            f"logits_to_keep={keep!r}。"
+            f"training.per_prompt_unit_norm 需要整型 logits_to_keep，得到 logits_to_keep={keep!r}。"
         )
     rows = int(input_ids.shape[0])
     seq_len = int(input_ids.shape[-1])
-    if len(keys) != rows or len(columns) != rows:
+    if len(keys) != rows or len(positions) != rows:
         raise AlignmentError(
-            f"行数失配：keys={len(keys)} / columns={len(columns)} vs input_ids 行数 {rows}。"
+            f"行数失配：keys={len(keys)} / positions={len(positions)} vs input_ids 行数 {rows}。"
         )
     if keep > seq_len:
         raise AlignmentError(f"logits_to_keep={keep} > 序列长度 {seq_len}（帧不自洽）。")
@@ -153,7 +218,9 @@ def prompt_unit_norm_row_weights(
     row_index: list[int] = []
     logit_index: list[int] = []
     token_ids: list[int] = []
+    expected_ids: list[int] = []
     adv_values: list[float] = []
+    seq_positions: list[int] = []
     with torch.no_grad():
         logits = model(**model_inputs).logits
         frame_rows = int(logits.shape[1])
@@ -169,13 +236,19 @@ def prompt_unit_norm_row_weights(
                 f"logits 行数 {frame_rows} 既不是 logits_to_keep+1={keep + 1} 也不是 "
                 f"序列长度 {seq_len}：帧不认识，⛔ 不猜。"
             )
-        for row, cols in enumerate(columns):
-            for col in cols:
+        for row, row_positions in enumerate(positions):
+            for position in row_positions:
+                col = position.column
                 row_index.append(row)
                 logit_index.append(offset + col)
+                seq_pos = seq_len - keep + col
+                seq_positions.append(seq_pos)
                 # 这一列**写出来的** token（= y_t）：完成区第 col 列 ↔ 序列第 seq_len-keep+col 列。
-                token_ids.append(int(input_ids[row, seq_len - keep + col]))
-                adv_values.append(float(advantages[row, col]))
+                # ⚠ 它必须与 π 取自**同一个位置**（下面 `logits[row_t, logit_t]` 用的同一组列）。
+                token_ids.append(int(input_ids[row, seq_pos]))
+                expected_ids.append(int(position.expected_token_id))
+                # a_t 用**标注侧**的值（见 AnswerPosition）：列错位时它才是这一题的真 a_t。
+                adv_values.append(float(position.advantage))
         if not row_index:
             # 这一批一个答案位置都没有（全被门控/丢弃）⇒ 所有权重恒 1（= 不重排）。
             return (
@@ -196,6 +269,20 @@ def prompt_unit_norm_row_weights(
 
     adv_t = torch.tensor(adv_values, dtype=torch.float32, device=probs.device)
     tok_t = torch.tensor(token_ids, dtype=torch.long, device=probs.device)
+
+    # ── 逐位置诊断（2026-12-23 第二次真机排查）────────────────────────────────
+    #   目的只有一个：一眼看出「我在张量里选中的那个位置，是不是文本里的答案首 token」。
+    #   ⛔ 只读、`no_grad`、不进任何数学；`|G_RL|` 还是下面 `answer_gradient_norm` 算的那一个。
+    with torch.no_grad():
+        pi_y = probs.gather(-1, tok_t.reshape(-1, 1)).squeeze(-1)
+        argmax_ids = probs.argmax(dim=-1)
+        argmax_hit = (argmax_ids == tok_t).to(torch.float32)
+        one_hot = torch.nn.functional.one_hot(tok_t.clamp(min=0), int(probs.shape[-1])).to(
+            probs.dtype
+        )
+        position_norm = (one_hot - probs).norm(dim=-1)
+        expected_t = torch.tensor(expected_ids, dtype=torch.long, device=probs.device)
+        token_match = (tok_t == expected_t).to(torch.float32)
 
     # ── 逐题定标：w = 1/|G_RL,题| ─────────────────────────────────────────────
     # 桶键 = **题级（组实例）键**（见 ROW_GROUP_KEYS_ATTR 的说明）：同一题的 8 行必须落在
@@ -227,5 +314,88 @@ def prompt_unit_norm_row_weights(
         "zero_norm_groups": float(zero_norm_groups),
         "grad_norm_mean": float(sum(norms) / len(norms)) if norms else 0.0,
         "weight_max_over_min": (float(max(weight_values) / smallest) if smallest > 0.0 else 1.0),
+        # ── 逐位置诊断（见函数 docstring 的「诊断怎么读」）────────────────────
+        "answer_pi_y_mean": float(pi_y.mean()),
+        "answer_argmax_hit_rate": float(argmax_hit.mean()),
+        "answer_position_norm_mean": float(position_norm.mean()),
+        "answer_adv_abs_mean": float(adv_t.abs().mean()),
+        "answer_token_match_rate": float(token_match.mean()),
+        "logits_rows": float(frame_rows),
+        "logits_offset": float(offset),
+        "completion_window": float(keep),
+        "sequence_length": float(seq_len),
     }
+    _log_position_diagnosis(
+        tokenizer=tokenizer,
+        input_ids=input_ids,
+        stats=stats,
+        seq_positions=seq_positions,
+        row_index=row_index,
+        token_ids=token_ids,
+        expected_ids=expected_ids,
+        adv_values=adv_values,
+        pi_y=pi_y.tolist(),
+        argmax_ids=argmax_ids.tolist(),
+        position_norm=position_norm.tolist(),
+    )
     return row_weights, stats
+
+
+def _log_position_diagnosis(
+    *,
+    tokenizer: Any,
+    input_ids: Any,
+    stats: dict[str, float],
+    seq_positions: Sequence[int],
+    row_index: Sequence[int],
+    token_ids: Sequence[int],
+    expected_ids: Sequence[int],
+    adv_values: Sequence[float],
+    pi_y: Sequence[float],
+    argmax_ids: Sequence[int],
+    position_norm: Sequence[float],
+) -> None:
+    """一次性 `logger.warning` 打出逐位置诊断（含解码后的上下文窗口）。
+
+    ⛔ 每个进程只打一条；`try/except` 包住 —— 诊断绝不因为解码失败影响训练。
+    """
+    global _DIAGNOSIS_LOGGED
+    if _DIAGNOSIS_LOGGED:
+        return
+    _DIAGNOSIS_LOGGED = True
+    try:
+        lines = [
+            "[per-prompt-norm diag] "
+            f"logits_rows={stats['logits_rows']:.0f} offset={stats['logits_offset']:.0f} "
+            f"completion_window={stats['completion_window']:.0f} "
+            f"sequence_length={stats['sequence_length']:.0f} groups={stats['groups']:.0f} "
+            f"|G|={stats['grad_norm_mean']:.3e} "
+            f"pi_y={stats['answer_pi_y_mean']:.3f} "
+            f"argmax_hit={stats['answer_argmax_hit_rate']:.2f} "
+            f"|e_y-pi|={stats['answer_position_norm_mean']:.3e} "
+            f"|a_t|={stats['answer_adv_abs_mean']:.3f} "
+            f"token_match={stats['answer_token_match_rate']:.2f}"
+        ]
+        for i in range(min(4, len(seq_positions))):
+            row = row_index[i]
+            seq_pos = seq_positions[i]
+            context = _describe_position(tokenizer, input_ids[row], seq_pos)
+            piece = "?"
+            argmax_piece = "?"
+            if tokenizer is not None:
+                try:
+                    piece = tokenizer.decode([token_ids[i]])
+                    argmax_piece = tokenizer.decode([argmax_ids[i]])
+                except Exception:  # noqa: BLE001 诊断绝不抛
+                    pass
+            lines.append(
+                f"  pos{i}: row={row} seq_pos={seq_pos} keep_window_col={seq_pos} "
+                f"y={token_ids[i]} {piece!r} "
+                f"{'==' if token_ids[i] == expected_ids[i] else '!='} 文本侧={expected_ids[i]} "
+                f"a_t={adv_values[i]:+.1f} pi_y={pi_y[i]:.3e} "
+                f"argmax={argmax_ids[i]} {argmax_piece!r} |e_y-pi|={position_norm[i]:.3e} "
+                f"ctx={context!r}"
+            )
+        logger.warning("\n".join(lines))
+    except Exception as exc:  # noqa: BLE001 诊断绝不影响训练
+        logger.warning("[per-prompt-norm diag] failed: %r", exc)

@@ -45,6 +45,7 @@ from graspo.ripple.annotation.tokenize import TokenLabel, char_to_token_labels
 __all__ = [
     "answer_gradient_norm",
     "answer_positions",
+    "completion_token_ids",
     "completion_token_labels",
     "prompt_unit_norm_weight",
 ]
@@ -73,6 +74,25 @@ def completion_token_labels(
         completion_text, annotation.tags, format_type, truncated_by_max=truncated_by_max
     )
     return char_to_token_labels(completion_text, tags, annotation.fields, tokenizer)
+
+
+def completion_token_ids(completion_text: str, tokenizer: Any) -> list[int]:
+    """completion 文本的 token id 列表，**下标与 :func:`completion_token_labels` 的 label
+    下标同序**（跳过的特殊 token 不占位，判据与 ``char_to_token_labels`` 逐字相同）。
+
+    **为什么需要它**：2026-12-23 第二次真机排查 —— ``|G_RL|`` 掉到 8.5e-07（离线 ≈5.1）。
+    只有两种可能：①「答案位置被取错」（π_y ≈ 1 = 该位置是必然后续 token）；② a_t 太小。
+    要区分 ①，得知道**我在张量里选中的那个 token，是不是文本里那个答案 token**
+    （``char_to_token_labels`` 是**重新分词**文本，标签序与批里的生成 token 序不保证逐位相同）
+    ⇒ 这里给出文本侧的 id，交给设施层与批里的 token 逐个比对（指标
+    ``graspo/per_prompt_answer_token_match_rate``）。
+    """
+    encoding = tokenizer(completion_text, return_offsets_mapping=True)
+    ids = encoding.get("input_ids")
+    offsets = encoding.get("offset_mapping")
+    if offsets is None:  # pragma: no cover - 防御（与 char_to_token_labels 同一条断言）
+        raise ValueError("tokenizer must return offset_mapping (return_offsets_mapping=True)")
+    return [int(token) for token, (start, end) in zip(ids, offsets, strict=True) if end > start]
 
 
 def answer_positions(

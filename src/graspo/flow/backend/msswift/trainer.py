@@ -72,9 +72,9 @@ from graspo.flow.adapter.contract import (
 )
 from graspo.flow.backend.msswift.alignment import keyed_rows_from_table
 from graspo.flow.backend.msswift.per_prompt_norm import (
-    attach_row_answer_columns,
+    attach_row_answer_positions,
     prompt_unit_norm_row_weights,
-    row_answer_columns,
+    row_answer_positions,
 )
 from graspo.flow.backend.msswift.retry import plan_resample
 from graspo.ripple.annotation.char_tag import CharTag
@@ -299,6 +299,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                 grpo_batch,
                 temperature=float(self._graspo_config.training.temperature),
                 padding_free=bool(getattr(getattr(self, "template", None), "padding_free", False)),
+                tokenizer=self._resolve_tokenizer(),
             )
             self._record_per_prompt_norm_metrics(norm_stats)
 
@@ -820,10 +821,10 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             #   ⚠ 只在 `controlled` 时挂：没有组可判时（缺标注/缺 tokenizer）这一步的 loss
             #     本来就被显式置 0，不该在这里多抛一个"缺标注"的错（P0 的退路要保持可用）。
             if _per_prompt_unit_norm_enabled(self) and controlled:
-                attach_row_answer_columns(
+                attach_row_answer_positions(
                     grpo_batch,
                     self._graspo_row_group_keys(keys),
-                    self._graspo_answer_columns(chunk, keys, trainable, mask),
+                    self._graspo_answer_positions(chunk, keys, trainable, mask),
                 )
         if not controlled:
             # 没有任何组可判：优势已清零，loss 由 `_compute_loss_and_metrics` 显式置 0。
@@ -870,13 +871,13 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             )
         return group_keys
 
-    def _graspo_answer_columns(
+    def _graspo_answer_positions(
         self,
         chunk: list[Any],
         keys: list[str],
         trainable: dict[str, list[float]],
         mask: Any,
-    ) -> list[list[int]]:
+    ) -> list[list[Any]]:
         """本 chunk 每行的**答案位置列下标**（完成区帧）——取 π 的定标点。
 
         「答案位置」的口径与链接在算法层（``ripple.per_prompt_norm.answer_positions``）；
@@ -890,7 +891,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                 "training.per_prompt_unit_norm 需要 tokenizer 取答案位置，但 trainer 上没有"
                 "（⛔ 不静默退化成权重恒 1）。"
             )
-        columns_per_row: list[list[int]] = []
+        positions_per_row: list[list[Any]] = []
         for row, (sample, key) in enumerate(zip(chunk, keys, strict=True)):
             annotation = self._graspo_annotations.get(key)
             if annotation is None:
@@ -898,8 +899,8 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                     f"training.per_prompt_unit_norm 需要字符级标注取答案位置，但 {key!r} 没有"
                     "（⛔ 不静默退化成权重恒 1）。"
                 )
-            columns_per_row.append(
-                row_answer_columns(
+            positions_per_row.append(
+                row_answer_positions(
                     completion_text=self._completion_text(sample),
                     annotation=annotation,
                     advantages=trainable.get(key) or [],
@@ -909,7 +910,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                     columns=mask[row].nonzero(as_tuple=True)[0].tolist(),
                 )
             )
-        return columns_per_row
+        return positions_per_row
 
     def _record_per_prompt_norm_metrics(self, stats: dict[str, float]) -> None:
         """落四个读数：没有它们，「开关到底动没动」只能靠读代码（E3 的教训）。
@@ -926,6 +927,20 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         metrics["graspo/per_prompt_norm_zero_norm_groups"].append(stats["zero_norm_groups"])
         metrics["graspo/per_prompt_grad_norm_mean"].append(stats["grad_norm_mean"])
         metrics["graspo/per_prompt_weight_max_over_min"].append(stats["weight_max_over_min"])
+        # ★ 逐位置诊断（2026-12-23 第二次真机排查）：`|G_RL|` 掉到 8.5e-07 时靠这 9 个数判。
+        #   读法写在 `msswift/per_prompt_norm.py::prompt_unit_norm_row_weights` 的 docstring。
+        for name in (
+            "answer_pi_y_mean",
+            "answer_argmax_hit_rate",
+            "answer_position_norm_mean",
+            "answer_adv_abs_mean",
+            "answer_token_match_rate",
+            "logits_rows",
+            "logits_offset",
+            "completion_window",
+            "sequence_length",
+        ):
+            metrics[f"graspo/per_prompt_{name}"].append(stats[name])
         logger.info(
             "graspo per-prompt unit norm: groups=%s zero_norm_groups=%s |G_RL|_mean=%.6f "
             "w_max/w_min=%.6f",
