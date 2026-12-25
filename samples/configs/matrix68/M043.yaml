@@ -18,7 +18,7 @@ training:
   learning_rate: 2.0e-05
   gradient_accumulation_micro_batches: 1
   save_checkpoint_every_epoch: false
-  save_steps: 101
+  save_steps: 17
 launch:
   nproc_per_node: 4   # ★ 由 cards=4 推导（§12 同源：卡数与进程数不得各改一半）
 lora:
@@ -29,7 +29,7 @@ lora:
 msswift:
   nproc_per_node: 4
   nnodes: 1
-  per_device_train_batch_size: 1
+  per_device_train_batch_size: 8
   sequence_parallel_size: 1
   use_vllm: false
 gpu_monitor:

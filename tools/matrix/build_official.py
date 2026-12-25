@@ -259,6 +259,11 @@ HUMAN_VIEW_META_KEYS = (
 TOOLCHAIN_ONLY_ROW_KEYS = (
     "final_formats", "family", "family_min_cards", "cards_pending",
     "live_evidence", "caliber_change",
+    # ★ 2026-12-25（WP-AE）：OPD 走**外部教师服务**的三档（27B OPD）逐档参数 ——
+    #   `gen_configs.py` 直接消费（`teacher_server_of` / `gkd_logits_topk`），渲染层无引用。
+    #   病史：这两个键 2026-10-24 进了数据件、**没进本允许清单**（`enumerate_matrix.PUBLISH_ROW_KEYS`
+    #   也漏了 ⇒ V16 恒红、枚举脚本拒绝写盘）⇒ 两处同批补登，两边口径重新对齐。
+    "distill_teacher_server", "distill_gkd_logits_topk",
 )
 
 #: ①**允许清单**（行级）：= 矩阵表渲染列 + 逐档结论块 + 机读列定义（`gen_configs.py` 的消费者）。

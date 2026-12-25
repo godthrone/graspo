@@ -18,7 +18,7 @@ training:
   learning_rate: 5.0e-06
   gradient_accumulation_micro_batches: 1
   save_checkpoint_every_epoch: false
-  save_steps: 201
+  save_steps: 97
 launch:
   nproc_per_node: 4   # ★ 由 cards=4 推导（§12 同源：卡数与进程数不得各改一半）
 reward:
@@ -32,7 +32,7 @@ native:
   tp_size: 1
   dp_size: 1
   pp_size: 4
-  micro_batch_size: 1
+  micro_batch_size: 8
   allow_unverified_pp_rollout: true
 gpu_monitor:
   output_dir: /out/gpu

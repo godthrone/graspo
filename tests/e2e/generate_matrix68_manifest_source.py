@@ -50,6 +50,16 @@ from pathlib import Path
 FAIL = 1
 
 ROOT = Path(__file__).resolve().parents[2]
+# ★ 步数派生口径的**常量唯一真相源** = `tools/matrix/enumerate_matrix.py`
+#   （`PER_DEVICE_BATCH_SIZE` / `GRADIENT_ACCUMULATION` / `ROLLOUT_GROUP_SIZE` /
+#    `ROLLOUT_QUEUE_BATCH_SIZE`）。本文件 ⛔ 不重算步数（只校验数据件 ↔ yaml 同源，A7），
+#    只把算式写成一句人能读的话 ⇒ 常量也必须取那一份，⛔ 不在这里抄数值。
+sys.path.insert(0, str(ROOT / "tools" / "matrix"))
+import enumerate_matrix as _EM  # noqa: E402
+
+#: 每卡批大小在 yaml 里的落点（两个后端各一处，值同源）。
+BATCH_SIZE_KEY = {"ms-swift": ("msswift", "per_device_train_batch_size"),
+                  "native": ("native", "micro_batch_size")}
 
 #: 卡池（远端机：GPU 0–7 先到先得、不预留、单作业不限卡数）。**卡号集合**是环境/裁决事实，
 #: 不是档位常量；档位数一律从数据件现读。
@@ -196,6 +206,25 @@ def candidate_cards(index: int, cards: int) -> list[int]:
     return [GPU_POOL[(start + k) % len(GPU_POOL)] for k in range(cards)]
 
 
+def per_epoch_formula_text(algo: str, backend: str, cards: int, dp: int,
+                           subset_size: int, pdb: int) -> str:
+    """「每 epoch 步数」的**算式**（与 `enumerate_matrix.per_epoch_steps_of` 同口径的四条路）。
+
+    ⛔ 本函数不产出步数值（那是数据件的 `per_epoch_steps`，A7 只看同源）；它只把算式
+    写成一句人能读的话——随训练方法 × 后端而变，⛔ 不写死某一档的式子。
+    """
+    if algo == "GRASPO":
+        if backend == "native":
+            return (f"⌊训练样本数({subset_size}) ÷ rollout 队列批"
+                    f"({_EM.ROLLOUT_QUEUE_BATCH_SIZE})⌋")
+        return (f"⌈训练样本数({subset_size}) × rollout 组({_EM.ROLLOUT_GROUP_SIZE}) ÷ "
+                f"(总卡数({cards}) × 每卡批大小({pdb}))⌉")
+    if backend == "native":
+        return (f"⌊(训练样本数({subset_size}) ÷ DP({dp})) ÷ (每卡批大小({pdb}) × "
+                f"梯度累积({_EM.GRADIENT_ACCUMULATION}))⌋")
+    return f"⌈训练样本数({subset_size}) ÷ (总卡数({cards}) × 每卡批大小({pdb}))⌉"
+
+
 def build_tier(index: int, row: dict, *, cfg_dir: Path, subset_root: Path,
                th: dict, gate_default: int) -> dict:
     tier = str(row["tier"])
@@ -274,6 +303,11 @@ def build_tier(index: int, row: dict, *, cfg_dir: Path, subset_root: Path,
     require(nproc == cards,
             f"{tier}: yaml nproc_per_node={nproc} ≠ cards={cards}（§12：卡数与进程数不得各改一半）",
             errs_tier)
+    # 每卡批大小：直接取**在盘 yaml** 里那一处（两后端各一对键，值同源）⇒ 算式文字用它，
+    # ⛔ 不写死 8（改口径只改数据/统一口径，本文件的文字自动跟着变）。
+    _sec, _key = BATCH_SIZE_KEY[backend]
+    pdb = as_int((cfg.get(_sec) or {}).get(_key), f"{_sec}.{_key}", tier)
+    require(pdb >= 1, f"{tier}: yaml {_sec}.{_key}={pdb} 必须 ≥ 1", errs_tier)
     # ★ 并行维度只对 **native** 要求在 yaml 里落 tp/pp/dp；ms-swift 的并行由
     #   `msswift.nproc_per_node`（+ FSDP2 分片）承载，其 tp/pp 恒 1、dp 恒 == 卡数
     #   （数据件该行 `parallel_scheme` 自述"tp/pp 语义由 FSDP2 分片承载（Megatron 未接线）"）。
@@ -379,12 +413,14 @@ def build_tier(index: int, row: dict, *, cfg_dir: Path, subset_root: Path,
     tier_doc["planned_steps"] = planned_steps
     tier_doc["step_formula"] = (
         f"总训练步数 = max_epochs(yaml, {max_epochs}) × 每 epoch 步数(数据件, {per_epoch_steps}) "
-        f"= {derived_steps}；每 epoch 步数 = ⌈训练样本数({subset_size}) ÷ 总卡数({cards})⌉ "
+        f"= {derived_steps}；每 epoch 步数 = "
+        f"{per_epoch_formula_text(algo, backend, cards, dp, subset_size, pdb)} "
         f"= {per_epoch_steps}（★ 两处独立派生，A7 当场断言相等）"
     )
     tier_doc["key_semantics"] = collections.OrderedDict((
         ("expected_optimizer_steps", "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数"),
-        ("expected_optimizer_steps_per_epoch", "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉"),
+        ("expected_optimizer_steps_per_epoch",
+         "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）"),
         ("planned_steps", "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）"),
         ("checkpoint_save_steps", "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）"),
         ("gpus", "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"),

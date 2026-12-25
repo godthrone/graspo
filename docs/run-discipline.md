@@ -691,10 +691,12 @@ loss 读数由 `scripts/make_result_json.py` 从 `trainer_state.json` 的 `log_h
 
   | 件 | 路径 | 冻结事实 |
   |---|---|---|
-  | 人读基准件 | `docs/GRASPO训练框架功能测试报告.html` | `sha256 = b8ed080dd80edd04…`（`BASELINE_HTML_SHA256`）· **77,079 B**（`BASELINE_HTML_BYTES`）· 权限 **444**（`FROZEN_MODE`） |
+  | 人读基准件 | `docs/GRASPO训练框架功能测试报告.html` | `sha256 = 4a4d3e53076e9950…`（`BASELINE_HTML_SHA256`）· **77,195 B**（`BASELINE_HTML_BYTES`）· 权限 **444**（`FROZEN_MODE`） |
   | 机读基准数据件 | `docs/capability-matrix.data.json` | 权限 **444**（内容随生成链变，不冻结 sha） |
 
   冻结日 `FROZEN_DATE = 2026-10-25`，依据摘要 `FROZEN_AUTHORITY`（= 上面三条原话）同在上述模块里。
+  ★ 上表的 sha / 字节数 已在 2026-12-25 按获准解冻重算（见 §22.4）；它以 `paths.py` 的常量为准，
+    本表只是指针。
 - ⛔ **无主席许可，不得修改基准件**。指针：`python3 tools/matrix/paths.py --verify-frozen`
   （sha + 字节 + 权限 **三断言**；任一不符 ⇒ rc=1）。
 - **写保护断言**（`paths.assert_not_baseline_write()`，**唯一实现**）：
@@ -744,6 +746,23 @@ loss 读数由 `scripts/make_result_json.py` 从 `trainer_state.json` 的 `log_h
 - **改报告的唯一通道**：`tools/matrix/template.html` + `docs/capability-matrix.data.json` +
   `render_matrix.py` 重渲染（**需主席批准**，`--allow-baseline-write` 才可写回基准件）。
   ⛔ 不许手改 HTML 正文、⛔ 不许在回填器里"顺带"改章节文字。
+
+### 22.4 解冻留痕（2026-12-25：每卡批大小 1 → 8）
+
+**依据（主席原话）**：2026-12-25「**报告里「每卡批大小」跟着改成 8，解冻**」。
+
+- **改了什么**：人读基准件第 3 章「后端独有参数」的两处取值
+  （`per_device_train_batch_size=1→8`、`micro_batch_size=1→8`）＋ **1 行注记**
+  （「每卡批大小于 2026-12-25 由 1 改为 8；已回填的结论为批大小 1 时的读数。」）。
+  ⛔ **其余一字未动**（判据 / 阈值 / 参数 / 已回填结论 / 三态计数 16 通过·30 不通过·22 待测试 全部原样）。
+- **怎么改的（不含手改）**：模板改 → 重渲染模板基线 → 同一处改基准件（`chmod u+w` → 改 → **`chmod 444` 复原**）
+  → 重渲染按轮副本 → `paths.py` 三锁重算。**②b 仍成立**：基准件 ↔ 模板基线之差仍恰为边界声明块
+  （1 hunk / 删除 0 行）—— 两边**同样改**才保得住这条性质。
+- **连带的步数重算**（同批，⛔ 不改判据）：每卡批大小 8 ⇒ 各档 `per_epoch_steps` / `derived_steps` /
+  `save_steps` 按**该档自身训练口径**重算（公式唯一落点 `tools/matrix/enumerate_matrix.py::per_epoch_steps_of`）。
+  数据件与副本数据件同批更新（**回填字段一字未动**），68 份配置里的 `save_steps` 与批大小行同批重生成。
+- **门禁未动**：`verify_dated.sh` 一字未改。⑤ 的「基准人读件被改（M）」在**改动还在工作树里**时会红，
+  这是它本来的语义（① 三锁认的是「改过的冻结件」，⑤ 管的是「工作树脏」）；提交后该 M 行消失即转绿。
 
 ## 23. 评测入口 = `<EVAL_DIR>/run-eval.sh`（唯一路径 + 失败语义，2026-10-25 补）
 

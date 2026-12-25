@@ -292,6 +292,8 @@ GREEN (HEAD  修复后)   exit=3  stderr: 整份 checkpoint 的 LoRA 张量 dtyp
    故不给结论。
 7. **`docs/GRASPO训练框架功能测试报告.html` 未改动**：sha256 `b8ed080d…`、77,079 字节，
    与冻结值一致（改动前后各验一次）。
+   ⚠ 上面这两个锁值已被 2026-12-25 的「每卡批大小 1 → 8」改动取代（报告现为 77,195 字节，
+   sha256 `4a4d3e53…`）；锁值以 `tools/matrix/paths.py` 里的常量为准。
 8. **影响面核查（两个导出 bug 是否波及已入表档）—— 可自证的三条判据**：
    1. 旧通道 `convert_native_rank_to_peft` 的**唯一可达路径**是
       `graspo eval export` → `convert_native_checkpoint_to_peft`（`src/graspo/eval/merged_export.py:974`、

@@ -471,11 +471,16 @@ def uniform_map(data):
 #:     「LoRA 恢复」行）。此前本回落表是 `128 / 256`（比文档大 4 倍），影响 52 档 LoRA。
 #:     ⚠ 三处历史数字互不相同 —— 旧世代在盘配置 `samples/configs/matrix54-v2/T028.yaml` 是 `r=8/alpha=16`，
 #:       本表曾是 `128/256`，文档是 `32/64` ⇒ **本批读数与旧世代读数不可比**（这本来就是重跑批）。
+#:     ★★ 2026-12-25（主席批准解冻）：**每卡批大小 1 → 8** —— 本键同时下发
+#:       `msswift.per_device_train_batch_size` 与 `native.micro_batch_size`（两个后端同源，
+#:       与人读件第 3 章「每卡批大小」两处逐字一致）。⛔ 其余参数一字未动；
+#:       步数派生量（`per_epoch_steps` / `derived_steps` / `save_steps`）的同批重算见
+#:       `enumerate_matrix.per_epoch_steps_of`。
 UNIFORM_FALLBACK = {
     "max_prompt_length": "8192",
     "torch_dtype": "bfloat16",
     "gradient_checkpointing": "true",
-    "micro_batch_size": "1",
+    "micro_batch_size": "8",
     "gradient_accumulation_micro_batches": "1",
     "save_checkpoint_every_epoch": "false",
     "lora_r": "32",

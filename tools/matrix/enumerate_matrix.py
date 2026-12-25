@@ -879,6 +879,55 @@ EPOCH_POLICY: dict[str, int] = {"CPT": 2, "SFT": 4, "GRASPO": 8, "OPD": 2}
 #: 每档训练子集条数（口径沿用 `tests/e2e/generate_matrix.py:504` `SUBSET_SIZE_BY_ALGORITHM`）。
 SUBSET_SIZE_BY_ALGO: dict[str, int] = {"CPT": 100, "SFT": 100, "GRASPO": 20, "OPD": 20}
 
+#: ── 每 epoch 优化步数（`rows[].per_epoch_steps` / `derived_steps` / `save_steps`）的推导常量 ──
+#: 每卡批大小：ms-swift 的 `per_device_train_batch_size` 与 native 的 `micro_batch_size`
+#: 取**同一个**统一口径值（`gen_configs.UNIFORM_FALLBACK["micro_batch_size"]`）。
+#: ★ 2026-12-25 起由 1 改为 8 ⇒ 步数派生量按下式重算（⛔ 其余参数一字未动）。
+PER_DEVICE_BATCH_SIZE = 8
+#: 梯度累积 micro-batch 数（`uniform.gradient_accumulation_micro_batches`）。
+GRADIENT_ACCUMULATION = 1
+#: GRASPO 的 rollout 组大小 G（`training.rollout_group_size` 默认值 8；配置件未覆盖）。
+ROLLOUT_GROUP_SIZE = 8
+#: GRASPO × native 的 replay buffer 阈值里「每个优化步消耗多少条题」
+#: （`training.rollout_queue_batch_size` 默认值 8；配置件未覆盖）。
+ROLLOUT_QUEUE_BATCH_SIZE = 8
+
+
+def per_epoch_steps_of(algo: str, backend: str, cards: int, dp: int, subset: int) -> int:
+    """每 epoch 的**优化步数** —— 按该档自身训练口径现算（⛔ 不跨档套用，⛔ 不写死档号）。
+
+    四条路径各自对应训练循环里真实的「一次 `optimizer.step()` 消耗多少条题」，依据：
+
+    · **SFT / CPT / OPD × ms-swift**：`per_device_train_batch_size` 每卡每步吃
+      `PER_DEVICE_BATCH_SIZE` 条，进程数 = `cards` ⇒ `ceil(subset / (cards × pdb))`。
+    · **GRASPO × ms-swift**：生成批 `generation_batch_size = pdb × world × steps_per_generation`，
+      其中 `steps_per_generation = G / gcd(pdb, G)`（`group_sharding.steps_per_generation_for`）⇒
+      每个优化步吃 `pdb × world` 条**样本**，每条题贡献 G 条样本 ⇒
+      `ceil(subset × G / (pdb × cards))`（实测对账：pdb=1、1 卡 ⇒ 100×8/1 = 800 步/epoch）。
+    · **SFT × native**：批大小 = `micro_batch_size × grad_accum`，每批一次 `optimizer.step()`
+      （`train_batch_sft` 内部只按 micro-batch 拆前向/反向做梯度累积，**不**增加步数），
+      数据按 `dp_size` 分片且丢弃残缺尾批（`sft_trainer` 的 drop-last + 跨 DP `all_reduce(MIN)`）
+      ⇒ `floor((subset // dp) / (pdb × ga))`。
+    · **GRASPO × native**：优化步由 replay buffer 阈值触发
+      （`optimize._ucd_threshold = rollout_queue_batch_size × (G // dp)`，每条题贡献 `G // dp`
+      条 rollout）⇒ 每个优化步消耗 `ROLLOUT_QUEUE_BATCH_SIZE` 条题，**与每卡批大小无关**
+      ⇒ `floor(subset / 8)`。
+
+    不足一整步的尾数一律 `max(1, …)`：⛔ 不产出「0 步/epoch」。
+    """
+    cards = max(1, int(cards))
+    dp = max(1, int(dp))
+    subset = int(subset)
+    pdb = PER_DEVICE_BATCH_SIZE
+    if algo == "GRASPO":
+        if backend == "native":
+            return max(1, subset // ROLLOUT_QUEUE_BATCH_SIZE)
+        return max(1, math.ceil(subset * ROLLOUT_GROUP_SIZE / (pdb * cards)))
+    if backend == "native":
+        return max(1, (subset // dp) // (pdb * GRADIENT_ACCUMULATION))
+    return max(1, math.ceil(subset / (cards * pdb)))
+
+
 #: 备注/开关里用到的固定事实。
 TEACHER_MODEL_PATH = "/models/Qwen3.8-27B"
 
@@ -982,11 +1031,11 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
     #     ⛔ 不留只写不读的死代码）。
     note = ""
 
-    # ── 步数推导（沿用旧口径：子集条数 ÷ 每 epoch 卡数 × epochs；本轮不跑批次） ──
+    # ── 步数推导（按该档自身训练口径现算；公式与依据见 `per_epoch_steps_of`） ──
     subset = SUBSET_SIZE_BY_ALGO[algo]
-    # GRASPO 的采样步数按 rollout 组计（`tests/e2e/generate_matrix.py:581` ROLLOUT_GROUP_SIZE=8），
-    # 本轮不重生成配置 ⇒ 只登记朴素推导值，并在 `steps_basis` 说明它待生成侧口径对齐。
-    per_epoch = max(1, math.ceil(subset / max(1, cards if not (mode == "全参" and backend == "native") else pp)))
+    # ★ 2026-12-25：每卡批大小 1 → 8（`PER_DEVICE_BATCH_SIZE`）⇒ 四条路径的每 epoch 步数按
+    #   「一次 optimizer.step() 消耗多少条题」重算（⛔ 不跨档套用同一个式子）。
+    per_epoch = per_epoch_steps_of(algo, backend, cards, dp, subset)
     epochs = EPOCH_POLICY[algo]
     derived = per_epoch * epochs
 
@@ -1026,7 +1075,15 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
         "max_epochs": epochs,
         "save_steps": derived + 1,
         "steps": f"{epochs} epoch × {per_epoch} 步/epoch = 推导 {derived} 步",
-        "steps_basis": "沿用旧生成规则的换算（子集条数 ÷ 卡数 × epochs）；GRASPO 的 rollout 组规模待生成侧统一",
+        "steps_basis": (
+            f"每 epoch 步数 = 该档自身训练口径下的 optimizer 步数（每卡批大小 {PER_DEVICE_BATCH_SIZE} · "
+            f"梯度累积 {GRADIENT_ACCUMULATION} · rollout 组 {ROLLOUT_GROUP_SIZE}）；"
+            "ms-swift SFT/CPT/OPD = ceil(子集 ÷ (卡数×每卡批大小))；"
+            "ms-swift GRASPO = ceil(子集×组 ÷ (每卡批大小×卡数))；"
+            "native SFT = floor((子集 ÷ DP) ÷ 批)；"
+            "native GRASPO = floor(子集 ÷ rollout 队列批)，与每卡批大小无关；"
+            "不足一整步的尾数按 1 步/epoch 计；总步数 = 每 epoch 步数 × 总训练轮数"
+        ),
         "switches": switches,
         "deepspeed": "—",                 # DeepSpeed 已禁用：任何档都不再以 DS 为配方
         "allow_unverified_pp_rollout": allow_pp_rollout,
@@ -1279,6 +1336,11 @@ PUBLISH_ROW_KEYS: frozenset[str] = frozenset({
     "not_failed_reason", "executability", "blocked_reason",
     "final_formats", "family", "family_min_cards", "cards_pending", "live_evidence",
     "caliber_change",
+    # ★ 2026-12-25（WP-AE）：OPD 走**外部教师服务**的三档（27B OPD）逐档参数 —— 行级覆盖教师来源，
+    #   由 `gen_configs.py` 直接消费（`teacher_server_of` / `gkd_logits_topk`）。
+    #   病史：这两个键在 2026-10-24 那次改动里进过数据件、**没进本契约表** ⇒ V16 从此恒红、
+    #   枚举脚本拒绝写盘（fail-closed）。补登后 V16 恢复为真正可执行的门。
+    "distill_teacher_server", "distill_gkd_logits_topk",
 })
 
 #: ★ 发布件 **meta 键契约**（V16 机核）：必须 ⊆ 本表；对齐 `build_official.HUMAN_VIEW_META_KEYS`。
@@ -1293,6 +1355,10 @@ PUBLISH_META_KEYS: frozenset[str] = frozenset({
 #:   只许「结论级计数」；排序键/原因码说明/证据索引/已知缺口/后端选择规则 ⛔ 一律在审计件。
 ENUMERATION_KEYS: frozenset[str] = frozenset({
     "criteria_version", "card_limit", "budget_gib", "counts", "script", "script_sha256", "audit_ref",
+    # ★ 2026-12-25（WP-AE）：`script_commit` / `note` 是 2026-10-28 加进发布件
+    #   `meta.enumeration` 的两条**结论级**说明（枚举脚本身份的两个提交不同，据实记录），
+    #   但当时没同步本契约表 ⇒ V16 恒红。补登（⛔ 不删那两条说明）。
+    "script_commit", "note",
 })
 ENUMERATION_COUNT_KEYS: frozenset[str] = frozenset({
     "raw_cube", "exceed_cards", "enumerated", "kept", "excluded", "kept_split", "tiers",

@@ -4,10 +4,10 @@
  "source": "docs/capability-matrix.data.json（唯一真相源：档号/算法/形态/卡数/并行/subset_size/步数三件/lr/四条判据与阈值）+ samples/configs/matrix68/*.yaml（现读 max_epochs/save_steps/模型与并行）+ subsets-v2/M###.jsonl（现读行数）",
  "generator": "tests/e2e/generate_matrix68_manifest_source.py",
  "input_fingerprints": {
-  "data_sha256": "9ac58fc1fa93102c56bdc10a0c28a6deeff16642273990c57040fae1afbd50a7",
+  "data_sha256": "8a6ce5adacad7fab6be73baa5f24d64596e79bd89e81b3897e85201e9cbd2a20",
   "data_path": "docs/capability-matrix.data.json",
   "config_dir": "samples/configs/matrix68",
-  "config_dir_fingerprint_sha256": "7bf12e74cb2b497003110ed7a7d1dcbe80177c4a235c5129a06ea8a8e59989c4",
+  "config_dir_fingerprint_sha256": "b6e474d2401caac34e4b9c222516565a2bf87a04a1052e2f8563e8a2086da35e",
   "subset_dir": "subsets-v2",
   "subset_dir_fingerprint_sha256": "8fab7dce377e49f6103845732b2a85d6ec9c4d044014cb8e8873afd10afc54e1"
  },
@@ -186,15 +186,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 401,
-   "expected_optimizer_steps": 400,
-   "expected_optimizer_steps_per_epoch": 100,
-   "expected_optimizer_steps_reachable": 400,
-   "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 100) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 53,
+   "expected_optimizer_steps": 52,
+   "expected_optimizer_steps_per_epoch": 13,
+   "expected_optimizer_steps_reachable": 52,
+   "planned_steps": 13,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 13) = 52；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -202,8 +202,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 400,
-    "basis": "reachable=400 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 52,
+    "basis": "reachable=52 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -227,7 +227,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -242,7 +242,7 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -290,15 +290,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 50) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 29,
+   "expected_optimizer_steps": 28,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 28,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -306,8 +306,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 28,
+    "basis": "reachable=28 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -331,7 +331,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -346,7 +346,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -396,15 +396,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 17,
+   "expected_optimizer_steps": 16,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 16,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -412,8 +412,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 16,
+    "basis": "reachable=16 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -437,7 +437,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -452,7 +452,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -500,15 +500,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 50) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -516,8 +516,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -542,7 +542,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -556,7 +556,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -604,15 +604,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 25,
+   "expected_optimizer_steps": 24,
+   "expected_optimizer_steps_per_epoch": 6,
+   "expected_optimizer_steps_reachable": 24,
+   "planned_steps": 6,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -620,8 +620,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 24,
+    "basis": "reachable=24 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -646,7 +646,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 2,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -660,7 +660,7 @@
     "tp_size": 1,
     "dp_size": 2,
     "pp_size": 2,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -708,15 +708,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -724,8 +724,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -750,7 +750,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -764,7 +764,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -810,15 +810,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 50) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -826,8 +826,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -853,7 +853,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -867,7 +867,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -916,15 +916,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 25,
+   "expected_optimizer_steps": 24,
+   "expected_optimizer_steps_per_epoch": 6,
+   "expected_optimizer_steps_reachable": 24,
+   "planned_steps": 6,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -932,8 +932,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 24,
+    "basis": "reachable=24 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -959,7 +959,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 2,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -973,7 +973,7 @@
     "tp_size": 2,
     "dp_size": 2,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -1022,15 +1022,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1038,8 +1038,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -1065,7 +1065,7 @@
       "tp_size": 2,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -1079,7 +1079,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -1128,15 +1128,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1144,8 +1144,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -1171,7 +1171,7 @@
       "tp_size": 4,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -1185,7 +1185,7 @@
     "tp_size": 4,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -1231,15 +1231,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 4,
-   "checkpoint_save_steps": 401,
-   "expected_optimizer_steps": 400,
-   "expected_optimizer_steps_per_epoch": 100,
-   "expected_optimizer_steps_reachable": 400,
-   "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 100) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1247,8 +1247,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 400,
-    "basis": "reachable=400 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -1274,7 +1274,7 @@
       "tp_size": 1,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -1282,7 +1282,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "offload_optimizer_state": true
    },
    "switches": "offload_optimizer_state=true",
@@ -1329,15 +1329,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 4,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 50) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 29,
+   "expected_optimizer_steps": 28,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 28,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1345,8 +1345,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 28,
+    "basis": "reachable=28 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -1370,7 +1370,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -1380,7 +1380,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -1431,15 +1431,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 17,
+   "expected_optimizer_steps": 16,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 16,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1447,8 +1447,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 16,
+    "basis": "reachable=16 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -1472,7 +1472,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -1482,7 +1482,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -1531,15 +1531,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 4,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 50) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1547,8 +1547,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -1573,7 +1573,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -1581,7 +1581,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -1629,15 +1629,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1645,8 +1645,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -1671,7 +1671,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -1679,7 +1679,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -1729,10 +1729,10 @@
    "expected_optimizer_steps_per_epoch": 100,
    "expected_optimizer_steps_reachable": 800,
    "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 100) = 800；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 100) = 800；每 epoch 步数 = ⌈训练样本数(100) × rollout 组(8) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1765,7 +1765,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -1780,7 +1780,7 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -1833,10 +1833,10 @@
    "expected_optimizer_steps_per_epoch": 50,
    "expected_optimizer_steps_reachable": 400,
    "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) × rollout 组(8) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1869,7 +1869,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -1884,7 +1884,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -1939,10 +1939,10 @@
    "expected_optimizer_steps_per_epoch": 25,
    "expected_optimizer_steps_reachable": 200,
    "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) × rollout 组(8) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -1975,7 +1975,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -1990,7 +1990,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -2038,15 +2038,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 401,
-   "expected_optimizer_steps": 400,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 400,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2054,8 +2054,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 400,
-    "basis": "reachable=400 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -2080,7 +2080,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -2094,7 +2094,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -2143,15 +2143,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2159,8 +2159,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -2185,7 +2185,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 2,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -2199,7 +2199,7 @@
     "tp_size": 1,
     "dp_size": 2,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -2248,15 +2248,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2264,8 +2264,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -2290,7 +2290,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -2304,7 +2304,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -2351,15 +2351,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 401,
-   "expected_optimizer_steps": 400,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 400,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2367,8 +2367,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 400,
-    "basis": "reachable=400 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -2394,7 +2394,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -2408,7 +2408,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -2457,15 +2457,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2473,8 +2473,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -2500,7 +2500,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 2,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -2514,7 +2514,7 @@
     "tp_size": 2,
     "dp_size": 2,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -2563,15 +2563,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2579,8 +2579,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -2606,7 +2606,7 @@
       "tp_size": 2,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -2620,7 +2620,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true,
     "sequence_parallel": true
    },
@@ -2670,15 +2670,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2686,8 +2686,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -2713,7 +2713,7 @@
       "tp_size": 4,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -2727,7 +2727,7 @@
     "tp_size": 4,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -2773,15 +2773,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 801,
-   "expected_optimizer_steps": 800,
-   "expected_optimizer_steps_per_epoch": 100,
-   "expected_optimizer_steps_reachable": 800,
-   "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 100) = 800；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2789,8 +2789,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 800,
-    "basis": "reachable=800 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -2816,7 +2816,7 @@
       "tp_size": 1,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -2824,7 +2824,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "offload_optimizer_state": true
    },
    "switches": "offload_optimizer_state=true",
@@ -2876,10 +2876,10 @@
    "expected_optimizer_steps_per_epoch": 50,
    "expected_optimizer_steps_reachable": 400,
    "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) × rollout 组(8) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -2912,7 +2912,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -2922,7 +2922,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -2978,10 +2978,10 @@
    "expected_optimizer_steps_per_epoch": 25,
    "expected_optimizer_steps_reachable": 200,
    "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) × rollout 组(8) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3014,7 +3014,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -3024,7 +3024,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -3073,15 +3073,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 401,
-   "expected_optimizer_steps": 400,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 400,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3089,8 +3089,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 400,
-    "basis": "reachable=400 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3115,7 +3115,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -3123,7 +3123,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -3172,15 +3172,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3188,8 +3188,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3214,7 +3214,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -3222,7 +3222,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -3268,15 +3268,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 100,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 100) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 27,
+   "expected_optimizer_steps": 26,
+   "expected_optimizer_steps_per_epoch": 13,
+   "expected_optimizer_steps_reachable": 26,
+   "planned_steps": 13,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3284,8 +3284,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 26,
+    "basis": "reachable=26 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3309,7 +3309,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3324,7 +3324,7 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -3372,15 +3372,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 50) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 15,
+   "expected_optimizer_steps": 14,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 14,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3388,8 +3388,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 14,
+    "basis": "reachable=14 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3413,7 +3413,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3428,7 +3428,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -3478,15 +3478,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 51,
-   "expected_optimizer_steps": 50,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 50,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 25) = 50；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 9,
+   "expected_optimizer_steps": 8,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 8,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3494,8 +3494,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 50,
-    "basis": "reachable=50 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 8,
+    "basis": "reachable=8 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3519,7 +3519,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3534,7 +3534,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -3582,15 +3582,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 50) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 15,
+   "expected_optimizer_steps": 14,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 14,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3598,8 +3598,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 14,
+    "basis": "reachable=14 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3623,7 +3623,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -3633,7 +3633,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -3684,15 +3684,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 51,
-   "expected_optimizer_steps": 50,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 50,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 25) = 50；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 9,
+   "expected_optimizer_steps": 8,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 8,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3700,8 +3700,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 50,
-    "basis": "reachable=50 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 8,
+    "basis": "reachable=8 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3725,7 +3725,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -3735,7 +3735,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -3783,15 +3783,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 2,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 100,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 100) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 27,
+   "expected_optimizer_steps": 26,
+   "expected_optimizer_steps_per_epoch": 13,
+   "expected_optimizer_steps_reachable": 26,
+   "planned_steps": 13,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3799,8 +3799,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 26,
+    "basis": "reachable=26 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3824,7 +3824,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3839,7 +3839,7 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -3887,15 +3887,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 2,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 50) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 15,
+   "expected_optimizer_steps": 14,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 14,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -3903,8 +3903,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 14,
+    "basis": "reachable=14 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -3928,7 +3928,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3943,7 +3943,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -3993,15 +3993,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 2,
-   "checkpoint_save_steps": 51,
-   "expected_optimizer_steps": 50,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 50,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 25) = 50；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 9,
+   "expected_optimizer_steps": 8,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 8,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4009,8 +4009,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 50,
-    "basis": "reachable=50 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 8,
+    "basis": "reachable=8 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4034,7 +4034,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -4049,7 +4049,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -4097,15 +4097,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 50) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 15,
+   "expected_optimizer_steps": 14,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 14,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4113,8 +4113,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 14,
+    "basis": "reachable=14 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4138,7 +4138,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -4148,7 +4148,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -4199,15 +4199,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 51,
-   "expected_optimizer_steps": 50,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 50,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 25) = 50；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 9,
+   "expected_optimizer_steps": 8,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 8,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4215,8 +4215,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 50,
-    "basis": "reachable=50 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 8,
+    "basis": "reachable=8 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4240,7 +4240,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -4250,7 +4250,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -4298,15 +4298,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 401,
-   "expected_optimizer_steps": 400,
-   "expected_optimizer_steps_per_epoch": 100,
-   "expected_optimizer_steps_reachable": 400,
-   "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 100) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 53,
+   "expected_optimizer_steps": 52,
+   "expected_optimizer_steps_per_epoch": 13,
+   "expected_optimizer_steps_reachable": 52,
+   "planned_steps": 13,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 13) = 52；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4314,8 +4314,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 400,
-    "basis": "reachable=400 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 52,
+    "basis": "reachable=52 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4339,7 +4339,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -4354,7 +4354,7 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -4402,15 +4402,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 50) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 29,
+   "expected_optimizer_steps": 28,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 28,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4418,8 +4418,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 28,
+    "basis": "reachable=28 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4443,7 +4443,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -4458,7 +4458,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -4508,15 +4508,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 17,
+   "expected_optimizer_steps": 16,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 16,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4524,8 +4524,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 16,
+    "basis": "reachable=16 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4549,7 +4549,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -4564,7 +4564,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -4612,15 +4612,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 50) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4628,8 +4628,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4654,7 +4654,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -4668,7 +4668,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4716,15 +4716,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 25,
+   "expected_optimizer_steps": 24,
+   "expected_optimizer_steps_per_epoch": 6,
+   "expected_optimizer_steps_reachable": 24,
+   "planned_steps": 6,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4732,8 +4732,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 24,
+    "basis": "reachable=24 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4758,7 +4758,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 2,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -4772,7 +4772,7 @@
     "tp_size": 1,
     "dp_size": 2,
     "pp_size": 2,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4820,15 +4820,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4836,8 +4836,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4862,7 +4862,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -4876,7 +4876,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4922,15 +4922,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 50) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -4938,8 +4938,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -4965,7 +4965,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -4979,7 +4979,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -5028,15 +5028,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 25,
+   "expected_optimizer_steps": 24,
+   "expected_optimizer_steps_per_epoch": 6,
+   "expected_optimizer_steps_reachable": 24,
+   "planned_steps": 6,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5044,8 +5044,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 24,
+    "basis": "reachable=24 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -5071,7 +5071,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 2,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -5085,7 +5085,7 @@
     "tp_size": 2,
     "dp_size": 2,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -5134,15 +5134,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5150,8 +5150,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -5177,7 +5177,7 @@
       "tp_size": 2,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -5191,7 +5191,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -5240,15 +5240,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5256,8 +5256,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -5283,7 +5283,7 @@
       "tp_size": 4,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -5297,7 +5297,7 @@
     "tp_size": 4,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -5346,15 +5346,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 4,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 25) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 49,
+   "expected_optimizer_steps": 48,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 48,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5362,8 +5362,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 48,
+    "basis": "reachable=48 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -5388,7 +5388,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -5396,7 +5396,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 1
+    "micro_batch_size": 8
    },
    "switches": "—",
    "deepspeed": "—"
@@ -5446,10 +5446,10 @@
    "expected_optimizer_steps_per_epoch": 100,
    "expected_optimizer_steps_reachable": 800,
    "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 100) = 800；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 100) = 800；每 epoch 步数 = ⌈训练样本数(100) × rollout 组(8) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5482,7 +5482,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -5497,7 +5497,7 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -5550,10 +5550,10 @@
    "expected_optimizer_steps_per_epoch": 50,
    "expected_optimizer_steps_reachable": 400,
    "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) × rollout 组(8) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5586,7 +5586,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -5601,7 +5601,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -5656,10 +5656,10 @@
    "expected_optimizer_steps_per_epoch": 25,
    "expected_optimizer_steps_reachable": 200,
    "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) × rollout 组(8) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5692,7 +5692,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -5707,7 +5707,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -5755,15 +5755,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 401,
-   "expected_optimizer_steps": 400,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 400,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5771,8 +5771,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 400,
-    "basis": "reachable=400 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -5797,7 +5797,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -5811,7 +5811,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -5860,15 +5860,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5876,8 +5876,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -5902,7 +5902,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 2,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -5916,7 +5916,7 @@
     "tp_size": 1,
     "dp_size": 2,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -5965,15 +5965,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -5981,8 +5981,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6007,7 +6007,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -6021,7 +6021,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -6068,15 +6068,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 401,
-   "expected_optimizer_steps": 400,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 400,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 50) = 400；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6084,8 +6084,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 400,
-    "basis": "reachable=400 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6111,7 +6111,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -6125,7 +6125,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -6174,15 +6174,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6190,8 +6190,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6217,7 +6217,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 2,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -6231,7 +6231,7 @@
     "tp_size": 2,
     "dp_size": 2,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -6280,15 +6280,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6296,8 +6296,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6323,7 +6323,7 @@
       "tp_size": 2,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -6337,7 +6337,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true,
     "sequence_parallel": true
    },
@@ -6387,15 +6387,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6403,8 +6403,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6430,7 +6430,7 @@
       "tp_size": 4,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -6444,7 +6444,7 @@
     "tp_size": 4,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -6493,15 +6493,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 8,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 25) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 97,
+   "expected_optimizer_steps": 96,
+   "expected_optimizer_steps_per_epoch": 12,
+   "expected_optimizer_steps_reachable": 96,
+   "planned_steps": 12,
+   "step_formula": "总训练步数 = max_epochs(yaml, 8) × 每 epoch 步数(数据件, 12) = 96；每 epoch 步数 = ⌊训练样本数(100) ÷ rollout 队列批(8)⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6509,8 +6509,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 96,
+    "basis": "reachable=96 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6535,7 +6535,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 1
+      "micro_batch_size": 8
      }
     }
    },
@@ -6543,7 +6543,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 1,
+    "micro_batch_size": 8,
     "allow_unverified_pp_rollout": true
    },
    "switches": "allow_unverified_pp_rollout=true",
@@ -6589,15 +6589,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 100,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 100) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 27,
+   "expected_optimizer_steps": 26,
+   "expected_optimizer_steps_per_epoch": 13,
+   "expected_optimizer_steps_reachable": 26,
+   "planned_steps": 13,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6605,8 +6605,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 26,
+    "basis": "reachable=26 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6630,7 +6630,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -6645,7 +6645,7 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -6693,15 +6693,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 50) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 15,
+   "expected_optimizer_steps": 14,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 14,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6709,8 +6709,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 14,
+    "basis": "reachable=14 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6734,7 +6734,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -6749,7 +6749,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -6799,15 +6799,15 @@
    },
    "lr": "5.0e-06",
    "max_epochs": 2,
-   "checkpoint_save_steps": 51,
-   "expected_optimizer_steps": 50,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 50,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 25) = 50；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 9,
+   "expected_optimizer_steps": 8,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 8,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6815,8 +6815,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 50,
-    "basis": "reachable=50 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 8,
+    "basis": "reachable=8 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6840,7 +6840,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -6855,7 +6855,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -6902,15 +6902,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 2,
-   "checkpoint_save_steps": 201,
-   "expected_optimizer_steps": 200,
-   "expected_optimizer_steps_per_epoch": 100,
-   "expected_optimizer_steps_reachable": 200,
-   "planned_steps": 100,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 100) = 200；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(1)⌉ = 100（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 27,
+   "expected_optimizer_steps": 26,
+   "expected_optimizer_steps_per_epoch": 13,
+   "expected_optimizer_steps_reachable": 26,
+   "planned_steps": 13,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -6918,8 +6918,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 200,
-    "basis": "reachable=200 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 26,
+    "basis": "reachable=26 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -6943,7 +6943,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -6958,7 +6958,7 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -7006,15 +7006,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 2,
-   "checkpoint_save_steps": 101,
-   "expected_optimizer_steps": 100,
-   "expected_optimizer_steps_per_epoch": 50,
-   "expected_optimizer_steps_reachable": 100,
-   "planned_steps": 50,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 50) = 100；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(2)⌉ = 50（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 15,
+   "expected_optimizer_steps": 14,
+   "expected_optimizer_steps_per_epoch": 7,
+   "expected_optimizer_steps_reachable": 14,
+   "planned_steps": 7,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -7022,8 +7022,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 100,
-    "basis": "reachable=100 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 14,
+    "basis": "reachable=14 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -7047,7 +7047,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -7062,7 +7062,7 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },
@@ -7112,15 +7112,15 @@
    },
    "lr": "2.0e-05",
    "max_epochs": 2,
-   "checkpoint_save_steps": 51,
-   "expected_optimizer_steps": 50,
-   "expected_optimizer_steps_per_epoch": 25,
-   "expected_optimizer_steps_reachable": 50,
-   "planned_steps": 25,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 25) = 50；每 epoch 步数 = ⌈训练样本数(100) ÷ 总卡数(4)⌉ = 25（★ 两处独立派生，A7 当场断言相等）",
+   "checkpoint_save_steps": 9,
+   "expected_optimizer_steps": 8,
+   "expected_optimizer_steps_per_epoch": 4,
+   "expected_optimizer_steps_reachable": 8,
+   "planned_steps": 4,
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
-    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数 = ⌈subset_size ÷ cards⌉",
+    "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
     "planned_steps": "数据件该行自述的计划步数（与 derived 同一口径，供审计对照）",
     "checkpoint_save_steps": "yaml 的 training.save_steps（= 计划总步数 + 1，每档只落一份）",
     "gpus": "确定性候选窗口（仅为 schema 对齐/审计）；真实择卡由 runner 起跑前动态取"
@@ -7128,8 +7128,8 @@
    "step_gate": {
     "threshold": 5,
     "applicable": true,
-    "reachable": 50,
-    "basis": "reachable=50 ≥ 门槛 5 ⇒ 门槛照常判"
+    "reachable": 8,
+    "basis": "reachable=8 ≥ 门槛 5 ⇒ 门槛照常判"
    },
    "acceptance": {
     "criteria_ref": "见顶层 criteria（四条判据正文的唯一副本）",
@@ -7153,7 +7153,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 1,
+      "per_device_train_batch_size": 8,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -7168,7 +7168,7 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 1,
+    "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false
    },

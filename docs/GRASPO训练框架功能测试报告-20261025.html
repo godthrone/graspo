@@ -247,9 +247,10 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 </table>
 <h3>后端独有参数</h3>
 <p>下面这些参数<b>在每个后端的所有档位上都取同一个值</b>，因此只在这里说一次，第 4 章矩阵不再逐档重复。</p>
+<p class="note">每卡批大小于 2026-12-25 由 1 改为 8；已回填的结论为批大小 1 时的读数。</p>
 <h4>ms-swift</h4>
 <ul class="tight">
-<li>每卡批大小 <code>per_device_train_batch_size=1</code></li>
+<li>每卡批大小 <code>per_device_train_batch_size=8</code></li>
 <li>序列并行 <code>sequence_parallel_size=1</code>：ms-swift 只做纯数据并行（<code>tp</code> 恒为 1），故 SP 恒关闭</li>
 <li>采样后端 <code>use_vllm=false</code>（不走 vLLM 采样）</li>
 <li>进程数 <code>nproc_per_node=总卡数</code>（只做纯数据并行）</li>
@@ -258,7 +259,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 </ul>
 <h4>native</h4>
 <ul class="tight">
-<li>每卡批大小 <code>micro_batch_size=1</code></li>
+<li>每卡批大小 <code>micro_batch_size=8</code></li>
 <li>序列并行 <code>sequence_parallel</code>：<code>tp_size&gt;1</code> 时开启，且 SP 尺寸 = <code>tp_size</code>；<code>tp_size=1</code> 时关闭（该能力要求 <code>tp_size≥2</code>）</li>
 <li><b>并行形状（按模式分列）：</b>全参档：<code>tp_size</code>、<code>dp_size</code> 固定为 1，<code>pp_size</code> 可大于 1；LoRA 档：<code>tp_size</code>、<code>pp_size</code>、<code>dp_size</code> 均可大于 1（具体形状见第 4 章）</li>
 <li>1 卡全参必须开优化器态 offload（<code>offload_optimizer_state=true</code>），否则单卡显存放不下</li>
