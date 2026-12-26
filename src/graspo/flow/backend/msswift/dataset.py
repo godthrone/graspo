@@ -53,9 +53,9 @@ graspo 样本的 ``messages`` **不能**原样交给 ms-swift——ELAM V5 形�
    要求剥掉 system 后 ``messages`` 是严格的 ``(query, response)`` 交替对，
    且 ``content is not None``；``content=null`` 会让该轮被
    ``StdTemplateInputs.normalize_openai_tool_calls`` 整条丢掉，配对随即错位。
-   修法：:func:`build_ms_swift_messages` 把历史压缩成「system + 末轮 user」，
-   历史里的 assistant 工具调用与工具返回**不丢**——以文本渲染进末轮 user，
-   图像块原样保留在末轮 user 的内容列表里。
+   修法：:func:`build_ms_swift_messages` 把历史压缩成「system + 单轮 user」，
+   历史里的 assistant 工具调用与工具返回**不丢**——以文本渲染进这一轮；
+   **图像块**（历史轮 + 末轮，全部）按原对话顺序原样放进这一轮的 content 列表。
 
 **为什么是"压平成单轮"而不是"修补多轮"**（§6.1 简单优先 + §18.1 不留负债）
 
@@ -65,8 +65,25 @@ ms-swift 的 swift 后端为多轮工具对话设计了一条复杂链路（``_p
 ``normalize_openai_tool_calls`` 就会把这一轮丢掉，graspo 无法在不改 ms-swift 源码的
 前提下把它救回来（§1.2 边界：不 patch 上游）。已经**实测跑通**的对照形态
 （``task-lora-multicard``：2 卡/4 卡各 1 step、loss/grad_norm finite）也是
-「system + 单轮 user（2 张图） + assistant」的扁平形态。因此本模块显式产出扁平形态，
+「system + 单轮 user（末轮 2 张图） + assistant」的扁平形态。因此本模块显式产出扁平形态，
 并把历史**渲染成文本**（而不是静默丢弃）——这是"已知且可复核"的取舍，不是隐藏降级。
+
+**图像口径：一条样本带上它的全部图像**（2026-12-26）
+
+历史轮的图像块**不**渲染成 ``<image>`` 文本占位，而是与末轮图像一起按原对话顺序原样
+放进同一个 user content 列表。依据（ms-swift 4.5.3 源码）：
+
+- ``StdTemplateInputs.remove_messages_media``（``swift/template/template_inputs.py:149``）
+  逐条消息、逐个 content 块扫描：文本块累加，媒体块**原地**换成 ``<image>`` 占位并按顺序
+  收进 ``images`` 列；
+- ``Template._pre_tokenize_images``（``swift/template/base.py:1073``）把文本里的
+  ``<image>`` 占位**按顺序**绑定到 ``inputs.images[image_idx]``，**多出来的占位留在文本里**
+  当普通文本。旧实现（历史图像写成 ``<image>`` 文本 + 只带末轮 2 张真图）因此把 2 张真图
+  绑到了历史轮的占位上，末轮那 2 个占位反倒退化成字面量文本。
+
+于是「占位数量 == 图像数量 == 该样本的 user 轮数 × 2」，且图像顺序就是对话顺序——
+与评测侧（``eval/dataset.py``）和 native 侧一致。代价显式写清：**显存随 user 轮数线性膨胀**
+（M016：56 行单轮 2 张 / 35 行 2 轮 4 张 / 9 行 3 轮 6 张）。
 """
 
 from __future__ import annotations
@@ -155,6 +172,10 @@ def _chat_template_column(config: Any) -> dict[str, Any]:
 #: 历史轮渲染里工具返回的展示上限（字符）。超长截断只影响"给模型看的历史文本"，
 #: 不影响任何被判定的目标内容（targets 不经过本函数）。
 _HISTORY_TOOL_RESPONSE_LIMIT = 500
+
+#: content 块里的媒体类型。这些块**原样**进训练行，由 ms-swift 抽出
+#: ``images`` / ``videos`` / ``audios`` 数据集列（``remove_messages_media`` 的同一张表）。
+_MEDIA_BLOCK_TYPES = frozenset({"image", "image_url", "video", "video_url", "audio", "audio_url"})
 
 
 def resolve_sample_media_paths(samples: list[Any], data_dir: str | Path | None) -> int:
@@ -269,57 +290,158 @@ def _final_user_message(messages: list[Any], index: int) -> dict[str, Any]:
     return {"role": "user", "content": content}
 
 
-def _render_history(messages: list[Any], last_user_index: int) -> str:
-    """把末轮 user **之前**的历史渲染成一段纯文本（信息不丢，只换形态）。
+def _is_media_block(block: Any) -> bool:
+    """content 块是否是媒体块（媒体块原样进训练行，由 ms-swift 抽成媒体列）。"""
+    return isinstance(block, dict) and str(block.get("type") or "").lower() in _MEDIA_BLOCK_TYPES
 
-    渲染规则（逐条显式，不猜字段类型）：
 
-    - ``assistant``：先放 ``content`` 文本（工具调用常为 ``None`` → 空），再放
-      ``tool_calls`` 里的 ``name(arguments)``；两者都空则整条跳过。
-    - ``tool``：放工具返回内容（超 :data:`_HISTORY_TOOL_RESPONSE_LIMIT` 截断）。
-    - 其余角色（system/user 等）：放其 ``content`` 文本，跳过空串。
+def _content_pieces(content: Any) -> list[Any]:
+    """消息 ``content`` → 有序**片段**列表：文本片段是 ``str``，媒体块是原样浅拷贝。
 
-    图像块渲染成 ``<image>`` 占位（历史轮的图**不重复输入**——ms-swift 会把
-    每个 ``<image>`` 占位换成一张真实图像，重复输入会让显存随轮数线性膨胀）。
+    顺序即块在 content 列表里的原顺序（图像位置因此不丢）。``None`` → 空列表。
     """
-    lines: list[str] = []
-    for index, message in enumerate(messages[:last_user_index]):
+    if content is None:
+        return []
+    if isinstance(content, str):
+        return [content] if content else []
+    if isinstance(content, list):
+        pieces: list[Any] = []
+        for block in content:
+            if _is_media_block(block):
+                pieces.append(dict(block))
+            else:
+                text = _block_text(block)
+                if text:
+                    pieces.append(text)
+        return pieces
+    return [str(content)]
+
+
+def _tool_calls_text(message: dict[str, Any]) -> str:
+    """``tool_calls`` → ``name(arguments) name(arguments)`` 单行文本（无则空串）。"""
+    tool_calls = message.get("tool_calls")
+    if not isinstance(tool_calls, list) or not tool_calls:
+        return ""
+    rendered = []
+    for call in tool_calls:
+        if not isinstance(call, dict):
+            continue
+        function = call.get("function") if isinstance(call.get("function"), dict) else call
+        arguments = json.dumps(function.get("arguments"), ensure_ascii=False)
+        rendered.append(f"{function.get('name')}({arguments})")
+    return " ".join(rendered)
+
+
+def _cap_text_pieces_at(pieces: list[Any], limit: int) -> list[Any]:
+    """按**文本总长**截断片段列表；媒体块不计长度、也不被丢弃。"""
+    remaining = limit
+    capped: list[Any] = []
+    for piece in pieces:
+        if not isinstance(piece, str):
+            capped.append(piece)
+            continue
+        if remaining <= 0:
+            continue
+        capped.append(piece[:remaining])
+        remaining -= len(piece)
+    return capped
+
+
+def _history_line_pieces(message: dict[str, Any]) -> list[Any]:
+    """一条历史消息 → 有序片段（``[role] `` 前缀 + 正文 + 媒体块）；空消息 → 空列表。
+
+    渲染规则与旧实现**逐字符一致**（不猜字段类型）：
+
+    - ``system`` 轮 → 空列表（它单独作为 system 消息保留，不重复进历史）；
+    - 正文 = ``content`` 的各块（文本原样、媒体块留在原位），两端去空白；
+    - ``tool_calls`` 的 ``name(arguments)`` 用**一个空格**接在正文之后；
+    - ``tool`` 轮的正文超 :data:`_HISTORY_TOOL_RESPONSE_LIMIT` 截断；
+    - 正文与图像都空 ⇒ 整条跳过。
+
+    媒体块**不进正文文本**：它以原块形态留在原位，由 ms-swift 换成 ``<image>`` 占位并
+    收进 ``images`` 列——占位与图像因此一一对应（模块 docstring「图像口径」）。
+    """
+    role = str(message.get("role") or "").lower()
+    if role == "system":
+        return []
+    pieces = _content_pieces(message.get("content"))
+    if pieces and isinstance(pieces[0], str):
+        pieces[0] = pieces[0].lstrip()
+    if pieces and isinstance(pieces[-1], str):
+        pieces[-1] = pieces[-1].rstrip()
+    calls = _tool_calls_text(message)
+    if calls:
+        if pieces and isinstance(pieces[-1], str) and pieces[-1]:
+            pieces[-1] = f"{pieces[-1]} {calls}"
+        else:
+            pieces.append(calls)
+    if role == "tool":
+        pieces = _cap_text_pieces_at(pieces, _HISTORY_TOOL_RESPONSE_LIMIT)
+    pieces = [piece for piece in pieces if not (isinstance(piece, str) and not piece)]
+    if not pieces:
+        return []
+    prefix = f"[{role}] "
+    if isinstance(pieces[0], str):
+        pieces[0] = prefix + pieces[0]
+    else:
+        pieces.insert(0, prefix)
+    return pieces
+
+
+def _content_blocks(pieces: list[Any]) -> list[dict[str, Any]]:
+    """片段列表 → ms-swift content 块列表；相邻文本并成一块（媒体块位置不变）。"""
+    blocks: list[dict[str, Any]] = []
+    for piece in pieces:
+        if isinstance(piece, str):
+            if blocks and blocks[-1]["type"] == "text":
+                blocks[-1]["text"] += piece
+            else:
+                blocks.append({"type": "text", "text": piece})
+        else:
+            blocks.append(dict(piece))
+    return blocks
+
+
+def _history_pieces(messages: list[Any], last_user_index: int) -> list[Any]:
+    """末轮 user **之前**的历史 → 有序片段（各轮渲染行用换行相连，顺序不变）。"""
+    pieces: list[Any] = []
+    for message in messages[:last_user_index]:
         if not isinstance(message, dict):
             continue
-        role = str(message.get("role") or "").lower()
-        if role == "system":
-            continue  # system 单独作为 system 消息保留，不重复进历史
-        body = _content_text(message.get("content")).strip()
-        tool_calls = message.get("tool_calls")
-        if isinstance(tool_calls, list) and tool_calls:
-            rendered = []
-            for call in tool_calls:
-                if not isinstance(call, dict):
-                    continue
-                function = call.get("function") if isinstance(call.get("function"), dict) else call
-                arguments = json.dumps(function.get("arguments"), ensure_ascii=False)
-                rendered.append(f"{function.get('name')}({arguments})")
-            if rendered:
-                body = f"{body} {' '.join(rendered)}".strip()
-        if role == "tool":
-            body = body[:_HISTORY_TOOL_RESPONSE_LIMIT]
-        if not body:
+        line = _history_line_pieces(message)
+        if not line:
             continue
-        lines.append(f"[{role}] {body}")
-    return "\n".join(lines)
+        if pieces:
+            pieces.append("\n")
+        pieces.extend(line)
+    return pieces
+
+
+def _render_history_line(message: dict[str, Any]) -> str:
+    """一条历史消息 → **纯文本**一行（CPT 行渲染 tool_calls 文本用，媒体块变占位）。"""
+    return "".join(
+        piece if isinstance(piece, str) else _block_text(piece)
+        for piece in _history_line_pieces(message)
+    )
 
 
 def build_ms_swift_messages(messages: list[Any]) -> list[dict[str, Any]]:
-    """graspo ``Sample.messages`` → ms-swift 可编码的消息序列（system + 末轮 user）。
+    """graspo ``Sample.messages`` → ms-swift 可编码的消息序列（system + 单轮 user）。
 
     这是本模块对 ms-swift 4.5.3 消息契约的**唯一**适配点（模块 docstring 的两条实测
     约束在此落实）。产出的序列满足：
 
     - ``system``（若原样本首条是 system）：``content`` 为 **str**（不是块列表）。
-    - ``user``：**最后一条** user 消息，图像块原样保留（顺序不变）；
-      其文本 = 历史渲染 + 原文本（历史在前、当前指令在后）。
+    - ``user``：一条，内容 = **历史片段在前 + 末轮 user 的内容在后**。历史片段里
+      ``assistant`` / ``tool`` 轮以文本呈现，媒体块原样留在原位 ⇒ 该样本的
+      **全部图像**（历史轮 + 末轮）按原对话顺序进入这一个 content 列表，
+      占位数量与图像数量相等（模块 docstring「图像口径」）。
     - 长度恒为 1 或 2，且末条是 user——SFT 侧追一条 assistant 后即成为
       ms-swift 要求的 ``(user, assistant)`` 交替对；GRPO 侧直接就是提示词。
+
+    历史恒在**最前**（旧实现把历史文本插在末轮第一个图像块之前；语料里末轮 user 的
+    content 恒为 ``[image, image, text]``，两个插入点重合 ⇒ 文本逐字符不变）。
+    末轮 content 是 ``str`` 且历史非空时，历史与末轮仍用 ``\\n`` 相连（同旧口径）。
 
     Args:
         messages: 样本的 ``messages``（``core.schema`` 已保证非空、且末条不是 assistant）。
@@ -353,31 +475,15 @@ def build_ms_swift_messages(messages: list[Any]) -> list[dict[str, Any]]:
         normalized.append({"role": "system", "content": _content_text(first.get("content"))})
 
     final_user = _final_user_message(messages, last_user_index)
-    history = _render_history(messages, last_user_index)
+    history = _history_pieces(messages, last_user_index)
     if history:
-        _prepend_history_text(final_user, history)
+        content = final_user["content"]
+        # 末轮 content 是 str 时旧实现用换行把它接在历史之后；块列表则各块接着排
+        # （ms-swift 的 remove_messages_media 会把文本块原样累加、媒体块换占位）。
+        separator = ["\n"] if isinstance(content, str) and content else []
+        final_user["content"] = _content_blocks([*history, *separator, *_content_pieces(content)])
     normalized.append(final_user)
     return normalized
-
-
-def _prepend_history_text(final_user: dict[str, Any], history: str) -> None:
-    """把历史文本插到末轮 user 的**第一个图像块之前**（就地修改，§2.2 显式）。"""
-    content = final_user["content"]
-    if isinstance(content, str):
-        final_user["content"] = f"{history}\n{content}" if content else history
-        return
-    if not isinstance(content, list):
-        final_user["content"] = history
-        return
-    insert_at = len(content)
-    for index, block in enumerate(content):
-        if isinstance(block, dict) and str(block.get("type") or "").lower() in {
-            "image",
-            "image_url",
-        }:
-            insert_at = index
-            break
-    content.insert(insert_at, {"type": "text", "text": history})
 
 
 def build_sft_rows(samples: list[Any], *, config: Any = None) -> list[dict[str, Any]]:
@@ -495,7 +601,7 @@ def _flatten_blocks(messages: list[Any]) -> list[dict[str, Any]]:
         # content 为 None（ELAM 的工具调用轮）或其它类型：由 tool_calls 分支处理
         tool_calls = message.get("tool_calls")
         if isinstance(tool_calls, list) and tool_calls:
-            rendered = _render_history([message], 1)
+            rendered = _render_history_line(message)
             if rendered:
                 blocks.append({"type": "text", "text": rendered})
     return blocks

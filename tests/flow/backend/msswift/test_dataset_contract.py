@@ -125,29 +125,34 @@ def _elam_single_turn(*, image_path: str = "../images/a.jpg", n_images: int = 2)
     )
 
 
-def _elam_multi_turn() -> _Sample:
+def _elam_multi_turn(*, user_turns: int = 2) -> _Sample:
     """ELAM 形态的多轮样本：中间 assistant 的 ``content`` 是 **null**（工具调用）。
 
     实测分布（ELAM V5 ``data/train.jsonl``）：4014 行 2 条消息 / 1902 行 5 条 /
     462 行 8 条；多轮样本的中间 assistant 一律 ``content=null`` + ``tool_calls``。
+    ``user_turns`` 个用户轮、每轮 2 张图（M016 的 44 道多轮题即 2 轮 4 张 / 3 轮 6 张）。
     """
-    return _Sample(
-        [
-            {"role": "system", "content": [{"type": "text", "text": "你是机器人"}]},
+    messages: list[dict] = [{"role": "system", "content": [{"type": "text", "text": "你是机器人"}]}]
+    for index in range(user_turns):
+        messages.append(
             {
                 "role": "user",
                 "content": [
-                    {"type": "image", "image": "../images/step0_l.jpg"},
-                    {"type": "image", "image": "../images/step0_r.jpg"},
-                    {"type": "text", "text": "桌面场景"},
+                    {"type": "image", "image": f"../images/step{index}_l.jpg"},
+                    {"type": "image", "image": f"../images/step{index}_r.jpg"},
+                    {"type": "text", "text": "桌面场景" if index == 0 else "继续"},
                 ],
-            },
+            }
+        )
+        if index == user_turns - 1:
+            break
+        messages.append(
             {
                 "role": "assistant",
                 "content": None,
                 "tool_calls": [
                     {
-                        "id": "call_1",
+                        "id": f"call_{index + 1}",
                         "type": "function",
                         "function": {
                             "name": "extend_arm",
@@ -155,18 +160,10 @@ def _elam_multi_turn() -> _Sample:
                         },
                     }
                 ],
-            },
-            {"role": "tool", "content": "OK", "tool_call_id": "call_1"},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image", "image": "../images/step1_l.jpg"},
-                    {"type": "image", "image": "../images/step1_r.jpg"},
-                    {"type": "text", "text": "继续"},
-                ],
-            },
-        ]
-    )
+            }
+        )
+        messages.append({"role": "tool", "content": "OK", "tool_call_id": f"call_{index + 1}"})
+    return _Sample(messages)
 
 
 def _image_paths(row: dict) -> list[str]:
@@ -187,6 +184,40 @@ def _images_from_messages(messages: list[dict]) -> list[str]:
         for block in message["content"]
         if isinstance(block, dict) and block.get("type") == "image"
     ]
+
+
+def _ms_swift_media_scan(messages: list[dict]) -> tuple[str, list[str]]:
+    """复刻 ms-swift 4.5.3 ``StdTemplateInputs.remove_messages_media``。
+
+    （``swift/template/template_inputs.py:149``。）
+
+    ms-swift 拿到行之后做的事：``system`` 单独取出，逐条消息逐个 content 块扫描——
+    文本块累加，媒体块**原地**换成 ``<image>`` 占位并按顺序收进 ``images`` 列；
+    随后 ``Template._pre_tokenize_images``（``base.py:1073``）把这些占位**按顺序**
+    绑定到 ``inputs.images[image_idx]``，多出来的占位留在文本里当普通文本。
+    因此这里返回的文本就是「模型真正看到的 prompt 骨架」。
+    """
+    parts: list[str] = []
+    images: list[str] = []
+    for message in messages:
+        if message["role"] == "system":
+            continue
+        content = message.get("content")
+        if content is None or isinstance(content, str):
+            parts.append(content or "")
+            continue
+        for block in content:
+            key = block["type"]
+            if key == "text":
+                parts.append(block["text"])
+                continue
+            value = block.get(key)
+            if key.endswith("_url"):
+                key = key[: -len("_url")]
+            parts.append(f"<{key}>")
+            if value:
+                images.append(value)
+    return "".join(parts), images
 
 
 # ── 1. 相对图像路径必须被解析成绝对路径（F-3 真因 1）─────────────────────────
@@ -289,12 +320,76 @@ def test_sft_multi_turn_row_has_no_null_content_and_valid_pairs():
     assert body[-1]["role"] == "assistant"
 
 
-def test_sft_multi_turn_keeps_only_final_turn_images():
-    """只保留末轮图像（历史轮的图不重复输入——否则显存随轮数线性膨胀）。"""
-    row = build_sft_rows([_elam_multi_turn()])[0]
-    images = _image_paths(row)
-    assert len(images) == 2
-    assert all("step1" in path for path in images)
+@pytest.mark.parametrize(
+    ("user_turns", "expected"),
+    [
+        (1, ["../images/l0.jpg", "../images/l1.jpg"]),
+        (
+            2,
+            [
+                "../images/step0_l.jpg",
+                "../images/step0_r.jpg",
+                "../images/step1_l.jpg",
+                "../images/step1_r.jpg",
+            ],
+        ),
+        (
+            3,
+            [
+                "../images/step0_l.jpg",
+                "../images/step0_r.jpg",
+                "../images/step1_l.jpg",
+                "../images/step1_r.jpg",
+                "../images/step2_l.jpg",
+                "../images/step2_r.jpg",
+            ],
+        ),
+    ],
+)
+def test_row_keeps_all_images_with_one_marker_each(user_turns: int, expected: list[str]):
+    """一条样本带上**全部**图像（2/4/6 张），且占位数量 == 图像数量。
+
+    依据（ms-swift 4.5.3）：``remove_messages_media`` 把媒体块原地换成 ``<image>`` 占位，
+    ``_pre_tokenize_images`` 再把占位**按顺序**绑定到 ``images`` 列、多出来的占位退化成
+    字面量文本。历史图像若写成 ``<image>`` 文本而只带末轮真图（旧口径），真图就会被
+    绑到历史轮的占位上、末轮的占位反成文本 —— 图像数量与顺序必须一起对。
+    """
+    sample = _elam_single_turn() if user_turns == 1 else _elam_multi_turn(user_turns=user_turns)
+    messages = build_ms_swift_messages(sample.messages)
+
+    text, images = _ms_swift_media_scan(messages)
+
+    assert images == expected == _images_from_messages(messages), (
+        "图像数量与顺序 = 对话顺序（历史轮在前）"
+    )
+    assert text.count("<image>") == len(expected), "占位数量必须等于图像数量"
+
+
+def test_multi_turn_prompt_text_keeps_the_flattened_wording():
+    """压平文本逐字符不变：历史仍是 ``[role] body`` 文本，只把历史图像换成真图块。
+
+    这是 A/B 的单变量保证——训练题面相对旧口径只多了一件事：历史轮的图是真图。
+    """
+    text, _ = _ms_swift_media_scan(build_ms_swift_messages(_elam_multi_turn().messages))
+    assert text == (
+        "[user] <image><image>桌面场景\n"
+        '[assistant] extend_arm({"action_type": "伸长手臂"})\n'
+        "[tool] OK"
+        "<image><image>继续"
+    )
+
+
+def test_plain_text_final_turn_is_joined_to_history_by_a_newline():
+    """末轮 content 是裸字符串时：历史与末轮仍用换行相连（旧口径，块列表则各块接着排）。"""
+    messages = build_ms_swift_messages(
+        [
+            {"role": "user", "content": "第一轮"},
+            {"role": "assistant", "content": "收到"},
+            {"role": "user", "content": "当前问题"},
+        ]
+    )
+    text, _ = _ms_swift_media_scan(messages)
+    assert text == "[user] 第一轮\n[assistant] 收到\n当前问题"
 
 
 def test_sft_multi_turn_history_is_rendered_not_dropped():
@@ -306,9 +401,16 @@ def test_sft_multi_turn_history_is_rendered_not_dropped():
     assert "伸长手臂" in text, "工具调用参数必须可见"
     assert "OK" in text, "工具返回必须可见"
     assert "继续" in text, "当前轮指令必须保留"
-    # 历史文本插在图像块之前，当前指令文本留在图像之后：
-    # 占位符顺序仍与图像顺序一致（图像块位置不变）
-    assert [block["type"] for block in user_content] == ["text", "image", "image", "text"]
+    # 文本与图像块按对话顺序交错：历史轮的图也在原位（不再退化成 <image> 文本）
+    assert [block["type"] for block in user_content] == [
+        "text",
+        "image",
+        "image",
+        "text",
+        "image",
+        "image",
+        "text",
+    ]
 
 
 def test_sft_assistant_content_is_plain_string_not_block_list():
@@ -336,7 +438,8 @@ def test_grpo_row_is_flat_and_carries_targets_column(tmp_path: Path):
     row = build_grpo_rows([sample])[0]
 
     assert [message["role"] for message in row["messages"]] == ["system", "user"]
-    assert len(_image_paths(row)) == 2
+    # 提示词与 SFT 行同源：GRPO 行同样带上全部图像（该样本 2 轮 ⇒ 4 张）
+    assert len(_image_paths(row)) == 4
     assert json.loads(row["targets"]) == sample.targets
 
 
