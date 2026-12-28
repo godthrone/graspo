@@ -84,6 +84,16 @@ ms-swift 的 swift 后端为多轮工具对话设计了一条复杂链路（``_p
 于是「占位数量 == 图像数量 == 该样本的 user 轮数 × 2」，且图像顺序就是对话顺序——
 与评测侧（``eval/dataset.py``）和 native 侧一致。代价显式写清：**显存随 user 轮数线性膨胀**
 （M016：56 行单轮 2 张 / 35 行 2 轮 4 张 / 9 行 3 轮 6 张）。
+
+**RL 题面口径：与评测题面同形**（2026-12-28）
+
+图像带齐还不够——**帧**也要一样。评测侧把同一份 messages 交给
+``chat_template.jinja``，历史轮渲成 ``<|im_start|>assistant`` + ``<tool_call>`` 与
+``<|im_start|>user`` + ``<tool_response>``；压平口径把历史写成 ``[user] … [tool] OK``
+一行文本。两侧 prompt 在第 1975 字节就分叉（同一 ckpt 下：训练题面 96.6%、评测题面 27.8%）。
+因此 GRPO 行改走 :func:`build_eval_form_messages`：帧按评测模板渲染成文本，真图仍在
+评测那个落点，ms-swift 渲出来的 prompt 与 vLLM 评测渲出来的逐字节相同。
+SFT / OPD / CPT 行**不变**（仍走 :func:`build_ms_swift_messages`）。
 """
 
 from __future__ import annotations
@@ -172,6 +182,15 @@ def _chat_template_column(config: Any) -> dict[str, Any]:
 #: 历史轮渲染里工具返回的展示上限（字符）。超长截断只影响"给模型看的历史文本"，
 #: 不影响任何被判定的目标内容（targets 不经过本函数）。
 _HISTORY_TOOL_RESPONSE_LIMIT = 500
+
+#: 评测题面的帧标记（评测侧 ``chat_template.jinja`` 的产物）。RL 训练视图要与评测题面
+#: 同形，**只能**把这些帧写成文本：ms-swift 4.5.3 的 swift 后端要求 messages 严格
+#: ``(query, response)`` 交替（``swift/template/base.py:1397-1398``），而评测题面把
+#: ``tool`` 响应也渲染成 ``user`` 帧 ⇒ 连续两个 ``user`` 帧，结构化 messages 表达不了
+#: （实测 ``AssertionError: response_role: "user"``）。
+_EVAL_TURN_END = "<|im_end|>\n"
+_EVAL_USER_OPEN = "<|im_start|>user\n"
+_EVAL_ASSISTANT_OPEN = "<|im_start|>assistant\n"
 
 #: content 块里的媒体类型。这些块**原样**进训练行，由 ms-swift 抽出
 #: ``images`` / ``videos`` / ``audios`` 数据集列（``remove_messages_media`` 的同一张表）。
@@ -288,6 +307,21 @@ def _final_user_message(messages: list[Any], index: int) -> dict[str, Any]:
     if isinstance(content, list):
         content = [dict(block) if isinstance(block, dict) else block for block in content]
     return {"role": "user", "content": content}
+
+
+def _system_message(messages: list[Any]) -> list[dict[str, Any]]:
+    """首条 system 消息（样本以 system 开头且内容非空时）→ 归一化后的消息列表。
+
+    ``content`` 是 **str**（不是块列表）：ms-swift 的 system 段按字符串拼。
+    """
+    first = messages[0]
+    if (
+        isinstance(first, dict)
+        and str(first.get("role") or "").lower() == "system"
+        and first.get("content") is not None
+    ):
+        return [{"role": "system", "content": _content_text(first.get("content"))}]
+    return []
 
 
 def _is_media_block(block: Any) -> bool:
@@ -425,6 +459,101 @@ def _render_history_line(message: dict[str, Any]) -> str:
     )
 
 
+def _eval_argument_text(value: Any) -> str:
+    """评测模板对参数值的渲染：mapping / sequence 走 ``tojson``，其余走 ``str``。"""
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def _eval_tool_calls_text(tool_calls: list[Any]) -> str:
+    """``tool_calls`` → 评测模板的 ``<tool_call>`` 帧文本（与 ``chat_template.jinja`` 逐字符对齐）。"""
+    rendered: list[str] = []
+    for position, call in enumerate(tool_calls):
+        if not isinstance(call, dict):
+            continue
+        function = call.get("function") if isinstance(call.get("function"), dict) else call
+        rendered.append(
+            ("<tool_call>\n" if position == 0 else "\n<tool_call>\n")
+            + f"<function={function.get('name')}>\n"
+        )
+        arguments = function.get("arguments")
+        if isinstance(arguments, dict):
+            for key, value in arguments.items():
+                rendered.append(
+                    f"<parameter={key}>\n{_eval_argument_text(value)}\n</parameter>\n"
+                )
+        rendered.append("</function>\n</tool_call>")
+    return "".join(rendered)
+
+
+def _eval_frame_pieces(messages: list[Any], last_user_index: int) -> list[Any]:
+    """末轮 user 之前的轮次 + 末轮本身 → 评测题面同形的片段序列（帧写成文本）。
+
+    逐条对齐评测侧 ``chat_template.jinja``：
+
+    - ``user`` 轮 → ``<|im_start|>user`` + 内容 + ``<|im_end|>``（首轮的开帧由 ms-swift 加）；
+    - ``assistant`` 轮 → ``<|im_start|>assistant`` + 正文 + ``<tool_call>`` 帧 + ``<|im_end|>``
+      （历史轮不加 ``<think>`` 前缀——模板只给末轮之后的 assistant 加）；
+    - ``tool`` 轮 → ``<|im_start|>user`` + ``<tool_response>…</tool_response>`` + ``<|im_end|>``
+      （连续多条 tool 只开/关一次帧，同模板的 ``previtem`` / ``nextitem`` 判定）。
+
+    媒体块仍以原块留在原位（真图由 ms-swift 换成占位、按顺序绑定），因此占位与图像
+    一一对应、顺序即对话顺序。
+
+    单轮样本（末轮 user 之前没有别的轮次）返回空列表：那时本函数与
+    :func:`_history_pieces` 渲染出来的题面本就逐字节相同，调用方沿用原口径。
+    """
+    first_index = 1 if _system_message(messages) else 0
+    if last_user_index <= first_index:
+        return []
+    pieces: list[Any] = []
+    for index in range(first_index, last_user_index + 1):
+        message = messages[index]
+        if not isinstance(message, dict):
+            raise ValueError(f"messages[{index}] must be a JSON object")
+        role = str(message.get("role") or "").lower()
+        if role == "user":
+            if index != first_index:
+                pieces.append(_EVAL_USER_OPEN)
+            pieces.extend(_content_pieces(message.get("content")))
+            if index != last_user_index:
+                pieces.append(_EVAL_TURN_END)
+        elif role == "assistant":
+            text = _content_text(message.get("content")).strip()
+            calls = message.get("tool_calls")
+            pieces.append(_EVAL_ASSISTANT_OPEN)
+            if text:
+                pieces.append(text)
+            if isinstance(calls, list) and calls:
+                pieces.append(("\n\n" if text else "") + _eval_tool_calls_text(calls))
+            pieces.append(_EVAL_TURN_END)
+        elif role == "tool":
+            previous = messages[index - 1] if index > first_index else None
+            following = messages[index + 1] if index < last_user_index else None
+            if _role_of(previous) != "tool":
+                pieces.append(_EVAL_USER_OPEN)
+            pieces.append(
+                "<tool_response>\n"
+                + _content_text(message.get("content")).strip()
+                + "\n</tool_response>"
+            )
+            if _role_of(following) != "tool":
+                pieces.append(_EVAL_TURN_END)
+        else:
+            raise ValueError(
+                f"messages[{index}] has role {role!r}; cannot render an eval-form frame"
+            )
+    return pieces
+
+
+def _role_of(message: Any) -> str:
+    """消息的 role（小写）；非 dict / 无 role → 空串。"""
+    if not isinstance(message, dict):
+        return ""
+    return str(message.get("role") or "").lower()
+
+
 def build_ms_swift_messages(messages: list[Any]) -> list[dict[str, Any]]:
     """graspo ``Sample.messages`` → ms-swift 可编码的消息序列（system + 单轮 user）。
 
@@ -465,15 +594,7 @@ def build_ms_swift_messages(messages: list[Any]) -> list[dict[str, Any]]:
     if last_user_index is None:
         raise ValueError("messages contains no 'user' turn; cannot build an ms-swift prompt")
 
-    normalized: list[dict[str, Any]] = []
-    first = messages[0]
-    if (
-        isinstance(first, dict)
-        and str(first.get("role") or "").lower() == "system"
-        and first.get("content") is not None
-    ):
-        normalized.append({"role": "system", "content": _content_text(first.get("content"))})
-
+    normalized: list[dict[str, Any]] = _system_message(messages)
     final_user = _final_user_message(messages, last_user_index)
     history = _history_pieces(messages, last_user_index)
     if history:
@@ -482,6 +603,50 @@ def build_ms_swift_messages(messages: list[Any]) -> list[dict[str, Any]]:
         # （ms-swift 的 remove_messages_media 会把文本块原样累加、媒体块换占位）。
         separator = ["\n"] if isinstance(content, str) and content else []
         final_user["content"] = _content_blocks([*history, *separator, *_content_pieces(content)])
+    normalized.append(final_user)
+    return normalized
+
+
+def build_eval_form_messages(messages: list[Any]) -> list[dict[str, Any]]:
+    """graspo ``Sample.messages`` → ms-swift 行（system + 单轮 user），**题面与评测题面同形**。
+
+    与 :func:`build_ms_swift_messages` 的差别只有一处：历史轮的**帧**按评测侧
+    ``chat_template.jinja`` 渲染成文本（``<|im_start|>assistant`` / ``<tool_call>`` /
+    ``<|im_start|>user`` + ``<tool_response>``），真图仍以媒体块留在评测那个落点。
+    于是 ms-swift 渲出来的 prompt 与 vLLM 评测渲出来的 prompt 逐字节相同
+    （帧为什么只能写成文本：见 :data:`_EVAL_TURN_END` 的说明）。
+
+    单轮样本与 :func:`build_ms_swift_messages` 的输出完全相同（那时两条路径本就一致）。
+
+    Args:
+        messages: 样本的 ``messages``（``core.schema`` 已保证非空、且末条不是 assistant）。
+
+    Returns:
+        ``[{"role": "system", "content": str}, {"role": "user", "content": str | list}]``
+        或 ``[{"role": "user", ...}]``。
+
+    Raises:
+        ValueError: 消息列表里没有任何 user 轮，或出现无法渲染成评测帧的 role。
+    """
+    last_user_index = next(
+        (
+            index
+            for index in range(len(messages) - 1, -1, -1)
+            if _role_of(messages[index]) == "user"
+            and not _content_text(messages[index].get("content")).strip().startswith(
+                "<tool_response>"
+            )
+        ),
+        None,
+    )
+    if last_user_index is None:
+        raise ValueError("messages contains no 'user' turn; cannot build an ms-swift prompt")
+
+    normalized: list[dict[str, Any]] = _system_message(messages)
+    final_user = _final_user_message(messages, last_user_index)
+    pieces = _eval_frame_pieces(messages, last_user_index)
+    if pieces:
+        final_user["content"] = _content_blocks(pieces)
     normalized.append(final_user)
     return normalized
 
@@ -540,8 +705,9 @@ def build_grpo_rows(samples: list[Any], *, config: Any = None) -> list[dict[str,
     """graspo 样本 → ms-swift GRPO 行（提示词 + ``targets`` 奖励列）。
 
     GRPO 只喂提示词：completion 由 ms-swift 现场采样（这正是 RL 与 SFT 的区别）。
-    提示词同样过 :func:`build_ms_swift_messages`——``content=null`` 与相对图像路径
-    在两处是一模一样的失败形态，修一次、两处生效（§1.4 单一真相源）。
+    提示词过 :func:`build_eval_form_messages`——RL 的题面要与**评测题面同形**
+    （帧按评测模板渲染、真图在评测那个落点），否则模型学到的是另一段上下文。
+    ``content=null`` 与相对图像路径的规整与 SFT 侧同源（§1.4 单一真相源）。
 
     ``targets`` 以 JSON 字符串承载，避免 ms-swift 数据集层对嵌套结构做非预期展开。
     """
@@ -557,7 +723,7 @@ def build_grpo_rows(samples: list[Any], *, config: Any = None) -> list[dict[str,
             )
         rows.append(
             {
-                MESSAGES_KEY: build_ms_swift_messages(sample.messages),
+                MESSAGES_KEY: build_eval_form_messages(sample.messages),
                 GRASPO_TARGETS_COLUMN: json.dumps(sample.targets, ensure_ascii=False),
                 # 工具调用样本必须带上 ``tools`` schema：奖励适配器在 tool-call
                 # 路径上把它交给严格 XML 解析器做 required 参数校验（native 侧

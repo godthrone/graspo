@@ -79,6 +79,7 @@ def _install_no_torch_shim() -> None:
 _install_no_torch_shim()
 
 from graspo.flow.backend.msswift.dataset import (  # noqa: E402
+    build_eval_form_messages,
     build_grpo_rows,
     build_ms_swift_messages,
     build_opd_rows,
@@ -444,6 +445,47 @@ def test_grpo_row_is_flat_and_carries_targets_column(tmp_path: Path):
 
 
 # ── 4. 边界：没有 user 轮 / 空目标必须拒绝（§2.3 边界校验）────────────────────
+
+
+def test_grpo_multi_turn_prompt_renders_the_eval_form_frames():
+    """多轮 GRPO 行的题面与**评测题面同形**：历史轮是评测模板的帧，不是压平文本。
+
+    依据：评测侧把 messages 交给 ``chat_template.jinja``，历史轮渲成
+    ``<|im_start|>assistant`` + ``<tool_call>`` 与 ``<|im_start|>user`` +
+    ``<tool_response>``。压平口径把历史写成 ``[user] … [tool] OK`` 一行 ⇒ 两侧 prompt
+    在第 1975 字节分叉。帧写成文本的原因见 ``dataset.py`` 的 ``_EVAL_TURN_END`` 注释
+    （ms-swift 的 swift 后端要求 ``(query, response)`` 严格交替，表达不了连续 user 帧）。
+    """
+    sample = _elam_multi_turn()
+    row = build_grpo_rows([sample])[0]
+
+    text, images = _ms_swift_media_scan(row["messages"])
+
+    assert text == (
+        "<image><image>桌面场景<|im_end|>\n"
+        "<|im_start|>assistant\n"
+        "<tool_call>\n<function=extend_arm>\n<parameter=action_type>\n伸长手臂\n</parameter>\n"
+        "</function>\n</tool_call><|im_end|>\n"
+        "<|im_start|>user\n<tool_response>\nOK\n</tool_response><|im_end|>\n"
+        "<|im_start|>user\n"
+        "<image><image>继续"
+    ), "帧逐字符对齐评测模板；首帧与生成前缀由 ms-swift 加，不写进行里"
+    assert images == [
+        "../images/step0_l.jpg",
+        "../images/step0_r.jpg",
+        "../images/step1_l.jpg",
+        "../images/step1_r.jpg",
+    ], "真图仍在评测那个落点（按对话顺序）"
+
+
+def test_grpo_single_turn_prompt_is_unchanged():
+    """单轮样本两条渲染路径本就一致 ⇒ GRPO 行必须与压平口径逐字符相同。"""
+    sample = _elam_single_turn()
+
+    row = build_grpo_rows([sample])[0]
+
+    assert row["messages"] == build_ms_swift_messages(sample.messages)
+    assert build_eval_form_messages(sample.messages) == build_ms_swift_messages(sample.messages)
 
 
 def test_messages_without_user_turn_are_rejected():
