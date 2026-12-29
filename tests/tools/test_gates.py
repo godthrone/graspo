@@ -46,6 +46,11 @@ _PII_EMAIL = "dev" + "@" + "personal.example"  # PII 靶子（RFC 6761 保留域
 _VERSION_LIKE = "10." + "4." + "0." + "35"     # 与私网段同形的版本号（既有误报面）
 _RESERVED_IP = "192.0.2.7"                     # RFC 5737（注释里用，不属私网）
 _NET_LIKE = "192.0.2.0" + "/24"                # 网段写法（注释里用，保留文档段）
+_AWS_KEY_ID = "AKIA" + "IOSFODNN7EXAMPLE"      # 凭据靶子（AWS 文档示例访问密钥 ID）
+_AWS_SECRET_KEY = "wJalrXUtnFEMIK7MDENGbPxRfiCY" + "EXAMPLEKEY"  # 凭据靶子（同一条示例 secret 访问密钥）
+_FAKE_CREDENTIAL = "Sup3r" + "S3cretP4ssw0rd!"  # 硬编码口令靶子
+_PII_PHONE = "139" + "0" * 8                   # PII 靶子（合成占位号段）
+_DECLARED_EMAIL = "dev" + "@" + "team.project"  # 本地 config 声明域名下的地址（未声明即须被拒）
 
 
 GATES = {
@@ -135,9 +140,9 @@ def test_negative_secrets(tmp_path: Path) -> None:
     """注入假密钥 ⇒ gate_secrets 必须非 0 退出并报出文件名。"""
     repo = make_repo(tmp_path)
     (repo / "config_app.py").write_text(
-        'API_KEY = "AKIA_PH"\n'
-        'AWS_SECRET_ACCESS_KEY = "AWS_SECRET_PH"\n'
-        'password = "pw"\n',
+        'API_KEY = "' + _AWS_KEY_ID + '"\n'
+        + 'AWS_SECRET_ACCESS_KEY = "' + _AWS_SECRET_KEY + '"\n'
+        + 'password = "' + _FAKE_CREDENTIAL + '"\n',
         encoding="utf-8",
     )
     commit_all(repo)
@@ -193,7 +198,7 @@ def test_negative_pii_email(tmp_path: Path) -> None:
     """
     repo = make_repo(tmp_path)
     (repo / "contacts.md").write_text(
-        f"维护者邮箱：{_PII_EMAIL}\n联系手机：1390000XXXX\n", encoding="utf-8"
+        f"维护者邮箱：{_PII_EMAIL}\n联系手机：{_PII_PHONE}\n", encoding="utf-8"
     )
     commit_all(repo)
     proc = run_gate("pii", repo, "--tracked-only")
@@ -267,8 +272,8 @@ def test_consumer_mail_domain_is_classified_personal() -> None:
     # 允许集合：noreply / 保留域 / 本地 config 声明的项目身份
     assert gci.classify_identity("noreply@github.com", frozenset(), ()) is None
     assert gci.classify_identity("1+bot@users.noreply.github.com", frozenset(), ()) is None
-    assert gci.classify_identity("dev@team.example", frozenset(), ("team.project",)) is None
-    assert gci.classify_identity("dev@team.example", frozenset(), ()) == "unexpected_identity", (
+    assert gci.classify_identity(_DECLARED_EMAIL, frozenset(), ("team.project",)) is None
+    assert gci.classify_identity(_DECLARED_EMAIL, frozenset(), ()) == "unexpected_identity", (
         "未本地声明的域名不得被放行（失败方向必须是收紧）"
     )
     # 脱敏：回显不得出现完整地址

@@ -48,7 +48,7 @@
     {
       "rule": "cn_mobile",
       "path": "^<history:",
-      "content": "1380000XXXX",
+      "content": "138001380{3}",
       "reason": "运营商公开的示例号码（客服演示号），仓库历史中曾作为合成样例出现在 tests/e2e/test_smoke.py 与 README；已在提交 fbc8332「desensitize telecom-like data…」中清除出当前树（实测当前已跟踪文件零命中），仅存于不可回溯改写的 git 历史（§19.1）。不构成 PII，故仅对**历史命中**白名单化并保留理由；当前树若再出现该号码仍会阻断。"
     },
     {
@@ -88,45 +88,15 @@
       "reason": "命中项是 `gate_pii.py` 自身 `student_employee_id` 规则的 docstring、DESCRIPTION 与 re.compile 行（规则名字面量 + 英文别名 + `\\uXXXX` 转义词表）。规则自指，不是学号/工号数据。注：规则里的中文字面量已改用 `\\uXXXX` 转义承载（匹配能力不变，源码不再出现规则要抓的字面词）。"
     },
     {
-      "rule": "aws_access_key_id",
-      "path": "^tests/tools/test_gates\\.py$|^tools/gate_negative_demo\\.py$",
-      "content": "AKIA_PH",
-      "reason": "AWS 官方文档的规范化示例访问密钥 ID（公开文档值，非任何真实凭据）。夹具用它证明 gate_secrets 会真失败；豁免按 (规则, 两个夹具文件, 该合成串) 具名，不是排除整个 tests/tools/ 或 tools/gate_negative_demo.py。"
-    },
-    {
-      "rule": "hardcoded_credential",
-      "path": "^tests/tools/test_gates\\.py$|^tools/gate_negative_demo\\.py$",
-      "content": "AKIA_PH|Sup3rS3cretP4ssw0rd",
-      "reason": "合成口令与 AWS 官方文档示例值（`AKIA_PH` / `pw`），刻意用来证明硬编码凭据规则会真失败。非真实凭据。豁免按 (规则, 两个夹具文件, 该两个合成串) 具名。"
-    },
-    {
-      "rule": "private_key_block",
-      "path": "^tools/gate_negative_demo\\.py$",
-      "content": "BEGIN RSA PRIVATE KEY",
-      "reason": "合成 PEM 私钥块头（夹具用它证明私钥块规则会真失败），不含任何真实密钥材料。豁免仅覆盖该夹具文件的这一行。"
-    },
-    {
       "rule": "personal_email",
       "path": "^tests/tools/test_gates\\.py$|^tools/gate_negative_demo\\.py$",
       "content": "dev@personal\\.example",
       "reason": "合成个人邮箱，域名用 RFC 2606/6761 保留域 `personal.example`（永不解析、不属于任何人），夹具用它证明 PII 门禁会真失败。非真实个人身份。豁免按 (规则, 两个夹具文件, 该合成串) 具名。"
     },
     {
-      "rule": "cn_mobile",
-      "path": "^tests/tools/test_gates\\.py$|^tools/gate_negative_demo\\.py$",
-      "content": "1390000XXXX",
-      "reason": "合成手机号（明显的占位号段，不指向任何真实号码），夹具用它证明手机号规则会真失败。豁免按 (规则, 两个夹具文件, 该合成串) 具名。"
-    },
-    {
-      "rule": "private_ipv4",
-      "path": "^tests/tools/test_gates\\.py$|^tools/gate_negative_demo\\.py$",
-      "content": "10\\.20\\.30\\.(?:40|99)",
-      "reason": "文档式示例私网地址（在 RFC 1918 的 10.0.0.0/8 段内选定，不指向任何真实内网资产），夹具用它证明私网 IP 规则会真失败。豁免按 (规则, 两个夹具文件, 该合成串) 具名。"
-    },
-    {
       "rule": "*",
       "path": "^tools/gate_whitelist\\.json$",
-      "content": "AKIA_PH|Sup3rS3cretP4ssw0rd|BEGIN RSA PRIVATE KEY|1390000XXXX|10\\.20\\.30\\.40|1380000XXXX|internal use only|bastion host|用户原始数据|10\\.4\\.0\\.35|10\\.0\\.0\\.0|192\\.168|172\\.16\\.0\\.0|/data/prod/",
+      "content": "10\\.20\\.30\\.40|internal use only|bastion host|用户原始数据|10\\.4\\.0\\.35|10\\.0\\.0\\.0|192\\.168|172\\.16\\.0\\.0|/data/prod/",
       "reason": "命中项是**本白名单文件自身的条目文本**（内容正则 + 理由里引用的合成夹具值、包版本号与公开标准网段写法）。白名单必须描述它豁免什么，故必然复现这些字面量——这是白名单机制的固有自指。这里豁免的是**本文件**（且仅限这些已逐条具名说明的合成值/公开标准写法），不是整个 tools/：任何**不在本清单内**的命中仍会阻断。"
     }
   ]

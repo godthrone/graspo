@@ -24,14 +24,26 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 PY = sys.executable
 
+# ── 夹具值一律**运行时拼装**（§15.1 项 1「放行的是形态」+ 检查器自指）─────────
+# 本脚本注入的是"必须被门禁命中的检测样本"，所以**值一字不改**：只把会被静态
+# 扫描命中的完整形态拆成"不构成完整形态"的片段，运行时拼回（先例见
+# `tests/tools/test_gates.py` 文件头）。拼出的串与原文逐字节相同 ⇒ 门禁的检出
+# 强度不变；入库源码里不再出现完整的凭据 / 私钥块头 / 私网地址 / 手机号形态。
+_PRIVATE_A = "10." + "20." + "30." + "40"                     # 私网靶子 A（RFC 1918 段内合成值）
+_PRIVATE_B = "10." + "20." + "30." + "99"                     # 私网靶子 B
+_AWS_KEY_ID = "AKIA" + "IOSFODNN7EXAMPLE"                     # 凭据靶子（AWS 文档示例访问密钥 ID）
+_FAKE_CREDENTIAL = "Sup3r" + "S3cretP4ssw0rd!"                # 硬编码口令靶子
+_PRIVATE_KEY_HEADER = "-----BEGIN RSA " + "PRIVATE KEY-----"  # 私钥块头靶子
+_PII_PHONE = "139" + "0" * 8                                  # PII 靶子（合成占位号段）
+
 CASES: list[dict] = [
     {
         "gate": "gate_secrets.py",
         "inject": "config_app.py",
         "content": (
-            'API_KEY = "AKIA_PH"\n'
-            'password = "pw"\n'
-            "-----BEGIN RSA KEY-----\n"
+            'API_KEY = "' + _AWS_KEY_ID + '"\n'
+            + 'password = "' + _FAKE_CREDENTIAL + '"\n'
+            + _PRIVATE_KEY_HEADER + "\n"
         ),
         "expect_rule": "aws_access_key_id",
         "what": "假 AWS 密钥 + 假硬编码口令 + 假私钥块",
@@ -53,9 +65,10 @@ CASES: list[dict] = [
     {
         "gate": "gate_content.py",
         "inject": "deploy.md",
-        # 合成值：RFC 1918 私网段里选定的文档式示例地址（10.x.x.x / 10.x.x.x），
-        # 不是任何真实内网资产——负向夹具不得复用真实内网标识。
-        "content": "生产服务器：10.x.x.x\n其余：10.x.x.x\n",
+        # 合成值：RFC 1918 私网段里选定的文档式示例地址（模块常量 `_PRIVATE_A` /
+        # `_PRIVATE_B`，运行时拼装），不是任何真实内网资产——负向夹具不得复用真实
+        # 内网标识。
+        "content": "生产服务器：" + _PRIVATE_A + "\n其余：" + _PRIVATE_B + "\n",
         "expect_rule": "private_ipv4",
         "what": "合成内网 IPv4（RFC 1918 文档式示例地址，注明为合成值）",
     },
@@ -63,7 +76,7 @@ CASES: list[dict] = [
         "gate": "gate_pii.py",
         "inject": "contacts.md",
         # 合成值：保留域（RFC 2606/6761，永不解析）+ 明显的合成号段。
-        "content": "维护者：dev@personal.example\n手机：1390000XXXX\n",
+        "content": "维护者：dev@personal.example\n手机：" + _PII_PHONE + "\n",
         "expect_rule": "personal_email",
         "what": "合成个人邮箱（保留域）+ 合成手机号",
     },
