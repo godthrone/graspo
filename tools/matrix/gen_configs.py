@@ -925,12 +925,16 @@ def main():
         return 1
 
     _fals = {}
+    _cards_not_int: list[tuple[str, object]] = []
     for r in rows:
         if r.get("availability") == "blocked" and r.get("family"):
             try:
                 _fals.setdefault((r["family"], r.get("backend")), set()).add(int(r.get("cards") or 0))
-            except Exception:
-                pass
+            except (TypeError, ValueError):        # cards 不是整数 ⇒ 该档不进族级证伪判定
+                _cards_not_int.append((r["tier"], r.get("cards")))
+    if _cards_not_int:
+        print(f"WARN：以下档的 cards 不是整数、未参与族级证伪判定（同族 min_cards 结论可能偏松）："
+              f"{_cards_not_int}", file=sys.stderr)
     _combo = [r["tier"] for r in rows if combo_infeasible_still_runnable(r, _fals)]
     if _combo:
         print(f"FAIL-CLOSED：以下档与**同族同后端的实测证伪组合**冲突（同 cards 却未标 blocked）⇒ 拒绝产出：{_combo}")

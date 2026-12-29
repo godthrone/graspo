@@ -170,6 +170,7 @@ def detect_form_and_validate(checkpoint_dir: str) -> tuple[str, bool, str]:
     if any(f.startswith("model-") and f.endswith(".safetensors") and "-of-" in f for f in os.listdir(checkpoint_dir)):
         return ("full", True, "全参/HF 分片形态：命中 model-*-of-*.safetensors")
     # ★★ 起跑前 fail-closed：该形态**必须有可用评测通道**（单一真源在 eval.merged_export）
+    channel_assert_note = ""
     try:
         from graspo.eval.merged_export import ExportError as _ExportError  # noqa: PLC0415
         from graspo.eval.merged_export import assert_form_has_channel  # noqa: PLC0415
@@ -177,16 +178,19 @@ def detect_form_and_validate(checkpoint_dir: str) -> tuple[str, bool, str]:
             if _probe(_f, checkpoint_dir):
                 assert_form_has_channel(_f)
     except ImportError:
-        pass
+        # 单一真源不可导入 ⇒ 本次**跳过**通道断言（⛔ 不算通过、也不硬失败），原因进"说明"字段
+        channel_assert_note = "；★ 形态-通道断言已跳过（graspo.eval.merged_export 不可导入）"
     except _ExportError as exc:                   # ★ 只吞"无通道"这一类；⛔ 不用 Exception 掩盖真 bug
         raise SystemExit(f"FAIL-CLOSED：起跑前形态通道断言未通过：{exc}")
 
     if any(os.path.exists(os.path.join(checkpoint_dir, m)) for m in FORM_MARKERS["native_rank"]):
-        return ("native_rank", True, "native 形态：命中 manifest.json")
+        return ("native_rank", True, "native 形态：命中 manifest.json" + channel_assert_note)
     for pat in ("rank_",):
         if any(f.startswith(pat) and f.endswith(".pt") for f in os.listdir(checkpoint_dir)):
-            return ("native_rank", True, "native 形态：命中 rank_*.pt")
-    return ("unknown", False, f"目录存在但无任何形态标志文件（{sorted(os.listdir(checkpoint_dir))[:5]}）")
+            return ("native_rank", True, "native 形态：命中 rank_*.pt" + channel_assert_note)
+    return ("unknown", False,
+            f"目录存在但无任何形态标志文件（{sorted(os.listdir(checkpoint_dir))[:5]}）"
+            + channel_assert_note)
 
 
 def check_fresh(directory: str, phase: str, since_epoch: float | None = None) -> tuple[bool, str]:

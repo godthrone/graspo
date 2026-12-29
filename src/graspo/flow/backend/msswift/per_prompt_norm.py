@@ -444,11 +444,16 @@ def _log_position_diagnosis(
             piece = "?"
             argmax_piece = "?"
             if tokenizer is not None:
+                # ★ piece / argmax 各自解码：piece 解不出 ⇒ 保持既有占位符 "?"。
+                #   与改前（单个 try）的唯一差异就在这一态 —— 此时 argmax 仍会被解出、保留真值。
                 try:
                     piece = tokenizer.decode([token_ids[i]])
+                except Exception:  # noqa: BLE001 诊断绝不抛：解不出即保持既有占位符 "?"
+                    piece = "?"
+                try:
                     argmax_piece = tokenizer.decode([argmax_ids[i]])
-                except Exception:  # noqa: BLE001 诊断绝不抛
-                    pass
+                except Exception:  # noqa: BLE001 诊断绝不抛：同上
+                    argmax_piece = "?"
             lines.append(
                 f"  pos{i}: row={row} 文本下标={label_indices[i]} 批列={seq_pos - window_start} "
                 f"seq_pos={seq_pos} "

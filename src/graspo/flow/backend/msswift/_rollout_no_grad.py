@@ -221,7 +221,11 @@ def rollout_no_grad(config: Any) -> Iterator[dict]:
         return
 
     def _graspo_infer_no_grad(self: Any, *args: Any, **kwargs: Any) -> Any:
-        """改写后的 ``_infer``：多模态在全参下改走 ``no_grad``，其余逐字直通。"""
+        """改写后的 ``_infer``：多模态在全参下改走 ``no_grad``，其余逐字直通。
+
+        ``**kwargs`` 逐字透传给上游 ``_infer``：参数集由上游定义，本包装器不改签名
+        （故只能透传，无法写成显式参数）。
+        """
         meta = getattr(self, "model_meta", None)
         if not getattr(meta, "is_multimodal", False):
             ledger["passthrough_calls"] += 1

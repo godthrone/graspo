@@ -1475,6 +1475,7 @@ def distill_teacher():
     """
     import json as _json
     local = Path("tests/e2e/matrix54_manifest.json")
+    fallback_reason = "manifest 里没有 feasibility.opd_teacher.teacher_model_path"
     try:
         m = _json.loads(local.read_text(encoding="utf-8"))
         t = ((m.get("feasibility_model") or {}).get("opd_teacher")) or \
@@ -1495,11 +1496,12 @@ def distill_teacher():
                                       "unmeasured（教师侧未测算）⇒ 不得声称可行；待 P-25 上机测量后回填")),
                     "offload": True, "source": f"{local}::feasibility_model.opd_teacher",
                     "note": "配置里写的是**容器内**的教师模型路径（由 path_parts 拼成）；实际挂载源在起跑时决定——两者不要混用。"}
-    except Exception:
-        pass
+    except Exception as exc:   # noqa: BLE001
+        # 读不到 manifest ⇒ 落到下面的内置常量；原因写进返回值的 `source` 字段（§13.1 显式降级）
+        fallback_reason = f"manifest 不可读：{type(exc).__name__}: {exc}"
     # 兜底 = 已 pin 的常量（与 manifest 同值；manifest 缺失时不至于产出空 teacher）
     return {"model": "Qwen3.8-27B", "path_parts": ["models", "Qwen3.8-27B"], "offload": True,
-            "source": "内置常量（manifest 不可读时的兜底）"}
+            "source": f"内置常量（manifest 不可读时的兜底；{fallback_reason}）"}
 
 
 def recon_formula_foreign(row, text):

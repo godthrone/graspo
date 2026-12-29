@@ -1424,8 +1424,14 @@ def _fill_scope_probe() -> tuple[bool, bool]:
     return bad_hit, ok_clean
 
 
-def check_scope_fn(*args, **kwargs):
-    """自证辅助：`check_fill_scope.check_scope` 的惰性取用（⛔ 不在模块顶层 import 造环）。"""
+def check_scope_fn(base_text: str, filled_text: str, *,
+                   result_columns: tuple[str, ...],
+                   status_vocab: frozenset[str]) -> list[str]:
+    """自证辅助：`check_fill_scope.check_scope` 的惰性取用（⛔ 不在模块顶层 import 造环）。
+
+    参数与 `check_fill_scope.check_scope` 的两个位置参数 + 两个必填关键字参数一一对应
+    （⛔ 不写成 `**kwargs` 透传：§2.2 要求调用方一眼看出该传什么）。
+    """
     import importlib.util as _ilu
 
     _path = TOOL_DIR / "check_fill_scope.py"
@@ -1434,7 +1440,8 @@ def check_scope_fn(*args, **kwargs):
         _mod = _ilu.module_from_spec(_spec)
         sys.modules[_spec.name] = _mod
         _spec.loader.exec_module(_mod)
-    return sys.modules["_fill_scope_for_selftest"].check_scope(*args, **kwargs)
+    return sys.modules["_fill_scope_for_selftest"].check_scope(
+        base_text, filled_text, result_columns=result_columns, status_vocab=status_vocab)
 
 
 def real_th_raw():

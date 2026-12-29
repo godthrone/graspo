@@ -44,6 +44,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,22 +189,32 @@ def assert_mamba(needed: bool, value: int | None, blocks: int | None) -> None:
 
 
 # ── 远端探测（可关）───────────────────────────────────────────────────────────
+@dataclass(frozen=True)
 class Remote:
-    """部署机探测（`--no-ssh` 时全部走本机/显式入参）。"""
+    """远端探测目标（`--no-ssh` / `--dry-run` ⇒ `enabled=False`，全部走本机/显式入参）。"""
 
-    def __init__(self, enabled: bool, port: str, user: str | None, host: str | None):
-        self.enabled = enabled
-        self.port, self.user, self.host = port, user, host
-        if self.enabled and not (user and host):
+    enabled: bool
+    port: str
+    user: str | None
+    host: str | None
+
+    def __post_init__(self) -> None:
+        """fail-closed 校验（§15.1）：远端目标必须显式给出，⛔ 不回落成假地址。
+
+        ★ 放在类型自身 ⇒ 任何构造点都绕不过（构造完再查会漏掉直接 `Remote(...)` 的调用方）。
+        """
+        if self.enabled and not (self.user and self.host):
             die("§15.1：远端执行目标必须由 GRASPO_EVAL_SSH_USER / GRASPO_EVAL_SSH_HOST 提供"
                 "（缺失即 fail-closed，⛔ 不回落成假地址）")
 
-    def run(self, cmd: str) -> str:
-        if not self.enabled:
-            return ""
-        p = subprocess.run(["ssh", "-p", self.port, f"{self.user}@{self.host}", cmd],
-                           capture_output=True, text=True)
-        return (p.stdout or "").strip()
+
+def run_remote(remote: Remote, cmd: str) -> str:
+    """在部署机上执行 `cmd`；远端未启用（`--no-ssh`）⇒ 返回空串，调用方走本机路径。"""
+    if not remote.enabled:
+        return ""
+    p = subprocess.run(["ssh", "-p", remote.port, f"{remote.user}@{remote.host}", cmd],
+                       capture_output=True, text=True)
+    return (p.stdout or "").strip()
 
 
 # ── 渲染：评测脚本（保留既有回归约束的文本形态）──────────────────────────────────
@@ -412,13 +423,16 @@ def gen_teacher_eval(*, args, manifest: dict, mt: dict, cal: dict, offline: bool
     # ── §7 形态 + 教师 checkpoint（离线按显式入参/形态推定，并显式标注）─────────────────
     ck, form, form_why = args.checkpoint, args.form, ""
     if not offline:
-        ck = ck or remote.run(f"ls -d {tree}/runs/{ttier}/{ttier}/v*/checkpoint-* 2>/dev/null | tail -1")
+        ck = ck or run_remote(
+            remote, f"ls -d {tree}/runs/{ttier}/{ttier}/v*/checkpoint-* 2>/dev/null | tail -1")
         if not ck:
-            ck = remote.run(f"ls -d {tree}/runs/{ttier}/{ttier}/final 2>/dev/null | tail -1")
+            ck = run_remote(
+                remote, f"ls -d {tree}/runs/{ttier}/{ttier}/final 2>/dev/null | tail -1")
         if not ck:
             die(f"教师档 {ttier} 无可加载 checkpoint（§7 前置：教师档必须先于 OPD 档跑完）", 1)
-        out = remote.run(f"PYTHONPATH={tree}.hostdeps python3 {tree}/scripts/run_guards.py form "
-                         f"--checkpoint {ck}")
+        out = run_remote(
+            remote, f"PYTHONPATH={tree}.hostdeps python3 {tree}/scripts/run_guards.py form "
+                    f"--checkpoint {ck}")
         form = (out.split("]")[0].strip("[") if out else "")
         form_why = f"run_guards form ← {out}"
     if not ck:
@@ -596,12 +610,16 @@ def main(argv=None) -> int:
     # ── §7 形态 + checkpoint（离线时按显式入参/形态推定，并**显式标注**）──────────────
     ck, form, form_why = args.checkpoint, args.form, ""
     if not offline:
-        ck = ck or remote.run(f"ls -d {tree}/runs/{args.tier}/{args.tier}/v*/checkpoint-* 2>/dev/null | tail -1")
+        ck = ck or run_remote(
+            remote, f"ls -d {tree}/runs/{args.tier}/{args.tier}/v*/checkpoint-* 2>/dev/null | tail -1")
         if not ck:
-            ck = remote.run(f"ls -d {tree}/runs/{args.tier}/{args.tier}/final 2>/dev/null | tail -1")
+            ck = run_remote(
+                remote, f"ls -d {tree}/runs/{args.tier}/{args.tier}/final 2>/dev/null | tail -1")
         if not ck:
             die("无 checkpoint（§7 前置：先跑完训练再接评测）", 1)
-        out = remote.run(f"PYTHONPATH={tree}.hostdeps python3 {tree}/scripts/run_guards.py form --checkpoint {ck}")
+        out = run_remote(
+            remote, f"PYTHONPATH={tree}.hostdeps python3 {tree}/scripts/run_guards.py "
+                    f"form --checkpoint {ck}")
         form = (out.split("]")[0].strip("[") if out else "")
         form_why = f"run_guards form ← {out}"
     if not ck:
