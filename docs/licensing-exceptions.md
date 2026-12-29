@@ -42,7 +42,7 @@
 | 7 | `nvidia-cudnn-cu13` | 9.19.0.56 | `LicenseRef-NVIDIA-Proprietary` | 二进制 wheel（运行时 cuDNN） | 同上 |
 | 8 | `nvidia-cufft` | 12.0.0.61 | `LicenseRef-NVIDIA-Proprietary`（+ `Other/Proprietary`） | 二进制 wheel（运行时 FFT） | 同上 |
 | 9 | `nvidia-cufile` | 1.15.1.6 | `LicenseRef-NVIDIA-Proprietary`（+ `Other/Proprietary`） | 二进制 wheel（运行时文件 IO 加速） | 同上 |
-| 10 | `nvidia-curand` | 10.4.0.35 | `LicenseRef-NVIDIA-Proprietary`（+ `Other/Proprietary`） | 二进制 wheel（运行时 RNG） | 同上；版本号 `10.4.0.35` 撞私网段属 §15.1 已登记假阳性 |
+| 10 | `nvidia-curand` | 10.4.0.35 | `LicenseRef-NVIDIA-Proprietary`（+ `Other/Proprietary`） | 二进制 wheel（运行时 RNG） | 同上；版本号（version）`10.4.0.35` 撞私网段属 §15.1 已登记假阳性 |
 | 11 | `nvidia-cusolver` | 12.0.4.66 | `LicenseRef-NVIDIA-Proprietary`（+ `Other/Proprietary`） | 二进制 wheel（运行时 solver） | 同上 |
 | 12 | `nvidia-cusparse` | 12.6.3.3 | `LicenseRef-NVIDIA-Proprietary`（+ `Other/Proprietary`） | 二进制 wheel（运行时 sparse） | 同上 |
 | 13 | `nvidia-cusparselt-cu13` | 0.8.0 | `NVIDIA Proprietary Software` | 二进制 wheel（运行时 sparse-LT） | 同上 |

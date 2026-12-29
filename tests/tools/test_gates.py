@@ -600,7 +600,7 @@ def test_content_keeps_bare_form_boundary_for_slash_prefixed_version(tmp_path: P
     """★ 不误伤（负向对照）：**斜杠前缀的版本号**（斜杠前缀的版本号形态）必须仍不命中。
 
     这条钉的是"补 URL 分支**没有**顺手把裸写分支的前置边界放宽成不含 `/`"：
-    若把 `(?<![\\dA-Za-z_.\\-/])` 里的 `/` 去掉，`nvidia_curand-10.3.5.147` 之外还会
+    若把 `(?<![\\dA-Za-z_.\\-/])` 里的 `/` 去掉，version 形态的 `nvidia_curand-10.3.5.147` 之外还会
     多出 `…/<斜杠前缀版本号>` 这一整类误报（本仓里就是 `uv.lock` / `Dockerfile.msswift` 的
     包版本号、网段写法）。URL 分支单独吃 `scheme://`，裸写分支逐字未改。
     """

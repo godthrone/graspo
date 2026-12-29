@@ -253,22 +253,22 @@ RUN python scripts/check_env_versions.py --local
 # 追加在文件末尾 ⇒ 前面所有层缓存保持命中。
 # 版本按 §6 精确 pin（与旧镜像逐项一致，不做"最新 13.0"式漂移）；
 # apt 走既有 ARG 代理模式（§7.1：代理不入 ENV）。
-ARG CUDA13_NVCC=13.0.88-1
-ARG CUDA13_CUDART=13.0.96-1
-ARG CUDA13_COMPILER=13.0.3-1
-ARG CUDA13_CURAND=10.4.0.35-1
+ARG CUDA13_NVCC_version=13.0.88-1
+ARG CUDA13_CUDART_version=13.0.96-1
+ARG CUDA13_COMPILER_version=13.0.3-1
+ARG CUDA13_CURAND_version=10.4.0.35-1
 RUN export http_proxy="${HTTP_PROXY:-}" https_proxy="${HTTPS_PROXY:-}" \
     HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
     && apt-get update -o Acquire::Retries=10 -o Acquire::http::Timeout=30 \
     && apt-get install -y --no-install-recommends \
     -o Acquire::Retries=10 -o Acquire::http::Timeout=30 \
-    cuda-nvcc-13-0="${CUDA13_NVCC}" \
-    cuda-cudart-13-0="${CUDA13_CUDART}" \
-    cuda-cudart-dev-13-0="${CUDA13_CUDART}" \
-    cuda-compiler-13-0="${CUDA13_COMPILER}" \
-    cuda-minimal-build-13-0="${CUDA13_COMPILER}" \
-    libcurand-dev-13-0="${CUDA13_CURAND}" \
-    libcurand-13-0="${CUDA13_CURAND}" \
+    cuda-nvcc-13-0="${CUDA13_NVCC_version}" \
+    cuda-cudart-13-0="${CUDA13_CUDART_version}" \
+    cuda-cudart-dev-13-0="${CUDA13_CUDART_version}" \
+    cuda-compiler-13-0="${CUDA13_COMPILER_version}" \
+    cuda-minimal-build-13-0="${CUDA13_COMPILER_version}" \
+    libcurand-dev-13-0="${CUDA13_CURAND_version}" \
+    libcurand-13-0="${CUDA13_CURAND_version}" \
     && rm -rf /var/lib/apt/lists
 
 # 显式指向 13.0：`/usr/local/cuda` 是 alternatives 链接（当前 → cuda-13.2；
@@ -287,10 +287,10 @@ RUN set -eux; \
     v="$("${CUDA_HOME}/bin/nvcc" --version | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)"; \
     echo "system cuda toolkit = ${v}"; \
     [ "${v}" = "13.0" ] || { echo "TOOLKIT-CHANNEL FAILED: ${v}"; exit 1; }; \
-    for spec in "cuda-nvcc-13-0=${CUDA13_NVCC}" "cuda-cudart-13-0=${CUDA13_CUDART}" \
-                "cuda-cudart-dev-13-0=${CUDA13_CUDART}" "cuda-compiler-13-0=${CUDA13_COMPILER}" \
-                "cuda-minimal-build-13-0=${CUDA13_COMPILER}" "libcurand-dev-13-0=${CUDA13_CURAND}" \
-                "libcurand-13-0=${CUDA13_CURAND}"; do \
+    for spec in "cuda-nvcc-13-0=${CUDA13_NVCC_version}" "cuda-cudart-13-0=${CUDA13_CUDART_version}" \
+                "cuda-cudart-dev-13-0=${CUDA13_CUDART_version}" "cuda-compiler-13-0=${CUDA13_COMPILER_version}" \
+                "cuda-minimal-build-13-0=${CUDA13_COMPILER_version}" "libcurand-dev-13-0=${CUDA13_CURAND_version}" \
+                "libcurand-13-0=${CUDA13_CURAND_version}"; do \
       want="${spec#*=}"; pkg="${spec%%=*}"; got="$(dpkg-query -W -f='${Version}' "${pkg}")"; \
       echo "pin ${pkg}: want=${want} got=${got}"; \
       [ "${got}" = "${want}" ] || { echo "PIN FAILED: ${pkg} want=${want} got=${got}"; exit 1; }; \
