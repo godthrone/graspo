@@ -33,6 +33,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -185,8 +186,8 @@ def _kill_leftover_stub(tmp_path: Path) -> None:
         try:
             subprocess.run(["kill", f"-{sig}", str(pid)], check=False,
                            capture_output=True, timeout=10)
-        except (OSError, subprocess.TimeoutExpired):     # pragma: no cover
-            pass
+        except (OSError, subprocess.TimeoutExpired) as exc:   # pragma: no cover
+            print(f"⚠ 收尾 kill -{sig} {pid} 失败：{exc!r}", file=sys.stderr)
 
 
 # ── ① 红：旧版 entry.sh 挂到超时 ─────────────────────────────────────────────

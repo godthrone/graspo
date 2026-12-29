@@ -584,6 +584,6 @@ bash tools/matrix/new_round.sh --date 20261023
 - `run_self_proof.py`：篡改锚点与"只改 rows 数值"的档号原先写死 `T001` / `T028`，
   数据件换代成 124 档 `M001…M124` 后锚点静默不命中 ⇒ 自证直接崩。现改为**取数据件首行档号现算**
   （与档号无关的稳定锚）；对象已消失的自证项同样登记在 `RETIRED_2026_10_22` 并逐条打印。
-- `tests/e2e/legacy_matrix54.data.json`：`matrix54` 清单跨件核对校验的是**旧 54 档世代**，
+- `tests/e2e/matrix54_archived.data.json`：`matrix54` 清单跨件核对校验的是**旧 54 档世代**，
   内容逐字取自提交 `dece5b5` 的 `docs/capability-matrix.data.json`（矩阵侧输入换成该夹具，
   **断言本体未改**）。等 124 档清单/档位配置重生成后，应改指新世代并删除该夹具。

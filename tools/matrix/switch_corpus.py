@@ -443,7 +443,7 @@ def semantic_followups() -> list[dict]:
          "issue": ("切换后若用**绝对** ``--repo-root`` 重跑 ``--tier-set m68``，它会把绝对路径写进 "
                    "``source_files.m68_frozen.relative_path`` / ``tiers[].source_jsonl``（沿用其既有行为）"),
          "action": "重跑时留在仓根并用默认 ``--repo-root .``；或另派小修把该路径固定为仓根相对"},
-        {"path": "tests/e2e/matrix54_manifest{,_source,_fsdp}.json、legacy_matrix54.data.json",
+        {"path": "tests/e2e/matrix54_manifest{,_source,_fsdp}.json、matrix54_archived.data.json",
          "locator": "各 1 处旧 sha",
          "issue": "旧 54 档世代的历史留痕，与 68 档无关",
          "action": "⛔ 不改（改了会伪造历史）"},
@@ -811,15 +811,19 @@ def main(argv: list[str] | None = None) -> int:
 
     except Exception as exc:  # noqa: BLE001 - 任何异常都要走回滚（退路优先）
         print(f"\nFATAL: {exc}\n→ 回滚到备份 {bdir}", file=sys.stderr)
+        chmod_failed: list[tuple[str, str]] = []
         for path, old_mode in unlocked:
             try:
                 os.chmod(path, old_mode)
-            except OSError:
-                pass
+            except OSError as chmod_exc:      # 复原失败也要报出来（§13.1：不许静默吞）
+                chmod_failed.append((rel(path, root), str(chmod_exc)))
         report = restore(root, bdir)
         bad = [r for r in report if not r["restored"]]
         print(f"回滚：{len(report) - len(bad)}/{len(report)} 件已还原"
               + ("" if not bad else f"；⚠ 未还原：{[b['path'] for b in bad]}"), file=sys.stderr)
+        if chmod_failed:
+            print(f"回滚：⚠ 冻结位（chmod）复原失败 {len(chmod_failed)} 件：{chmod_failed}",
+                  file=sys.stderr)
         return 1
 
 

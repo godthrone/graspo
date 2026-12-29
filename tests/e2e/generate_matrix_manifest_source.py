@@ -1730,7 +1730,7 @@ def check(manifest_path: Path, allow_unverified_subset_check: bool = False,
     #    `manifest.per_epoch == docs.per_epoch_steps`（全 54 档；具名豁免 T017/T018 = W-7 既有，
     #    且豁免必须"确实仍在漂"，否则报陈旧 ⇒ 逼下一轮删出）。
     # ★ 2026-10-22：允许显式指定**矩阵侧输入**（缺省仍读 `docs/capability-matrix.data.json`）。
-    #   用途：本模块校验的是旧 54 档世代，矩阵侧改读冻结夹具 `tests/e2e/legacy_matrix54.data.json`；
+    #   用途：本模块校验的是旧 54 档世代，矩阵侧改读冻结夹具 `tests/e2e/matrix54_archived.data.json`；
     #   ⛔ 判据本体与返回值语义一字未改（多一个可选入参，缺省行为不变）。
     cross = cross_check_manifest_against_matrix(manifest_path, matrix_path=matrix_path)
     # ★★ epoch 单真相源（2026-10-16）：扰动 v1 常量 ⇒ 除具名豁免档外不得有任何变化。

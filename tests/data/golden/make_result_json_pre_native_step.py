@@ -943,8 +943,8 @@ def timeout_artifact_evidence(*, run_dir: Path, exit_code: int | None,
                 if m:
                     try:
                         train_runtime = float(m.group(1))
-                    except ValueError:
-                        pass
+                    except ValueError:      # 解析不动 ⇒ 丢弃这一处读数（保留既有值/None 哨兵）
+                        continue
     cond["trainer_main_returned"] = {
         "ok": finish is not None,
         "detail": (f"stdout.log:{finish['line']} {finish['raw']!r}" if finish
@@ -1148,8 +1148,8 @@ def operator_stop_evidence(*, run_dir: Path, tier: str, exit_code: int | None,
                 if m:
                     try:
                         train_runtime = float(m.group(1))
-                    except ValueError:
-                        pass
+                    except ValueError:      # 解析不动 ⇒ 丢弃这一处读数（保留既有值/None 哨兵）
+                        continue
     cond["trainer_main_returned"] = {
         "ok": finish is not None,
         "detail": (f"stdout.log:{finish['line']} {finish['raw']!r}" if finish
