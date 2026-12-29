@@ -70,6 +70,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+# ★ §12.2（单类文件的文件名须编码类名功能部分）：异常类 `Refusal` 单独落在同目录
+#   `refusal.py`（文件名 = 类名 snake），此处接回本模块 —— 本文件的
+#   `raise Refusal(...)` / `except Refusal` 因此零改动。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from refusal import Refusal  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_HTML = ROOT / "docs" / "graspo-algorithm.html"
 DEFAULT_MANIFEST = ROOT / "tests" / "e2e" / "matrix68_manifest.json"
@@ -99,10 +105,6 @@ RE_EVIDENCE = re.compile(r"^(?:[\w./\\-]+\.(?:py|sh|json|yaml|yml|html|md):\d+(?
                          r"|[\w./\\-]+::[\w:\[\]{}\-., =]+)$")
 
 _TAG_RE = re.compile(r"<[^>]+>")
-
-
-class Refusal(Exception):
-    """拒签（rc=2）。消息必须点名**缺什么证据 / 违反了哪条**。"""
 
 
 # ── 读：算法说明第 9 节 ─────────────────────────────────────────────────────

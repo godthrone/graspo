@@ -359,6 +359,8 @@ EXCLUSIONS: dict[str, str] = {
     "scripts/note_style.py": "纯模块（无 __main__/无 CLI）：矩阵备注列的「说人话」口径唯一真相源，被 make_result_json/backfill_matrix/normalize_notes import",
     "tools/check_env.py": "★ 依赖校验入口：自身即门禁脚本，缺依赖时非零退出（不易做常设冒烟）",
     "tools/gate_common.py": "门禁库（无 __main__），由 6 个 gate 入口间接覆盖",
+    "tools/matrix/refusal.py": "纯模块（无 __main__/无 CLI）：单类文件只定义 Refusal 异常（§12.2），被 sign_graspo_invariants 接回，不是启动脚本",
+    "tools/matrix/plan_error.py": "纯模块（无 __main__/无 CLI）：单类文件只定义 PlanError 异常（§12.2），被 switch_corpus 接回，不是启动脚本",
 }
 
 

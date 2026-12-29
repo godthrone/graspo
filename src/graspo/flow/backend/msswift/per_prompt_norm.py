@@ -36,7 +36,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from typing import Any, NamedTuple
+from dataclasses import dataclass
+from typing import Any
 
 import torch
 
@@ -67,7 +68,8 @@ ROW_GROUP_KEYS_ATTR = "graspo_row_group_keys"
 ANSWER_POSITIONS_ATTR = "graspo_answer_positions"
 
 
-class AnswerPosition(NamedTuple):
+@dataclass(frozen=True)
+class AnswerPosition:
     """一行的**一个**答案位置（取 π 的定标点）。
 
     - ``label_index``：**文本侧**下标（``completion_token_labels`` 的第几个 token）。
@@ -85,6 +87,7 @@ class AnswerPosition(NamedTuple):
       （< 1 就是「我在张量里选中的位置不是文本里那个答案 token」）。
     """
 
+    # §8.4 / §12.2 数据容器：**只按字段访问**，⛔ 不需要元组语义（下标 / 解包 / 当 dict 键）。
     label_index: int
     column: int
     advantage: float

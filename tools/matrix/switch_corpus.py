@@ -77,6 +77,7 @@ from pathlib import Path
 #   本文件其余常量是**仓根相对**字符串（与 `DATA_JSON` 等同表），此处取的也是相对形态。
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths as _paths  # noqa: E402
+from plan_error import PlanError  # noqa: E402
 
 # ── 事实常量（唯一来源：本包输入）─────────────────────────────────────────────
 #: 切换前的 100 条冻结语料 sha256（mini 冒烟集 100 条；68 个 M 档在盘实体的现值）。
@@ -114,10 +115,6 @@ VERIFY = "tools/matrix/verify_matrix.py"
 
 #: 备份根（仓根下；=\ `.local/\` 已整体不入 git）。会话级目录名写死，便于指挥官复核。
 WORKSPACE_REL = ".local/hb-workspace/20261022-baseline-r1/task-corpus-switch"
-
-
-class PlanError(RuntimeError):
-    """在盘状态与计划前提不符（零写入退出，rc=4）。"""
 
 
 # ── 小工具 ───────────────────────────────────────────────────────────────────
