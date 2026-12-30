@@ -741,8 +741,8 @@ Each run writes to `training.output_dir`:
 - `logs/train_batches.readable.jsonl`: one row per optimize-trigger batch;
 - `logs/rank_metrics.rank_*.jsonl`: per-rank memory, timing, LoRA, and optimizer
   diagnostics;
-- `logs/error.log`: aggregated ERROR-level text events (a group judged invalid —
-  an empty group — and a group skipped for `no_trainable_token`);
+- `logs/<run_id>/error.log`: aggregated ERROR-level text events (a group judged
+  invalid — an empty group — and a group skipped for `no_trainable_token`);
 - `logs/timing_events.jsonl`: timing diagnostics for each phase;
 - `epoch_*`: epoch-end recoverable checkpoints (when `save_checkpoint_every_epoch` is true);
 - `step_*`: periodic recoverable checkpoints (when `save_steps > 0`);

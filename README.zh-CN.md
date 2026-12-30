@@ -571,7 +571,7 @@ export:
 - `logs/rollouts.raw.jsonl`：replay tensors、masks、old logprobs、advantages 和 reward metadata（仅终结 attempt）；
 - `logs/train_batches.readable.jsonl`：每个 optimize-trigger batch 一行；
 - `logs/rank_metrics.rank_*.jsonl`：每 rank 显存、耗时、LoRA 和 optimizer 诊断；
-- `logs/error.log`：ERROR 级别文本事件汇聚（被判 invalid 的空组、因 `no_trainable_token` 跳过的组）；
+- `logs/<run_id>/error.log`：ERROR 级别文本事件汇聚（被判 invalid 的空组、因 `no_trainable_token` 跳过的组）；
 - `logs/timing_events.jsonl`：各阶段 timing 诊断；
 - `epoch_*`：每个 epoch 结束时的可恢复 checkpoint（当 `save_checkpoint_every_epoch` 为 true 时）；
 - `step_*`：周期性可恢复 checkpoint（当 `save_steps > 0` 时）；
