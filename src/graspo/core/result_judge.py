@@ -685,6 +685,234 @@ A4_TIER_CALIBRATIONS: tuple[A4TierCalibration, ...] = (
             "（AO1 §③；未做留一）"
         ),
     ),
+    # ── T002 · ms-swift/2卡/CPT · 9B/LoRA ──
+    A4TierCalibration(
+        backend="ms-swift",
+        cards=2,
+        algorithm="CPT",
+        tol=0.008686351776123313,
+        worst_pair=0.005790901184082209,
+        n=5,
+        outcome=A4_OUTCOME_CALIBRATED,
+        provenance=(
+            "T002 · ms-swift · 2 卡 · CPT · 9B · LoRA · 卡集 {2,3} 同配置 **独立跑** n=5（5 个"
+            "各自完整 runner 进程 + 各自 RUN_ROOT；清单 4d88b842431a…；镜像 graspo:v0.28.11）。"
+            "终态 loss（末个训练步，口径同 collector 的 series_source）：2.435243034362793 / 2.4"
+            "393606185913086 / 2.441033935546875 / 2.436757659912109"
+            "5 / 2.43564395904541。最坏对 = max|Li−Lj| = 0.005790901184082209；1.5 × 最坏对 = 0.00"
+            "8686351776123313。可标定性门：G1 首步逐位相同=True（首步值 2.6045775413513184 全部相同"
+            "）、G2 末步非退化=True。被判双跑（既有 runs/r1 × runs/r2，与池**互斥**）：终态差=0.00"
+            "24799346923827237、首步差=0.0。采样日期：远端机时钟 2026-09-22。出处：.local/hb-worksp"
+            "ace/20260921-150941/a4-calibration/rig/{a4cal_driver.py,a4cal_extract.py}；抽取产物 ru"
+            "ns/a4cal-b1/extracted_pools.json；入表裁定：指挥官 2026-09-22 第 1 批工作包（J1–J5）。"
+        ),
+        model="9B",
+        mode="LoRA",
+        representative_tier="T002",
+        card_set=(2, 3),
+        model_scope="9B/LoRA",
+        sampled_at="远端机时钟 2026-09-22",
+        split_check=(
+            "留一/半分核对：n≥5 全池最坏对为 0.005790901184082209；（本批读数已逐跑落 RUN_ROOT"
+            "，可随时复算）"
+        ),
+    ),
+    # ── T014 · ms-swift/2卡/SFT · 9B/LoRA ──
+    A4TierCalibration(
+        backend="ms-swift",
+        cards=2,
+        algorithm="SFT",
+        tol=0.00822281241416932,
+        worst_pair=0.005481874942779547,
+        n=5,
+        outcome=A4_OUTCOME_CALIBRATED,
+        provenance=(
+            "T014 · ms-swift · 2 卡 · SFT · 9B · LoRA · 卡集 {2,3} 同配置 **独立跑** n=5（5 个"
+            "各自完整 runner 进程 + 各自 RUN_ROOT；清单 4d88b842431a…；镜像 graspo:v0.28.11）。"
+            "终态 loss（末个训练步，口径同 collector 的 series_source）：0.05435123443603516 / "
+            "0.05702762603759766 / 0.05218083262443542 / 0.05154575109481811 / 0.05344145894050"
+            "598。最坏对 = max|Li−Lj| = 0.005481874942779547；1.5 × 最坏对 = 0.0082228124141693"
+            "2。可标定性门：G1 首步逐位相同=True（首步值 1.1353046894073486 全部相同）、G2 末步"
+            "非退化=True。被判双跑（既有 runs/r1 × runs/r2，与池**互斥**）：终态差=0.0001860618"
+            "59130858、首步差=0.0。采样日期：远端机时钟 2026-09-22。出处：.local/hb-workspace/202"
+            "60921-150941/a4-calibration/rig/{a4cal_driver.py,a4cal_extract.py}；抽取产物 runs/"
+            "a4cal-b1/extracted_pools.json；入表裁定：指挥官 2026-09-22 第 1 批工作包（J1–J5）"
+            "。"
+        ),
+        model="9B",
+        mode="LoRA",
+        representative_tier="T014",
+        card_set=(2, 3),
+        model_scope="9B/LoRA",
+        sampled_at="远端机时钟 2026-09-22",
+        split_check=(
+            "留一/半分核对：n≥5 全池最坏对为 0.005481874942779547；（本批读数已逐跑落 RUN_ROOT"
+            "，可随时复算）"
+        ),
+    ),
+    # ── T026 · ms-swift/2卡/SFT · 27B/LoRA ──
+    A4TierCalibration(
+        backend="ms-swift",
+        cards=2,
+        algorithm="SFT",
+        tol=0.006967538595199583,
+        worst_pair=0.004645025730133055,
+        n=5,
+        outcome=A4_OUTCOME_CALIBRATED,
+        provenance=(
+            "T026 · ms-swift · 2 卡 · SFT · 27B · LoRA · 卡集 {2,3} 同配置 **独立跑** n=5（5 个"
+            "各自完整 runner 进程 + 各自 RUN_ROOT；清单 4d88b842431a…；镜像 graspo:v0.28.11）。"
+            "终态 loss（末个训练步，口径同 collector 的 series_source）：0.0504931390285492 / 0"
+            ".05349552631378174 / 0.0497253805398941 / 0.04885050058364868 / 0.0524044036865234"
+            "4。最坏对 = max|Li−Lj| = 0.004645025730133055；1.5 × 最坏对 = 0.006967538595199583"
+            "。可标定性门：G1 首步逐位相同=True（首步值 0.6843166947364807 全部相同）、G2 末步"
+            "非退化=True。被判双跑（既有 runs/r1 × runs/r2，与池**互斥**）：终态差=0.0017866611"
+            "480712863、首步差=0.0。采样日期：远端机时钟 2026-09-22。出处：.local/hb-workspace/20"
+            "260921-150941/a4-calibration/rig/{a4cal_driver.py,a4cal_extract.py}；抽取产物 runs"
+            "/a4cal-b1/extracted_pools.json；入表裁定：指挥官 2026-09-22 第 1 批工作包（J1–J5）"
+            "。"
+        ),
+        model="27B",
+        mode="LoRA",
+        representative_tier="T026",
+        card_set=(2, 3),
+        model_scope="27B/LoRA",
+        sampled_at="远端机时钟 2026-09-22",
+        split_check=(
+            "留一/半分核对：n≥5 全池最坏对为 0.004645025730133055；（本批读数已逐跑落 RUN_ROOT"
+            "，可随时复算）"
+        ),
+    ),
+    # ── T001 · ms-swift/1卡/CPT · 9B/LoRA ──
+    A4TierCalibration(
+        backend="ms-swift",
+        cards=1,
+        algorithm="CPT",
+        tol=0.015250682830810547,
+        worst_pair=0.010167121887207031,
+        n=10,
+        outcome=A4_OUTCOME_CALIBRATED,
+        provenance=(
+            "T001 · ms-swift · 1 卡 · CPT · 9B · LoRA · 卡集 {2} 同配置 **独立跑** n=10（10 个"
+            "各自完整 runner 进程 + 各自 RUN_ROOT；清单 4d88b842431a…；镜像 graspo:v0.28.11）。"
+            "终态 loss（末个训练步，口径同 collector 的 series_source）：2.1238351821899415 / 2"
+            ".126342010498047 / 2.124553680419922 / 2.1254140853881838 / 2.123360824584961 / 2."
+            "118296813964844 / 2.128463935852051 / 2.127536392211914 / 2.1252204895019533 / 2.1"
+            "19770050048828。最坏对 = max|Li−Lj| = 0.010167121887207031；1.5 × 最坏对 = 0.01525"
+            "0682830810547。可标定性门：G1 首步逐位相同=True（首步值 2.621496438980102"
+            "5 全部相同）、G2 末步非退化=True。被判双跑（既有 runs/r1 × runs/r2，与池**互斥**）："
+            "终态差=0.008736419677734641、首步差=0.0。采样日期：远端机时钟 2026-09-22。出处：.loca"
+            "l/hb-workspace/20260921-150941/a4-calibration/rig/{a4cal_driver.py,a4cal_extract.py}；"
+            "抽取产物 runs/a4cal-b1/extracted_pools.json；入表裁定：指挥官 2026-09-22 第 1 批工"
+            "作包（J1–J5）。"
+        ),
+        model="9B",
+        mode="LoRA",
+        representative_tier="T001",
+        card_set=(2,),
+        model_scope="9B/LoRA",
+        sampled_at="远端机时钟 2026-09-22",
+        split_check=(
+            "留一/半分核对：n≥5 全池最坏对为 0.010167121887207031；（本批读数已逐跑落 RUN_ROOT"
+            "，可随时复算）"
+        ),
+    ),
+    # ── T007 · ms-swift/1卡/CPT · 27B/LoRA ──
+    A4TierCalibration(
+        backend="ms-swift",
+        cards=1,
+        algorithm="CPT",
+        tol=0.04675,
+        worst_pair=0.04872913360595721,
+        n=5,
+        outcome=A4_OUTCOME_CALIBRATED,
+        provenance=(
+            "T007 · ms-swift · 1 卡 · CPT · 27B · LoRA · 卡集 {4} 同配置 **独立跑** n=5（5 个各"
+            "自完整 runner 进程 + 各自 RUN_ROOT；清单 4d88b842431a…；镜像 graspo:v0.28.11）。终"
+            "态 loss（末个训练步，口径同 collector 的 series_source）：2.251996612548828 / 2.25"
+            "95998764038088 / 2.2108707427978516 / 2.2437870025634767 / 2.2131778717041017。最"
+            "坏对 = max|Li−Lj| = 0.04872913360595721；1.5 × 最坏对 = 0.07309370040893581。可标"
+            "定性门：G1 首步逐位相同=True（首步值 3.417480230331421 全部相同）、G2 末步非退化=T"
+            "rue。被判双跑（既有 runs/r1 × runs/r2，与池**互斥**）：终态差=0.041434288024902344"
+            "、首步差=0.0。采样日期：远端机时钟 2026-09-22。出处：.local/hb-workspace/20260921-15"
+            "0941/a4-calibration/rig/{a4cal_driver.py,a4cal_extract.py}；抽取产物 runs/a4cal-b1"
+            "/extracted_pools.json；入表裁定：指挥官 2026-09-22 第 1 批工作包（J1–J5）。"
+        ),
+        model="27B",
+        mode="LoRA",
+        representative_tier="T007",
+        card_set=(4,),
+        model_scope="27B/LoRA",
+        sampled_at="远端机时钟 2026-09-22",
+        split_check=(
+            "留一/半分核对：n≥5 全池最坏对为 0.04872913360595721；（本批读数已逐跑落 RUN_ROOT，"
+            "可随时复算）"
+        ),
+    ),
+    # ── T011 · native/2卡/SFT · 9B/LoRA ──
+    A4TierCalibration(
+        backend="native",
+        cards=2,
+        algorithm="SFT",
+        tol=0.022979736328125,
+        worst_pair=0.01531982421875,
+        n=5,
+        outcome=A4_OUTCOME_CALIBRATED,
+        provenance=(
+            "T011 · native · 2 卡 · SFT · 9B · LoRA · 卡集 {4,5} 同配置 **独立跑** n=5（5 个各"
+            "自完整 runner 进程 + 各自 RUN_ROOT；清单 4d88b842431a…；镜像 graspo:v0.28.11）。终"
+            "态 loss（末个训练步，口径同 collector 的 series_source）：0.1719970703125 / 0.1768"
+            "798828125 / 0.16412353515625 / 0.16156005859375 / 0.1680908203125。最坏对 = max|Li"
+            "−Lj| = 0.01531982421875；1.5 × 最坏对 = 0.022979736328125。可标定性门：G1 首步逐位"
+            "相同=True（首步值 0.2156982421875 全部相同）、G2 末步非退化=True。被判双跑（既有 r"
+            "uns/r1 × runs/r2，与池**互斥**）：终态差=0.014892578125、首步差=0.0。采样日期：远端机"
+            "时钟 2026-09-22。出处：.local/hb-workspace/20260921-150941/a4-calibration/rig/{a4"
+            "cal_driver.py,a4cal_extract.py}；抽取产物 runs/a4cal-b1/extracted_pools.json；入表"
+            "裁定：指挥官 2026-09-22 第 1 批工作包（J1–J5）。"
+        ),
+        model="9B",
+        mode="LoRA",
+        representative_tier="T011",
+        card_set=(4, 5),
+        model_scope="9B/LoRA",
+        sampled_at="远端机时钟 2026-09-22",
+        split_check=(
+            "留一/半分核对：n≥5 全池最坏对为 0.01531982421875；（本批读数已逐跑落 RUN_ROOT，可"
+            "随时复算）"
+        ),
+    ),
+    # ── T023 · native/2卡/SFT · 27B/LoRA ──
+    A4TierCalibration(
+        backend="native",
+        cards=2,
+        algorithm="SFT",
+        tol=0.032958984375,
+        worst_pair=0.02197265625,
+        n=5,
+        outcome=A4_OUTCOME_CALIBRATED,
+        provenance=(
+            "T023 · native · 2 卡 · SFT · 27B · LoRA · 卡集 {4,5} 同配置 **独立跑** n=5（5 个各"
+            "自完整 runner 进程 + 各自 RUN_ROOT；清单 4d88b842431a…；镜像 graspo:v0.28.11）。终"
+            "态 loss（末个训练步，口径同 collector 的 series_source）：0.26708984375 / 0.275878"
+            "90625 / 0.27392578125 / 0.2890625 / 0.27783203125。最坏对 = max|Li−Lj| = 0.0219726"
+            "5625；1.5 × 最坏对 = 0.032958984375。可标定性门：G1 首步逐位相同=True（首步值 0.26"
+            "5380859375 全部相同）、G2 末步非退化=True。被判双跑（既有 runs/r1 × runs/r2，与池*"
+            "*互斥**）：终态差=0.00439453125、首步差=0.0。采样日期：远端机时钟 2026-09-22。出处："
+            ".local/hb-workspace/20260921-150941/a4-calibration/rig/{a4cal_driver.py,a4cal_extr"
+            "act.py}；抽取产物 runs/a4cal-b1/extracted_pools.json；入表裁定：指挥官 2026-09-22 "
+            "第 1 批工作包（J1–J5）。"
+        ),
+        model="27B",
+        mode="LoRA",
+        representative_tier="T023",
+        card_set=(4, 5),
+        model_scope="27B/LoRA",
+        sampled_at="远端机时钟 2026-09-22",
+        split_check=(
+            "留一/半分核对：n≥5 全池最坏对为 0.02197265625；（本批读数已逐跑落 RUN_ROOT，可随时"
+            "复算）"
+        ),
+    ),
 )
 
 #: 无算法字段时的算法回落序（最具体 → 最泛化）。**只降维、不抬容差**。
