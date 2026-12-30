@@ -66,6 +66,25 @@ _HOST_CALL_SPECS: dict[str, tuple[str, ...]] = {
     "run_matrix54_source.sh": (
         'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$MANIFEST" "$TIER"',
     ),
+    # 68 档 runner（M001–M068）：15 个宿主侧调用点 → 13 条唯一形态（env_snapshot 的
+    # before/after、make_result_json 的两次复算各重复一次同一形态）。
+    # 它已全局 `export PYTHONDONTWRITEBYTECODE=1`，仍逐点显式带前缀 —— 这样
+    # 「宿主侧 python 一律带卫生变量」才能由 grep 一次证明。
+    "run_matrix68.sh": (
+        'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$MANIFEST" <<\'PY\'',
+        'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$MANIFEST" "$1" <<\'PY\'',
+        '< <(PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$TJ" <<\'TIERFIELDS\'',
+        'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/env_snapshot.py" --run-root "$RUN_ROOT"',
+        'BUSY_OUT="$(PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/run_guards.py" cards-busy',
+        'PICKED="$(PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$BUSY_CSV"',
+        'if ! PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/gpu_lock_guard.py" --visible "$GPUS"; then',
+        'if ! PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/gpu_idle_assert.py" --visible "$GPUS"',
+        'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$SAMPLE_LOG" "$GPUS" "$RUN_DIR/gpu/peak_mem.json" <<\'PY\'',
+        'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/env_snapshot.py" --diff "$RUN_DIR/env-snapshot-before.json"',
+        'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$RUN_DIR" "$TIER" "$RC" "$ELAPSED_SEC"',
+        'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/make_result_json.py" "${RESULT_ARGS[@]}" || RESULT_RC=$?',
+        'PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/record_checks.py" "${CHECKS_ARGS[@]}" || CHECKS_RC=$?',
+    ),
     # 旧矩阵 runner：全脚本无宿主侧 python 调用（登记为"已清点、确认为空"）。
     "run_matrix.sh": (),
 }

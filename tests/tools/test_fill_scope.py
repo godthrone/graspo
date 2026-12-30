@@ -15,6 +15,9 @@
   ⑥ 正常回填一次（6 结果列 + status 文本/配色）⇒ rc=0（证明闸门不是"一律红"）；
   ⑦ 回填链事务：`apply_with_scope_gate` 越界 ⇒ **回滚**、rc=1、两件与写前逐字节一致；
      合法件 ⇒ rc=0、两件落盘（⑧ 与 ⑦ 同一函数，即 `backfill_matrix.py` 落盘走的那条路径）；
+      ★ 该函数内部的比对基线是**模板基线**（`paths.template_baseline_html()`，见 `:1162`），
+        故 ⑦ 链的夹具必须由**同一份**基线派生 —— 否则"夹具基线不对"会冒充"越界被拦"，
+        闸门就成了永远绿的假门；
   ⑨ 写前闸门：基准两件（人读件/数据件，含软链/相对写法）⇒ 拒绝；按轮副本 ⇒ 放行。
 
 纯标准库（不 import torch/pyyaml/项目包），按文件路径加载被测脚本原文。
@@ -50,11 +53,22 @@ def _load(rel: str, name: str):
 PATHS = _load("tools/matrix/paths.py", "paths_for_fill_scope")
 GATE_MOD = _load("tools/matrix/check_fill_scope.py", "check_fill_scope_under_test")
 
+#: ★ 2026-10-28 起，回填链 `apply_with_scope_gate` 的比对基线 = **模板基线**（当前模板 + 空白
+#: 种子渲染；冻结原件退为历史基准件）。①–⑥ 显式传 `--base`，用哪份都行；**⑦ 链走的是闸门
+#: 自己的基线** ⇒ 夹具必须从这一份派生，否则"基线不对"会冒充"越界被拦"（假阳性）。
+TEMPLATE_BASE_HTML = PATHS.template_baseline_html()
+
 
 # ---- 夹具（全部在 tmp_path 内，⛔ 不写仓内任何文件）---------------------------
 @pytest.fixture()
 def base_text() -> str:
     return BASE_HTML.read_text(encoding="utf-8")
+
+
+@pytest.fixture()
+def template_base_text() -> str:
+    """⑦ 链夹具的取源：**闸门自己用的那份基线**（见 `TEMPLATE_BASE_HTML`）。"""
+    return TEMPLATE_BASE_HTML.read_text(encoding="utf-8")
 
 
 def _edit(text: str, old: str, new: str, n: int = 1) -> str:
@@ -189,27 +203,34 @@ def gate_chain(tmp_path):
     return bf, sandbox, data_out, html_out
 
 
-def test_backfill_gate_rolls_back_on_out_of_scope(gate_chain, base_text, tmp_path):
-    """⑦a 落盘后闸门不过 ⇒ **回滚**本次写入、rc≠0、两件与写前逐字节一致。"""
+def test_backfill_gate_rolls_back_on_out_of_scope(gate_chain, template_base_text):
+    """⑦a 落盘后闸门不过 ⇒ **回滚**本次写入、rc≠0、两件与写前逐字节一致。
+
+    ★ 夹具取源 = 闸门自己的基线（模板基线）：越界**只有**本用例自己改的那句第 3 章正文，
+      所以"1 处越界 + 片段里就是那句话"才证明这条路真的在测它自己的改写（⛔ 不是靠基线不对）。
+    """
     bf, sandbox, data_out, html_out = gate_chain
     prev_data, prev_html = data_out.read_bytes(), html_out.read_bytes()
+    edited = "（绿）：判据全部满足。"
     bad = sandbox / "tmp" / "bad.html"
-    bad.write_text(_edit(base_text, "（绿色）：判据全部满足。", "（绿）：判据全部满足。"), encoding="utf-8")
+    bad.write_text(_edit(template_base_text, "（绿色）：判据全部满足。", edited), encoding="utf-8")
 
     rc, out = bf.apply_with_scope_gate(tmp_data=data_out, tmp_html=bad,
                                        data_out=data_out, html_out=html_out)
 
     assert rc != 0, f"越界渲染件竟落盘成功：\n{out}"
     assert "回滚" in out and "SCOPE VIOLATION" in out
+    assert "1 处差异越出允许面" in out, f"越界条数不是本用例自己那一处：\n{out}"
+    assert edited in out, f"这次越界不是本用例改的那句第 3 章正文 ⇒ 夹具又漂了：\n{out}"
     assert html_out.read_bytes() == prev_html, "回滚后 html 未恢复写前状态（半写！）"
     assert data_out.read_bytes() == prev_data, "回滚后数据件未恢复写前状态（半写！）"
 
 
-def test_backfill_gate_accepts_legal_fill(gate_chain, base_text):
+def test_backfill_gate_accepts_legal_fill(gate_chain, template_base_text):
     """⑦b 合法填表件 ⇒ rc=0 且两件落盘（同一函数，即 `backfill_matrix.py` 的落盘路径）。"""
     bf, sandbox, data_out, html_out = gate_chain
     good = sandbox / "tmp" / "good.html"
-    text = _edit(base_text, PEAK, PEAK_FILLED)
+    text = _edit(template_base_text, PEAK, PEAK_FILLED)
     text = _edit(text, '<td class="g-status col-start st-pending" data-col="status">待测试</td>',
                  '<td class="g-status col-start st-pass" data-col="status">通过</td>')
     good.write_text(text, encoding="utf-8")
@@ -218,6 +239,7 @@ def test_backfill_gate_accepts_legal_fill(gate_chain, base_text):
                                        data_out=data_out, html_out=html_out)
 
     assert rc == 0, f"合法填表件竟被回滚：\n{out}"
+    assert "内容变化     2 个单元格" in out, f"夹具与基线的差不是 intended 的那两格：\n{out}"
     assert html_out.read_bytes() == good.read_bytes(), "合法件未被落盘"
 
 

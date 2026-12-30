@@ -38,6 +38,7 @@ from graspo.core.result_judge import (
     MIN_OPTIMIZER_STEPS,
     RunEvidence,
     judge_a2,
+    judge_a7,
     judge_tier,
     ledger_row,
     resolve_min_optimizer_steps,
@@ -76,6 +77,13 @@ def make_evidence(**overrides) -> RunEvidence:
         },
         losses=(1.0,),
         grad_norms=(1.0,),
+        # ★ A7（训练真推进 = 无 nonfinite 跳过）是**主判据**（`result_judge.py:1993`
+        #   judge_a7 / `:2999` 进 primary_status；commit `a4355165`）。基座不给这条
+        #   正面读数 ⇒ A7 落「取证缺口」⇒ 整档判不了通过，第三态分支
+        #   （`step_gate_not_applicable and others_ok`）也就永远走不到。
+        #   口径与 `test_result_judge_u2_u4.py:116-117` 一致。
+        nonfinite_skips=0,
+        nonfinite_skips_source="unit_test",
     )
     base.update(overrides)
     return RunEvidence(**base)
@@ -227,7 +235,8 @@ def test_ledger_row_reports_effective_threshold():
 # 清单给出 `expected_optimizer_steps_reachable < 门槛` ⇒ 返回**第三态**
 # 「⚠ 口径不可测」。本节用**负向用例**锁住三件事：
 #   ① 0 步**永远**判 ❌（第三态不得吞掉"压根没训练"）；
-#   ② 实测 == 该档上限（含上限=1）⇒ 第三态，且**不是** ✅；
+#   ② 上限 < 门槛 ⇒ 门槛**退出闸门角色**、改按"该档计划步数"判（commit `8133a476`）：
+#      **跑满**计划步数 ⇒ ✅；**没跑满** ⇒ 第三态，且**不是** ✅；
 #   ③ 实测**显著低于**上限 ⇒ 仍判 ❌（第三态不得变成"只要有 1 步就过"）。
 
 
@@ -251,25 +260,50 @@ def test_zero_steps_still_fails_even_when_reachable_is_one():
     assert "门槛 5" in result.detail
 
 
-def test_steps_equal_to_reachable_gets_the_not_applicable_third_state():
-    """★ ②：实测 == 该档上限（上限 = 1 < 门槛 5）⇒ 第三态，**不是 ✅、不是 ❌**。
+def test_short_of_planned_steps_gets_the_not_applicable_third_state():
+    """★ ②：上限 < 门槛 ⇒ 门槛**退出闸门角色**，改按**该档计划步数**判。
 
-    这条对应真机 `T030`：自然跑完 `exit_code=0`、`optimizer_steps=1`。
+    `result_judge.py:1936-1948`（`judge_a2`）/ `:2933-2948`（`usability_step_criterion`）：
+    跑满计划步数 ⇒ ✅；**没跑满** ⇒ 第三态（`step_gate_not_applicable`），**不是 ✅**。
+
+    两侧都锁（`steps` 1 → 2 必须翻转结论）：只锁"没跑满"那一侧，第三态就会退化成
+    "只要有 1 步就过"；只锁"跑满"那一侧，就把"跑了 1 步也判 ✅"当成正常。
     """
-    result = judge_a2(
+    short_of_plan = make_evidence(
+        optimizer_steps=1,
+        min_optimizer_steps=5,
+        expected_optimizer_steps_per_epoch=2,
+        expected_optimizer_steps_reachable=2,
+    )
+    short = judge_a2(short_of_plan)
+    assert not short.passed, "第三态**不是** ✅ —— 没跑满计划步数这个事实照写"
+    assert not short.evidence_missing
+    assert "未跑满该档计划步数" in short.detail
+    assert "optimizer step=1 < 计划 2" in short.detail
+    assert "退出闸门角色" in short.detail  # 门槛只作标注，不再据此判否
+
+    full = judge_a2(
         make_evidence(
-            optimizer_steps=1,
+            optimizer_steps=2,  # = 该档计划步数
             min_optimizer_steps=5,
-            expected_optimizer_steps_per_epoch=1,
-            expected_optimizer_steps_reachable=1,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
         )
     )
-    assert not result.passed, "第三态**不是** ✅ —— 步数门槛没有被满足这个事实照写"
-    assert result.not_applicable, result.detail
-    assert not result.evidence_missing
-    assert "⚠ 口径不可测" in result.detail
-    assert "可产出步数上限=1" in result.detail
-    assert "门槛 5" in result.detail
+    assert full.passed, "跑满该档计划步数 ⇒ ✅（不允许对满跑档再多要一步）"
+    assert "跑满**该档计划步数**" in full.detail
+
+    # ★ 第三态记在 tier 上（`step_gate_not_applicable`），且只在 `steps < planned` 一侧成立。
+    assert judge_tier(short_of_plan).step_gate_not_applicable is True
+    full_tier = judge_tier(
+        make_evidence(
+            optimizer_steps=2,
+            min_optimizer_steps=5,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
+        )
+    )
+    assert full_tier.step_gate_not_applicable is False
 
 
 def test_steps_well_below_reachable_still_fails():
@@ -339,17 +373,38 @@ def test_illegal_reachable_does_not_open_the_third_state():
 
 
 def test_substantive_assertions_precede_the_third_state():
-    """★ 实质断言**先于**第三态：非有限跳过 / 逐步未推进 ⇒ 仍判 ❌，不被"口径不可测"吞掉。"""
-    skipped = judge_a2(
+    """★ 实质断言**先于**第三态：非有限跳过 / 逐步未推进 / 没跑满计划步数 ⇒ 仍判 ❌，
+    不被"口径不可测"吞掉。
+
+    ★ 非有限跳过已**归位 A7**（commit `a4355165`；`judge_a2` 里那条断言已删，
+    单一真相源 = `result_judge.py:2005-2013`）⇒ 这一支改判 `judge_a7`，并锁住
+    "它照样能让整档判 ❌"（A7 是主判据，第三态分支要求其余主判据全过）。
+    """
+    skipped = judge_a7(
         make_evidence(
             optimizer_steps=1,
             min_optimizer_steps=5,
             nonfinite_skips=3,
-            expected_optimizer_steps_reachable=1,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
         )
     )
-    assert not skipped.passed and not skipped.not_applicable
+    assert not skipped.passed
+    assert not skipped.evidence_missing, "有读数却判否是**事实**，不是取证缺口"
     assert "非有限梯度" in skipped.detail
+
+    # 整档仍是 ❌（第三态不吞掉 A7 的真事实）。
+    judgement = judge_tier(
+        make_evidence(
+            optimizer_steps=1,
+            min_optimizer_steps=5,
+            nonfinite_skips=3,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
+        )
+    )
+    assert judgement.step_gate_not_applicable is True
+    assert judgement.ledger_status == "已验证不可用", judgement.note
 
     stalled = judge_a2(
         make_evidence(
@@ -384,14 +439,14 @@ def test_tier_ledger_status_is_gate_not_applicable_when_only_a2_is_blocked():
         make_evidence(
             optimizer_steps=1,
             min_optimizer_steps=5,
-            expected_optimizer_steps_per_epoch=1,
-            expected_optimizer_steps_reachable=1,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
         ),
         make_evidence(
             optimizer_steps=1,
             min_optimizer_steps=5,
-            expected_optimizer_steps_per_epoch=1,
-            expected_optimizer_steps_reachable=1,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
         ),
     )
     assert not judgement.passed
@@ -447,14 +502,14 @@ def test_ledger_row_self_reports_reachable_and_third_state():
         make_evidence(
             optimizer_steps=1,
             min_optimizer_steps=5,
-            expected_optimizer_steps_per_epoch=1,
-            expected_optimizer_steps_reachable=1,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
         ),
         make_evidence(
             optimizer_steps=1,
             min_optimizer_steps=5,
-            expected_optimizer_steps_per_epoch=1,
-            expected_optimizer_steps_reachable=1,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
         ),
     )
     row = ledger_row(
@@ -469,7 +524,7 @@ def test_ledger_row_self_reports_reachable_and_third_state():
         date="2026-09-21",
     )
     assert row["status"] == "尚未验证"
-    assert row["expected_optimizer_steps_reachable"] == 1
+    assert row["expected_optimizer_steps_reachable"] == 2
     assert row["step_gate_not_applicable"] is True
     assert row["min_optimizer_steps"] == 5  # ★ 门槛值一个都没动
 
@@ -524,8 +579,8 @@ def test_negative_control_third_state_is_not_a_blanket_pass():
         make_evidence(
             optimizer_steps=1,
             min_optimizer_steps=5,
-            expected_optimizer_steps_per_epoch=1,
-            expected_optimizer_steps_reachable=1,
+            expected_optimizer_steps_per_epoch=2,
+            expected_optimizer_steps_reachable=2,
         )
     )
     assert not na.passed

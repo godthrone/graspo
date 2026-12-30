@@ -5,6 +5,8 @@
 - **A①** stdout 出现训练器硬失败标记「非有限梯度」⇒ 该 run 判不通过；
 - **A②** SFT 侧健康检查（``training_health``）对 ``nonfinite_loss_or_grad`` 告警；
 - **A③** 每步 ``optimizer_steps > 0`` 断言：抓住「梯度被跳过、权重冻结」；
+- **A7** 累计 ``nonfinite_skips > 0`` ⇒ 该 run 判不通过（这条断言自 commit
+  `a4355165` 起由 **A7** 承担，已从 A2 移出，单一真相源 `result_judge.py:2005`）；
 - **A④** ``loss: null`` 被**显式**处理：即使把 null 改写成 ``0.0``，
   该 NaN run **仍判不通过**（不得因为"修了解析"反而变通过）；
 - **判定优先级**：数值异常必须优先于日志里的 OOM 文本（既有判据，不得回归）。
@@ -20,6 +22,7 @@ from graspo.core.result_judge import (
     classify_failure,
     judge_a2,
     judge_a6,
+    judge_a7,
     judge_tier,
 )
 
@@ -56,13 +59,19 @@ def make_evidence(**overrides) -> RunEvidence:
 def test_a2_fails_when_a_step_skipped_the_optimizer():
     """F-4 实测形态：4 步里后 2 步 optimizer_steps=0 ⇒ 权重冻结。
 
-    两条独立防线都要各自可测：
-      - 有 ``skipped_nonfinite`` 证据时走"累计跳过"分支；
-      - 只有逐 step 证据时走"某步 optimizer_steps=0"分支。
+    两条独立防线都要各自可测（★ 分工见 `result_judge.py:1867-1868` / `:2005`）：
+      - **累计跳过** ``nonfinite_skips > 0`` ⇒ 由 **A7** 判否；
+      - 逐 step 证据 ⇒ 走 A2 的"某步 optimizer_steps=0"分支。
     """
-    with_skips = judge_a2(make_evidence())
-    assert not with_skips.passed
-    assert "跳过优化器步" in with_skips.detail
+    with_skips = make_evidence()
+    a2 = judge_a2(with_skips)
+    assert not a2.passed
+    # 文案自 commit `3f61b00d` 起是「…步 optimizer_steps=0…梯度被跳过」，只锁数字。
+    assert "optimizer_steps=0" in a2.detail
+    assert "第 3, 4 步" in a2.detail
+    a7 = judge_a7(with_skips)
+    assert not a7.passed
+    assert "非有限梯度" in a7.detail
 
     steps_only = judge_a2(
         make_evidence(
@@ -76,15 +85,21 @@ def test_a2_fails_when_a_step_skipped_the_optimizer():
     assert "第 3, 4 步" in steps_only.detail
 
 
-def test_a2_fails_on_nonfinite_skips_even_with_enough_steps():
-    """即使步数已达门槛、权重"看起来变了"，有过跳过也必须不通过。"""
-    result = judge_a2(
-        make_evidence(
-            optimizer_steps=9,
-            optimizer_steps_per_step=(4, 4, 4, 4, 4, 4, 4, 4, 4),
-            nonfinite_skips=1,
-        )
+def test_a7_fails_on_nonfinite_skips_even_with_enough_steps():
+    """即使步数已达门槛、权重"看起来变了"，**有过跳过也必须不通过**。
+
+    ★ 这条断言归 **A7**（训练真推进 = 无 nonfinite 跳过，`result_judge.py:1993`，
+    commit `a4355165`）——A2 不再看 ``nonfinite_skips``（`:1867-1868`），
+    两处各判一次等于没有单一真相源。
+    """
+    evidence = make_evidence(
+        optimizer_steps=9,
+        optimizer_steps_per_step=(4, 4, 4, 4, 4, 4, 4, 4, 4),
+        nonfinite_skips=1,
     )
+    # A2 只看"步数 + 权重"，这里**必须**通过——否则说明 A2 又去重复判 A7 的事了。
+    assert judge_a2(evidence).passed
+    result = judge_a7(evidence)
     assert not result.passed
     assert "非有限" in result.detail
 

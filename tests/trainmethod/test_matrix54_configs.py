@@ -37,6 +37,14 @@ _spec.loader.exec_module(generate_matrix)
 TIERS = generate_matrix.build_ledger()
 _BY_ID = {str(tier["tier_id"]): tier for tier in TIERS}
 
+#: OPD 档的教师/学生关系期望（口径：2026-09-19 裁定 ⇒ 27B OPD 档改判 `not-applicable`）。
+#: 逐档全等比对，**不写"默认值"**——关系是两种跑法的分界，猜错就是跑错。
+OPD_TEACHER_RELATION = {
+    "T046": "independent",
+    "T049": "independent",
+    "T052": "not-applicable",
+}
+
 
 @pytest.mark.parametrize("tier_id", [str(tier["tier_id"]) for tier in TIERS])
 def test_generated_config_is_accepted_by_the_schema(tier_id: str) -> None:
@@ -56,13 +64,16 @@ def test_cpt_configs_carry_the_pretrain_section(tier_id: str) -> None:
     assert config.pretrain.use_chat_template is False
 
 
-@pytest.mark.parametrize("tier_id", ["T046", "T049", "T052"])
+@pytest.mark.parametrize("tier_id", sorted(OPD_TEACHER_RELATION))
 def test_opd_configs_carry_a_concrete_teacher_pair(tier_id: str) -> None:
     """★ OPD 档必须带**具体**的教师路径，且教师/学生关系被**显式**记录。
 
-    `T046`/`T049`（9B 学生）是独立教师；`T052`（27B 学生）与教师常量同名 ⇒
-    落到 ms-swift 的**自蒸馏**模式。两种都必须写明关系，**不得**靠"两个路径同不同"
-    让后人自己猜（自蒸馏与独立教师是两种跑法）。
+    关系口径（指挥官 2026-09-19 裁定，`a71e8450` 已落地）：教师 = **27B 常量**、学生 =
+    **9B**（用户拍板"省显存，价值高"）⇒ `T046`/`T049`（9B 学生）是**独立教师**；
+    `T052`（台账 `model` 列 = 27B）若当作学生就需要 27B 学生 + 27B 教师（权重常驻 ≈100 GiB），
+    与用户意图相反 ⇒ 判 **`not-applicable`（确实不适用）**，⛔ 不再按"自蒸馏"渲染
+    （理由见 `generate_matrix.OPD_NOT_APPLICABLE_NOTE`）。
+    每种关系都必须写明，**不得**靠"两个路径同不同"让后人自己猜。
     """
     config = GraspoConfig.model_validate(generate_matrix.build_config(_BY_ID[tier_id]))
     assert config.train_method == "opd"
@@ -70,12 +81,11 @@ def test_opd_configs_carry_a_concrete_teacher_pair(tier_id: str) -> None:
     assert config.distill.offload_teacher_model is True, tier_id
 
     relation = generate_matrix.opd_teacher_relation(_BY_ID[tier_id])
-    expected = "self-distillation" if tier_id == "T052" else "independent"
-    assert relation == expected, (tier_id, relation)
-    if relation == "self-distillation":
-        # 教师与学生同名 ⇒ 必须有一条显式说明，不能是"悄悄同名"
+    assert relation == OPD_TEACHER_RELATION[tier_id], (tier_id, relation)
+    if relation == "not-applicable":
+        # 不适用档 ⇒ 必须有一条显式理由说明（不能是"悄悄判不适用"）
         note = generate_matrix._algorithm_note(_BY_ID[tier_id]) or ""
-        assert "自蒸馏" in note, tier_id
+        assert "确实不适用" in note, tier_id
 
 
 def test_every_opd_config_header_states_the_teacher_student_relation() -> None:
@@ -96,23 +106,33 @@ def test_every_opd_config_header_states_the_teacher_student_relation() -> None:
         assert f"教师/学生关系: **{relation}**" in text, tier_id
         # 指向 manifest 的逐档字段，便于读者核对
         assert "opd_teacher_relation" in text, tier_id
-        if relation == "self-distillation":
-            assert "不是笔误" in text, tier_id
+        if relation == "not-applicable":
+            assert "确实不适用" in text, tier_id
 
 
-def test_opd_manifest_records_the_teacher_relation_and_the_open_question() -> None:
-    """★ 27B OPD 档（T052–T054）的教师/学生歧义必须**进 manifest**，而不是被消解掉。"""
+def test_opd_manifest_records_the_teacher_relation_and_the_unmeasured_state() -> None:
+    """★ 27B OPD 档（T052–T054）改判 `not-applicable` 必须**进 manifest**，而不是被消解掉。
+
+    口径（2026-09-19 裁定，`a71e8450` 落地）：教师恒 27B 常量、学生固定 9B ⇒ 那三档所需的
+    "27B 学生 + 27B 教师"（权重常驻 ≈100 GiB）与用户"省显存"的意图相反 ⇒ `not-applicable`
+    （理由见 `generate_matrix.OPD_NOT_APPLICABLE_NOTE`）。
+    教师侧显存**仍未测算**（`measured=False` + `unmeasured_note`）⇒ 不得把未测说成结论，
+    也不得再把"待确认的问题"记成 `open_question`（该键已随改判退役）。
+    """
     manifest = generate_matrix.build_manifest(TIERS)
     entries = {entry["tier_id"]: entry for entry in manifest["tiers"]}
 
     assert entries["T046"]["opd_teacher_relation"] == "independent"
     for tier_id in ("T052", "T053", "T054"):
-        assert entries[tier_id]["opd_teacher_relation"] == "self-distillation", tier_id
+        assert entries[tier_id]["opd_teacher_relation"] == "not-applicable", tier_id
 
     opd_teacher = manifest["feasibility_model"]["opd_teacher"]
     assert opd_teacher["teacher_model_path"] == generate_matrix.MODELS["27B"]["path"]
     assert opd_teacher["measured"] is False
-    assert "待确认" in opd_teacher["open_question"]
+    assert "待上机测量" in opd_teacher["unmeasured_note"]
+    # 逐档关系是同一份单一真相源 ⇒ manifest 的逐档表与逐档 entry 必须同源（⛔ 两处各判一次）
+    for tier_id, relation in opd_teacher["relation_by_tier"].items():
+        assert entries[tier_id]["opd_teacher_relation"] == relation, tier_id
 
 
 def test_rendered_yaml_keeps_the_algorithm_sections() -> None:

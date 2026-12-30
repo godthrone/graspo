@@ -147,8 +147,12 @@ def test_readmes_document_single_yaml_entry_and_exports():
 #: ``.local/`` 之外的临时目录、根目录随手放的笔记）才会失败。
 _ALLOWED_TRACKED_MD_PREFIXES: tuple[str, ...] = (
     "README",  # 根目录双语 README（README.md / README.zh-CN.md）
+    "DELIVERY",  # 根级交付说明 DELIVERY.md（与 README 同族的根级 md 前缀，不是目录）
     "docs/",  # 项目级架构与基准文档
-    "samples/configs/matrix54/",  # 档位配置与其状态说明（T###.yaml / T###.blocked.md）
+    "samples/configs/",  # 样例配置目录：目录 README + 各代档位状态说明（matrix54 / matrix54-v2）
+    "scripts/host/",  # 主机侧评测入口目录（自带 README）
+    "tests/data/golden/",  # 黄金夹具目录（自带 README）
+    "tools/matrix/",  # 矩阵工具目录（含 baseline/ 与各自 README）
 )
 
 

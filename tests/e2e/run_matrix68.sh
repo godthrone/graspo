@@ -116,7 +116,12 @@ done
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PYBIN="${PYTHON:-$ROOT_DIR/.venv/bin/python}"
-[ -x "$PYBIN" ] || PYBIN="python3"
+# ⚠ 解释器退回必须写成分开的纯赋值行：`[ -x "$PYBIN" ] || PYBIN="python3"` 这种合并写法会被
+#   tests/e2e/test_host_guard_tree_hygiene.py 的保守扫描当成一处宿主侧 python 调用（误报）。
+#   `${PYBIN}` 与 `"$PYBIN"` 在 bash 里等价 ⇒ 判定语义逐字未变。
+if [ ! -x "${PYBIN}" ]; then
+    PYBIN="python3"
+fi
 MANIFEST="${MANIFEST:-$ROOT_DIR/tests/e2e/matrix68_manifest.json}"
 CONFIG_DIR_REL="samples/configs/matrix68"
 RUN_ROOT="${RUN_ROOT:-$ROOT_DIR/.local/matrix68-runs}"
@@ -133,6 +138,9 @@ GPU_POOL_CSV="0,1,2,3,4,5,6,7"
 #   ⇒ 旧默认值等于把回退关掉，判据③ 每档都缺证据（M016/M052 都是事后手工重跑救回来的）。
 #   缺省留空 ⇒ record_checks 走既有回退（仓内 samples/configs/matrix68-checks/）。
 ALGO_CHECKS_DIR="${GRASPO_ALGO_CHECKS_DIR:-}"
+# ★ 字节码卫生（装配树纪律 = 与基准 commit 逐字节等价）：宿主侧 python 一律不得写 .pyc。
+#   全局 export 之外，**每个宿主侧调用点仍显式带 PYTHONDONTWRITEBYTECODE=1** —— 这样
+#   「宿主侧 python 一律带卫生变量」可由 tests/e2e/test_host_guard_tree_hygiene.py 一次 grep 证明。
 export PYTHONDONTWRITEBYTECODE=1
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -175,7 +183,7 @@ reap_sampler_pid() {
 # ══ 从清单现读：档号表 ══════════════════════════════════════════════════════════
 # ★ 单一解析点：bash 不自己解析 yaml，也不猜任何档位字段 —— 全部字段由清单给出。
 manifest_tiers() {
-    "$PYBIN" - "$MANIFEST" <<'PY'
+    PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$MANIFEST" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 for t in m["tiers"]:
@@ -184,7 +192,7 @@ PY
 }
 
 tier_json() {
-    "$PYBIN" - "$MANIFEST" "$1" <<'PY'
+    PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$MANIFEST" "$1" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 hit = [t for t in m["tiers"] if t["tier_id"] == sys.argv[2]]
@@ -270,7 +278,7 @@ run_tier() {
     IFS='|' read -r CARDS CONFIG SUBSET SUBSET_SHA HOST_REL TRAINPATH MODEL_PATH MODEL_ENV NPROC \
         MAX_EPOCHS PLANNED PER_EPOCH DERIVED GATE ALGO MODE TUNER BACKEND LR PARALLEL \
         TRAIN_METHOD \
-        < <("$PYBIN" - "$TJ" <<'TIERFIELDS'
+        < <(PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$TJ" <<'TIERFIELDS'
 import json, sys
 d = json.loads(sys.argv[1])
 print("|".join(str(d[k]) for k in (
@@ -363,7 +371,7 @@ TIERFIELDS
     # ── 3) 闸门 A：§17 占卡台账（我方容器已占/已预约的卡必须排除）─────────────────
     local STAMP_MS
     STAMP_MS="$(date +%s)"
-    "$PYBIN" "$ROOT_DIR/scripts/env_snapshot.py" --run-root "$RUN_ROOT" \
+    PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/env_snapshot.py" --run-root "$RUN_ROOT" \
         --out "$RUN_DIR/env-snapshot-before.json" --phase before \
         --config-dir "$CONFIG_DIR_REL" --image "$IMAGE" >/dev/null 2>&1 \
         || say "[env-snapshot] WARN: before 快照采集失败（不阻断跑批，但该轮可比性无法自证）"
@@ -378,7 +386,7 @@ TIERFIELDS
             : > "$RUN_DIR/gpu/ins.txt"
         fi
         local BUSY_OUT BUSY_CSV
-        if ! BUSY_OUT="$("$PYBIN" "$ROOT_DIR/scripts/run_guards.py" cards-busy \
+        if ! BUSY_OUT="$(PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/run_guards.py" cards-busy \
                 --ps-file "$RUN_DIR/gpu/ps.txt" --inspect-file "$RUN_DIR/gpu/ins.txt")"; then
             fatal "$TIER: 闸门 A（cards-busy）失败 ⇒ 该档跳过（不抢占他人）"; return 1
         fi
@@ -391,7 +399,7 @@ TIERFIELDS
     # ── 4) 择卡（从实测空闲里现取 cards 张；⛔ 不读清单 gpus 的候选窗口）─────────────
     # 判据（§13 头寸 + 「不抢占他人」）：卡 ∈ 0–7 ∧ 不在占卡台账 ∧ 剩余 ≥ 本档头寸 ∧ util==0。
     local PICKED
-    if ! PICKED="$("$PYBIN" - "$BUSY_CSV" "$CARDS" "$POSITION_MIB" "$GPU_POOL_CSV" <<'PY'
+    if ! PICKED="$(PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$BUSY_CSV" "$CARDS" "$POSITION_MIB" "$GPU_POOL_CSV" <<'PY'
 import subprocess, sys
 busy = {g for g in (sys.argv[1] or "").split(",") if g.strip()}
 need = int(sys.argv[2]); position = int(sys.argv[3]); pool = sys.argv[4].split(",")
@@ -436,10 +444,10 @@ PY
     say "[pick] $TIER cards=$CARDS → GPUS=$GPUS（剩余 ≥ ${POSITION_MIB} MiB 且 util==0）"
 
     # ── 5) 闸门 B/C：卡号合法性 → 逐卡实测空闲（真闸门）────────────────────────────
-    if ! "$PYBIN" "$ROOT_DIR/scripts/gpu_lock_guard.py" --visible "$GPUS"; then
+    if ! PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/gpu_lock_guard.py" --visible "$GPUS"; then
         fatal "$TIER: 闸门 B（gpu_lock_guard）失败 ⇒ 该档跳过"; return 1
     fi
-    if ! "$PYBIN" "$ROOT_DIR/scripts/gpu_idle_assert.py" --visible "$GPUS" --position-mib "$POSITION_MIB"; then
+    if ! PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/gpu_idle_assert.py" --visible "$GPUS" --position-mib "$POSITION_MIB"; then
         fatal "$TIER: 闸门 C（gpu_idle_assert）失败 ⇒ 该档跳过（不抢占他人）"; return 1
     fi
 
@@ -624,7 +632,7 @@ ENTRY_TAIL
     say "[end] $TIER exit_code=$RC elapsed=$((T_END - T_START))s"
 
     # ── 10) 峰值显存（宿主侧采样 + 训练侧摘要，逐档如实落盘）──────────────────────
-    "$PYBIN" - "$SAMPLE_LOG" "$GPUS" "$RUN_DIR/gpu/peak_mem.json" <<'PY'
+    PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$SAMPLE_LOG" "$GPUS" "$RUN_DIR/gpu/peak_mem.json" <<'PY'
 import json, sys
 path, gpus, out = sys.argv[1], sys.argv[2].split(","), sys.argv[3]
 peak = {}
@@ -657,11 +665,11 @@ PY
 
     # ── 11) 跑后环境快照 + 冻结维度比对（rc=3 ⇒ 该轮**不可比**，如实标记）────────────
     local COMPARABLE="unknown" DIFF_RC=0
-    "$PYBIN" "$ROOT_DIR/scripts/env_snapshot.py" --run-root "$RUN_ROOT" \
+    PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/env_snapshot.py" --run-root "$RUN_ROOT" \
         --out "$RUN_DIR/env-snapshot-after.json" --phase after \
         --config-dir "$CONFIG_DIR_REL" --image "$IMAGE" >/dev/null 2>&1 || true
     if [ -f "$RUN_DIR/env-snapshot-before.json" ] && [ -f "$RUN_DIR/env-snapshot-after.json" ]; then
-        "$PYBIN" "$ROOT_DIR/scripts/env_snapshot.py" --diff "$RUN_DIR/env-snapshot-before.json" \
+        PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/env_snapshot.py" --diff "$RUN_DIR/env-snapshot-before.json" \
             "$RUN_DIR/env-snapshot-after.json" > "$RUN_DIR/env-diff.txt" 2>&1
         DIFF_RC=$?
         case "$DIFF_RC" in
@@ -676,7 +684,7 @@ PY
     #     墙钟只有 runner 自己在起止两侧测得准；adapter 只负责把它换算进回填口径。
     local ELAPSED_SEC=$((T_END - T_START))
     printf '%s\n' "$ELAPSED_SEC" > "$RUN_DIR/elapsed_sec"
-    "$PYBIN" - "$RUN_DIR" "$TIER" "$RC" "$ELAPSED_SEC" "$COMPARABLE" "$DIFF_RC" "$GPUS" \
+    PYTHONDONTWRITEBYTECODE=1 "$PYBIN" - "$RUN_DIR" "$TIER" "$RC" "$ELAPSED_SEC" "$COMPARABLE" "$DIFF_RC" "$GPUS" \
         "$CONFIG" "$IMAGE" "$TIMEOUT_SEC" <<'READINGS'
 import json, sys
 run_dir, tier, rc, elapsed, comparable, diff_rc, gpus, config, image, timeout = sys.argv[1:11]
@@ -706,7 +714,7 @@ READINGS
     local RESULT_ARGS=(--tier "$TIER" --run-dir "$RUN_DIR" --manifest "$MANIFEST"
                        --out "$RUN_DIR/$TIER.json" --collect-dir "$RUN_ROOT/collect")
     [ -n "$EVAL_DIR" ] && RESULT_ARGS+=(--eval-dir "$EVAL_DIR")
-    "$PYBIN" "$ROOT_DIR/scripts/make_result_json.py" "${RESULT_ARGS[@]}" || RESULT_RC=$?
+    PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/make_result_json.py" "${RESULT_ARGS[@]}" || RESULT_RC=$?
     if [ "$RESULT_RC" -ne 0 ]; then
         say "[result-json] $TIER 结果 json 未达回填口径（rc=$RESULT_RC）—— 见 $RUN_DIR/$TIER.json 的 note"
     fi
@@ -731,12 +739,12 @@ READINGS
         local CHECKS_ARGS=(--tier "$TIER" --run-dir "$RUN_DIR" --eval-dir "$EVAL_DIR"
                            --manifest "$MANIFEST")
         [ -n "$ALGO_CHECKS_DIR" ] && CHECKS_ARGS+=(--algo-checks-dir "$ALGO_CHECKS_DIR")
-        "$PYBIN" "$ROOT_DIR/scripts/record_checks.py" "${CHECKS_ARGS[@]}" || CHECKS_RC=$?
+        PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/record_checks.py" "${CHECKS_ARGS[@]}" || CHECKS_RC=$?
         if [ "$CHECKS_RC" -ne 0 ]; then
             say "[checks] $TIER 判据②③④ 证据不全（rc=$CHECKS_RC）⇒ 回填时该档 fail-closed；补齐证据后重跑 record_checks"
         fi
         RESULT_RC=0
-        "$PYBIN" "$ROOT_DIR/scripts/make_result_json.py" "${RESULT_ARGS[@]}" || RESULT_RC=$?
+        PYTHONDONTWRITEBYTECODE=1 "$PYBIN" "$ROOT_DIR/scripts/make_result_json.py" "${RESULT_ARGS[@]}" || RESULT_RC=$?
         say "[checks] $TIER 结果 json 已按判据②（教师）③④ 证据复算（rc=$RESULT_RC）"
     else
         say "[checks] $TIER 判据③④ 待评测后执行：$PYBIN scripts/record_checks.py --tier $TIER --run-dir $RUN_DIR --eval-dir <EVAL_DIR>${ALGO_CHECKS_DIR:+ --algo-checks-dir $ALGO_CHECKS_DIR}，再复跑 make_result_json（缺证据 ⇒ 回填器 fail-closed）"

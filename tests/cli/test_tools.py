@@ -10,6 +10,7 @@ from pathlib import Path
 
 from graspo.cli.tools import evaluate_samples, summarize_run, validate_reward_scores
 from graspo.core.schema import GraspoConfig, Sample
+from graspo.ripple.parsing.qwen_tool_parser import parse_qwen_tool_completion
 
 # ── validate-reward ──────────────────────────────────────────────────────────
 
@@ -72,6 +73,18 @@ class _EvalRuntime:
     def generate_groups(self, **kwargs):
         assert len(kwargs["message_batches"]) == 1
         return [_Generation(self.completions)]
+
+    def parse_completion(self, completion: str, sample: Sample):
+        """委派真实解析器（``GraspoFlowRuntime.parse_completion`` 的实现契约）。
+
+        与 ``flow/backend/native/models/qwen35_36/model_adapter.py`` 的同名方法逐句同构：
+        替身只补接口，不造假解析结果（``cli/tools.py`` 现在直接调用该方法，缺失即报错）。
+        """
+        return parse_qwen_tool_completion(
+            completion,
+            expect_tool_calls=bool(getattr(sample, "expects_tool_calls", False)),
+            tools=getattr(sample, "tools", None),
+        )
 
 
 def test_evaluate_samples_scores_groups_and_scrubs_media_paths(tmp_path: Path) -> None:

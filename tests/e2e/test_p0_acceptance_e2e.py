@@ -116,7 +116,11 @@ def test_f4_nan_run_still_fails_open_loop(tmp_path):
     _materialize_run(tmp_path / "runs")
     record = _run_collector(tmp_path, collector)
 
-    assert record["status"] == "❌ 失败"
+    # 台账状态词 = **冻结四态**（`src/graspo/core/result_judge.py:1601-1624`，2026-10-17）：
+    # 实质失败落「已验证不可用」（旧写法 `❌ 失败` 已作废）。`note` 那句「未满足主判据」
+    # 是它与「尚未验证（取证缺口）」的区分处 ⇒ 必须一起断（§2.2 显式即防呆）。
+    assert record["status"] == collector._judge.LEDGER_FAIL
+    assert "未满足主判据" in record["note"]
     # step2 的全局 grad_norm 是真 NaN ⇒ 分类为数值异常（不得被当"真 OOM"，
     # 也不得因为 step3/4 的 null 而变成"未分类"——数值异常优先）。
     assert record["failure_class"] == "数值异常"
@@ -125,7 +129,11 @@ def test_f4_nan_run_still_fails_open_loop(tmp_path):
     assert record["criteria"]["A6"] is False  # 数值异常
     # 逐步证据与旁路口径都必须落到台账里，便于事后复核
     assert record["optimizer_steps_per_step"] == [4, 4, 0, 0]
-    assert record["nonfinite_skips"] == 2
+    # ★ 跳过计数的口径是"跨全部 rank、取最坏单步"的 **MAX**，不是累计（P0-1，2026-09-22；
+    #   `scripts/collect_results.py:275-326`）：本夹具 step3/step4 各记 1 ⇒ 台账记 **1**。
+    #   次数大小不参与判定 —— A7 只问"零 / 非零"（`result_judge.py:1993`）。
+    assert record["nonfinite_skips"] == 1
+    assert record["nonfinite_skips_source"] == "run_metrics:all_ranks_max"
     assert record["series_source"] == "rank_metrics"
 
 
@@ -139,7 +147,8 @@ def test_f4_nan_run_still_fails_after_null_rewritten_to_zero(tmp_path):
     _materialize_run(tmp_path / "runs", rewrite_null_losses=True)
     record = _run_collector(tmp_path, collector)
 
-    assert record["status"] == "❌ 失败"
+    assert record["status"] == collector._judge.LEDGER_FAIL
+    assert "未满足主判据" in record["note"]
     assert record["criteria"]["A2"] is False
     assert record["max_context"] is None
 
@@ -149,9 +158,12 @@ def test_series_comes_from_rank_metrics_not_stdout(tmp_path):
     collector = _load_collector()
     _materialize_run(tmp_path / "runs")
     run = tmp_path / "runs" / "T018"
-    output_dir = collector.find_output_dir(run, "T018")
+    # ★ 序列抽取已改多产物根 API（commit `f405de35`；`scripts/collect_results.py:184/221/588`）：
+    #   `find_output_dirs()` 返回 `list[Path]`，`extract_steps_and_series()` 收
+    #   `Sequence[Path]`。旧的单根入口 `find_output_dir()` 只是兼容层（返回第一个）。
+    output_dirs = collector.find_output_dirs(run, "T018")
     series = collector.extract_steps_and_series(
-        output_dir, (run / "stdout.log").read_text(encoding="utf-8")
+        output_dirs, (run / "stdout.log").read_text(encoding="utf-8")
     )
 
     assert series.source == "rank_metrics"
@@ -160,7 +172,13 @@ def test_series_comes_from_rank_metrics_not_stdout(tmp_path):
     # 第 2 步全局 grad_norm 为 NaN ⇒ 必须原样保留，不得被过滤成有限值
     assert series.grad_norms[1] != series.grad_norms[1]  # NaN
     assert series.optimizer_steps_per_step == [4, 4, 0, 0]
-    assert series.nonfinite_skips == 2
+    # ★ 跳过计数**不在** `SeriesEvidence` 上（P0-1，2026-09-22）：rank_metrics 分支在
+    #   `scripts/collect_results.py:635` 就 `return`，跨 rank 的 MAX 由采集层在
+    #   `:1973-1986` 直接算 ⇒ 序列层这个字段结构性恒为 None，权威读数只在台账
+    #   （见 `test_f4_nan_run_still_fails_open_loop`）。这里断的是"没有第二份真相源"
+    #   加"跨 rank MAX 的读数确实是 1"。
+    assert series.nonfinite_skips is None
+    assert collector.extract_skipped_nonfinite_all_ranks(output_dirs[0])[0] == 1
     # 口径不一致必须被显式记录（rank0 局部 loss=0.0 vs 全局 loss=0.0052）
     assert any("口径不一致" in note for note in series.notes)
 
@@ -192,7 +210,8 @@ def test_missing_loss_is_explicit_not_nan_by_accident(tmp_path):
         + "\n",
         encoding="utf-8",
     )
-    series = collector.extract_steps_and_series(out, (run / "stdout.log").read_text())
+    # 产物根按**序列**传（`scripts/collect_results.py:588`，多产物根 API）。
+    series = collector.extract_steps_and_series([out], (run / "stdout.log").read_text())
 
     assert series.loss_unavailable is True
     assert any("loss: null" in note for note in series.notes)
@@ -205,7 +224,7 @@ def test_missing_loss_is_explicit_not_nan_by_accident(tmp_path):
 def test_only_null_run_is_unclassified_not_numeric_anomaly(tmp_path):
     """★ 指挥官改判后的必测项：**全程只有 null、没有任何真 NaN** 的 run。
 
-    断言：分类为 ``未分类（需人工判定）``（不是"数值异常"），且仍 ❌ 失败、
+    断言：分类为 ``未分类（需人工判定）``（不是"数值异常"），且仍落「已验证不可用」、
     仍不计入最大可行上下文（fail-closed）。
     """
     collector = _load_collector()
@@ -236,12 +255,13 @@ def test_only_null_run_is_unclassified_not_numeric_anomaly(tmp_path):
         "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8"
     )
 
-    series = collector.extract_steps_and_series(out, (run / "stdout.log").read_text())
+    series = collector.extract_steps_and_series([out], (run / "stdout.log").read_text())
     assert series.loss_unavailable is True
     assert series.loss_nonfinite is False
 
     record = _run_collector(tmp_path, collector)
-    assert record["status"] == "❌ 失败"
+    assert record["status"] == collector._judge.LEDGER_FAIL
+    assert "未满足主判据" in record["note"]
     assert record["failure_class"] == "未分类（需人工判定）"
     assert record["failure_class"] != "数值异常"
     assert record["max_context"] is None  # 不计入最大可行上下文

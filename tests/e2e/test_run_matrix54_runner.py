@@ -48,16 +48,41 @@ _MANIFEST = _REPO_ROOT / "tests" / "e2e" / "matrix54_manifest.json"
 #: 无 torch 的裸解释器也能跑锁卡守卫（守卫按文件路径独立加载，不走包 __init__）。
 _PYBIN = sys.executable
 
-_FAKE_DOCKER = """#!/bin/bash
-# 假 docker：只记录 argv，不启动任何容器、不读模型/数据。
+#: 假 docker 的子命令台账文件名（每次调用追加一行子命令名）。放在 ``tmp_path`` 下。
+_DOCKER_SUBCOMMAND_LEDGER = "docker_subcommands.txt"
+
+#: 假 docker 共用的**只读子命令**分支。取卡守卫的"容器声明"判据会合法地调
+#: ``docker ps --format {{.Names}}`` / ``docker inspect``
+#: （见 ``src/graspo/flow/guard/containers.py::read_container_declarations``）：
+#: 这里返回**空台账**（一个容器都没有）、exit 0，且**不写** ``$FAKE_DOCKER_ARGV``
+#: —— 那份 argv 只记 ``docker run``，用例据此断言"没进 docker run"。
+_FAKE_DOCKER_READONLY_BRANCH = """\
+sub="${1:-}"
+printf '%s\\n' "$sub" >> "${FAKE_DOCKER_SUBCOMMANDS:-/dev/null}"
+case "$sub" in
+  ps|inspect) exit 0 ;;
+esac
+"""
+
+_FAKE_DOCKER = (
+    """#!/bin/bash
+# 假 docker：只记录 `docker run` 的 argv，不启动任何容器、不读模型/数据。
+"""
+    + _FAKE_DOCKER_READONLY_BRANCH
+    + """\
 { printf '%s\\n' "$@"; } > "$FAKE_DOCKER_ARGV"
 exit 0
 """
+)
 
 #: 假 docker（**模拟 dockerd 的 mountpoint 规则**）：某个挂载目标位于另一个**只读**
 #: 挂载之下时返回 125 —— 这正是远端机上实测的失败（`mkdirat ...: read-only file system`）。
 #: 用它来证明"旧挂载方案会失败、新挂载方案被接受"这条判据真的能失败。
-_FAKE_DOCKER_MOUNT_RULES = """#!/bin/bash
+_FAKE_DOCKER_MOUNT_RULES = (
+    """#!/bin/bash
+"""
+    + _FAKE_DOCKER_READONLY_BRANCH
+    + """\
 { printf '%s\\n' "$@"; } > "$FAKE_DOCKER_ARGV"
 args=("$@")
 targets=()
@@ -86,6 +111,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
 done
 exit 0
 """
+)
 
 #: 假 nvidia-smi：**起跑前可用断言的真实代码路径**要在这里跑通（B10）。
 #: 只回答 0 号卡（run_matrix 的 T010 只用一张卡），实测可用（used 4 / total 81920 / util 0）。
@@ -194,6 +220,7 @@ def _run(
         **os.environ,
         "PATH": path,
         "FAKE_DOCKER_ARGV": str(tmp_path / "docker_argv.txt"),
+        "FAKE_DOCKER_SUBCOMMANDS": str(tmp_path / _DOCKER_SUBCOMMAND_LEDGER),
         "RUN_ROOT": str(tmp_path / "runs"),
         "GRASPO_ELAM_HOST_ROOT": str(elam_root),
         # 默认读取源是 mini 数据集（见 generate_matrix.py）。本 fixture 造的是"源数据"
@@ -222,6 +249,24 @@ def _run(
     )
 
 
+def _docker_subcommands(tmp_path: Path) -> list[str]:
+    """读出假 docker 收到的子命令台账（`run` / `ps` / `inspect`，按调用顺序）。"""
+    path = tmp_path / _DOCKER_SUBCOMMAND_LEDGER
+    if not path.is_file():
+        return []
+    return path.read_text(encoding="utf-8").splitlines()
+
+
+def _assert_no_container_run(tmp_path: Path) -> None:
+    """断言本次运行**没进 `docker run`**：拒绝必须发生在启动容器之前。
+
+    只读的 `docker ps` / `docker inspect` 不算——取卡守卫的"容器声明"判据会合法地调它们
+    （见 ``src/graspo/flow/guard/containers.py::read_container_declarations``）。
+    """
+    called = _docker_subcommands(tmp_path)
+    assert "run" not in called, f"拒绝必须发生在 docker run 之前：假 docker 收到的子命令 = {called}"
+
+
 def _blocked_tier() -> str:
     """从 manifest 里取一个 ``blocked`` 档（配置不可表达，``config`` 为 null）。"""
     manifest = json.loads(_MANIFEST.read_text(encoding="utf-8"))
@@ -241,8 +286,8 @@ def test_missing_models_root_is_fail_closed_and_not_a_data_problem(tmp_path: Pat
     assert completed.returncode == 4, completed.stderr
     assert "模型未挂载" in completed.stderr
     assert "GRASPO_MODELS_HOST_ROOT" in completed.stderr
-    # 没进 docker ⇒ 不会产生一个会被日志分类器误判成"数据问题"的容器日志。
-    assert not (tmp_path / "docker_argv.txt").exists()
+    # 没进 docker run ⇒ 不会产生一个会被日志分类器误判成"数据问题"的容器日志。
+    _assert_no_container_run(tmp_path)
 
 
 def test_missing_model_directory_is_fail_closed_with_runtime_link_message(tmp_path: Path):
@@ -256,7 +301,7 @@ def test_missing_model_directory_is_fail_closed_with_runtime_link_message(tmp_pa
     assert "FATAL(runtime-link): 模型未挂载" in completed.stderr
     assert "Qwen3.5-9B" in completed.stderr
     assert "不是数据问题" in completed.stderr
-    assert not (tmp_path / "docker_argv.txt").exists()
+    _assert_no_container_run(tmp_path)
 
 
 def test_existing_model_volume_is_mounted_read_only_in_docker_argv(tmp_path: Path):
@@ -335,7 +380,7 @@ def test_blocked_tier_is_rejected_in_dry_run(tmp_path: Path):
     assert "不可表达（blocked）" in completed.stderr
     # 不可表达档绝不允许进入"可跑"的 dry-run 输出，也不得启动任何容器。
     assert "[dry-run]" not in completed.stdout
-    assert not (tmp_path / "docker_argv.txt").exists()
+    _assert_no_container_run(tmp_path)
 
 
 def test_blocked_tier_is_rejected_even_without_mount_env(tmp_path: Path):
@@ -397,7 +442,7 @@ def test_occupied_target_gpu_is_refused_before_docker(tmp_path: Path):
     assert completed.returncode == 1, completed.stdout
     assert "头寸" in completed.stderr
     assert "GPU0" in completed.stderr
-    assert not (tmp_path / "docker_argv.txt").exists()
+    _assert_no_container_run(tmp_path)
 
 
 def test_container_entry_runs_idle_assertion_before_training(tmp_path: Path):
@@ -591,7 +636,7 @@ def test_missing_mini_dataset_is_fail_closed_before_docker(tmp_path: Path):
     assert "训练子集读取源不存在" in completed.stderr
     assert "mini-dataset/mini-short-mm-train.jsonl" in completed.stderr
     assert "GRASPO_ELAM_MINI_JSONL" in completed.stderr
-    assert not (tmp_path / "docker_argv.txt").exists()
+    _assert_no_container_run(tmp_path)
 
 
 def test_runner_mount_destinations_follow_the_config_train_path(tmp_path: Path):
@@ -629,8 +674,8 @@ def test_missing_image_root_is_fail_closed_before_docker(tmp_path: Path):
     assert completed.returncode == 3, completed.stderr
     assert "媒体锚点不可达" in completed.stderr
     assert "运行链路错误" in completed.stderr
-    # 不得进 docker：否则训练会抛 FileNotFoundError/PIL 错误，被分类器记成「数据问题」。
-    assert not (tmp_path / "docker_argv.txt").exists()
+    # 不得进 docker run：否则训练会抛 FileNotFoundError/PIL 错误，被分类器记成「数据问题」。
+    _assert_no_container_run(tmp_path)
 
 
 def test_dry_run_also_rejects_missing_image_root(tmp_path: Path):
@@ -2021,7 +2066,7 @@ def test_monitor_preflight_rejects_a_tier_mismatch(tmp_path: Path):
         completed = _run(tmp_path, bin_dir, elam_root=elam_root, models_root=models_root)
         assert completed.returncode != 0, "tag 与档号不一致必须 fail-closed"
         assert "monitor-link" in (completed.stderr + completed.stdout), completed.stderr
-        assert not (tmp_path / "docker_argv.txt").exists(), "拒绝必须发生在 docker run 之前"
+        _assert_no_container_run(tmp_path)
     finally:
         target.write_text(original, encoding="utf-8")
     assert target.read_text(encoding="utf-8") == original, "档配置必须恢复原样"
@@ -2251,10 +2296,14 @@ def test_entry_sh_rc_beats_retention_four(tmp_path: Path):
 #: 假 docker：**执行**传给它的 entry.sh（而非只记录 argv），并模拟 dockerd 的
 #: "-w 工作目录 + -v 绑定挂载"语义（把容器内 /workspace/graspo、/out 指到宿主真实路径）。
 #: 它在 PATH 第一位，因此 entry.sh 里的 torchrun / python / nvidia-smi 会命中替身。
-_FAKE_DOCKER_RUNS_ENTRY = """#!/bin/bash
+_FAKE_DOCKER_RUNS_ENTRY = (
+    """#!/bin/bash
 # 假 docker：**执行**传给它的 entry.sh（而非只记录 argv），并模拟 dockerd 的
 # "-w 工作目录 + -v 绑定挂载"语义（把容器内路径指到宿主真实路径）。
 # 它在 PATH 第一位，因此 entry.sh 里的 torchrun / python / nvidia-smi 会命中替身。
+"""
+    + _FAKE_DOCKER_READONLY_BRANCH
+    + """\
 write_dir="${FAKE_DOCKER_WRITE_DIR:?}"
 mkdir -p "$write_dir"
 args=("$@")
@@ -2297,6 +2346,7 @@ host_workdir="${binds[$workdir]:-$workdir}"
 cd "$host_workdir" || exit 1
 exec env "${envspecs[@]}" bash "$host_entry"
 """
+)
 
 
 def _run_runner_with_fake_container(
@@ -2453,7 +2503,7 @@ def test_gpu_override_manifest_drives_visible_devices_without_runner_change(tmp_
     assert "NVIDIA_VISIBLE_DEVICES=4 " in completed.stdout, completed.stdout
     # 覆盖后的卡真的过了 F-10 空闲断言（没走 GRASPO_SKIP_IDLE_ASSERT 的跳过路径）。
     assert "已跳过" not in completed.stderr, completed.stderr
-    assert not (tmp_path / "docker_argv.txt").exists()
+    _assert_no_container_run(tmp_path)
 
     # 2 卡档同理：GPU4,5（都在 NUMA1）也全程生效，卡数仍是 2（覆盖不改卡数）。
     two_card = _run(
@@ -2519,7 +2569,7 @@ def test_gpu_override_runner_does_not_accept_a_tier_not_in_manifest(tmp_path: Pa
     )
 
     assert completed.returncode != 0
-    assert not (tmp_path / "docker_argv.txt").exists()
+    _assert_no_container_run(tmp_path)
 
 
 def _gpu_assignment_fingerprint(pairs) -> str:
@@ -2559,9 +2609,9 @@ _IMAGE_NAME = "graspo-msswift:4.5.3"
 
 
 def _docker_argv(tmp_path: Path) -> list[str]:
-    """读出假 docker 记下的 argv（一次运行一份）。"""
+    """读出假 docker 记下的 `docker run` argv（一次运行一份）。"""
     path = tmp_path / "docker_argv.txt"
-    assert path.is_file(), "假 docker 没被调用 ⇒ 本次运行根本没进 docker"
+    assert path.is_file(), "假 docker 没收到 docker run ⇒ 本次运行根本没起容器"
     return path.read_text(encoding="utf-8").splitlines()
 
 
@@ -2597,8 +2647,8 @@ def test_dry_run_reports_the_effective_container_user(tmp_path: Path):
     assert completed.returncode == 0, completed.stderr
     assert f"[dry-run] user={os.getuid()}:{os.getgid()} " in completed.stdout, completed.stdout
     assert f"home={_CONTAINER_HOME}" in completed.stdout, completed.stdout
-    # dry-run 是预检：不落任何运行产物（不进 docker）。
-    assert not (tmp_path / "docker_argv.txt").exists()
+    # dry-run 是预检：不落任何运行产物（不进 docker run）。
+    _assert_no_container_run(tmp_path)
 
 
 def test_effective_user_has_exactly_one_source(tmp_path: Path):
@@ -2702,7 +2752,7 @@ def test_dry_run_and_real_run_print_the_same_injected_cache_roots(tmp_path: Path
         f"[cache-roots] MODELSCOPE_CACHE={_CONTAINER_HOME}/.cache/modelscope/hub",
     ):
         assert line in dry.stdout, dry.stdout
-    assert not (tmp_path / "docker_argv.txt").exists()
+    _assert_no_container_run(tmp_path)
     printed_dry = [ln for ln in dry.stdout.splitlines() if ln.startswith("[cache-roots] ")]
 
     # ② 真跑：打印的清单必须与 `-e` **实际注入**的逐项相同（同一份表、同一个函数）。
@@ -2801,8 +2851,8 @@ def test_invalid_declared_user_is_fail_closed_before_docker(tmp_path: Path, bad_
     assert completed.returncode == 7, completed.stderr
     assert "FATAL(runtime-link): 无法确定宿主 uid/gid" in completed.stderr, completed.stderr
     assert "fail-closed" in completed.stderr, completed.stderr
-    # 拒绝得**够早**：根本没进 docker（不会留下一个属主错误的运行目录）。
-    assert not (tmp_path / "docker_argv.txt").exists()
+    # 拒绝得**够早**：根本没进 docker run（不会留下一个属主错误的运行目录）。
+    _assert_no_container_run(tmp_path)
 
 
 def test_run_as_root_override_is_explicit_and_audited(tmp_path: Path):

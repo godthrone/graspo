@@ -9,9 +9,11 @@
    ``<output_dir>/<run_name>/v<N>-<时间戳>/``（``args.json`` + ``logging.jsonl`` +
    ``checkpoint-<step>/``），**不产** ``rank_metrics`` 旁路。旧 collector 一处都读不到
    ⇒ A2/A3/A5/A6 全部 fail-closed，把一次 exit=0、100 步、loss 正常下降的训练记成失败。
-2. **取证缺口 ≠ 失败**：判定器读不到证据时台账必须写「⚠ 不可判定（取证缺口）」，
-   而不是「❌ 失败」——后者会把 collector 的缺陷记成训练失败。两条方向都锁死：
-   读不到**绝不**记通过，也**绝不**记失败。
+2. **取证缺口 ≠ 失败**：判定器读不到证据时台账必须写「尚未验证」（`note` 里写明
+   「取证缺口」），而不是「已验证不可用」——后者会把 collector 的缺陷记成训练失败。
+   两条方向都锁死：读不到**绝不**记通过（「已验证可用」），也**绝不**记成不可用。
+   ★ 台账状态词自 2026-10-17 起是**冻结四态**（`result_judge.py:1601-1624`）；四态把
+   「取证缺口」「尚未纳入跑批」合并成同一个词 ⇒ 断言必须连 `note` 的区分字样一起断。
 """
 
 import importlib.util
@@ -44,6 +46,17 @@ def _load_judge():
     sys.modules[_JUDGE_MODULE_NAME] = module
     spec.loader.exec_module(module)
     return module
+
+
+_JUDGE = _load_judge()
+
+#: ★ **台账状态词 = 冻结四态**（唯一真相源 `src/graspo/core/result_judge.py:1601-1624`，
+#: 2026-10-17「六态 → 四态」）：`已验证可用` / `已验证不可用` / `尚未验证` / `未纳入验收`。
+#: 旧写法 `❌ 失败` / `⚠ 不可判定（取证缺口）` / `— 未测` 全部作废。
+#: 为什么按名字引用 `_JUDGE.LEDGER_*` 而不是抄字面量：四态词是判据层的对外契约，字面量
+#: 只在 `tests/core/test_result_judge_u2_u4.py:405-407` 锁一处（§1.4 单一真相源）。
+#: ⛔ 四态把「取证缺口」「结构性不可测」「尚未纳入跑批」**合并成同一个词**（`尚未验证`）
+#: ⇒ 光断状态词会丢掉鉴别力，状态断言必须配一条 `note` 区分字样断言（见下面两个 helper）。
 
 _MANIFEST = {
     "schema_version": 1,
@@ -193,6 +206,27 @@ def _run_collector(
     return records[0]
 
 
+def _assert_indeterminate(record: dict) -> None:
+    """取证缺口档：状态落「尚未验证」，且 `note` 自述「取证缺口 / 主判据读不到证据」。
+
+    为什么必须连 `note` 一起断：四态下「尚未验证」同时覆盖"取证缺口""结构性不可测"
+    "尚未纳入跑批"三种成因，只看状态词分不出是哪一种（§2.2 显式即防呆）。
+    """
+    assert record["status"] == _JUDGE.LEDGER_INDETERMINATE, record["note"]
+    assert "取证缺口" in record["note"], record["note"]
+    assert "主判据读不到证据" in record["note"], record["note"]
+
+
+def _assert_unusable(record: dict) -> None:
+    """实质失败档：状态落「已验证不可用」，且 `note` 自述「未满足主判据」。
+
+    这是反方向的鉴别力：**读到了**证据并否定它（权重全零 / 步数没跑满 / 归档坏）⇒
+    「已验证不可用」；与「尚未验证（取证缺口）」必须分得开 —— 后者会诱导重跑而不是修缺陷。
+    """
+    assert record["status"] == _JUDGE.LEDGER_FAIL, record["note"]
+    assert "未满足主判据" in record["note"], record["note"]
+
+
 def test_collector_extracts_evidence_and_fails_closed_without_weight_evidence(tmp_path):
     _make_run(tmp_path / "runs")
 
@@ -202,10 +236,10 @@ def test_collector_extracts_evidence_and_fails_closed_without_weight_evidence(tm
     # A1 通过；权重证据缺失 → A2 fail-closed；checkpoint 交付物为空 → A3 不通过。
     assert record["criteria"]["A1"] is True
     assert record["criteria"]["A2"] is False
-    # ★ 取证缺口 ≠ 失败：没有任何判据被证据否定 ⇒ 判"不可判定"，不得记训练失败。
-    assert record["status"] == "⚠ 不可判定（取证缺口）"
+    # ★ 取证缺口 ≠ 失败：没有任何判据被证据否定 ⇒ 落「尚未验证」，不得记训练失败。
+    _assert_indeterminate(record)
     assert record["failure_class"] == "取证不足（不可判定）"
-    assert record["status"] != "✅ 通过"
+    assert record["status"] != _JUDGE.LEDGER_PASS
     assert record["max_context"] is None
     assert (tmp_path / "ledger" / "ledger.md").exists()
 
@@ -215,19 +249,21 @@ def test_collector_reports_untested_when_run_dir_missing(tmp_path):
 
     record = _run_collector(tmp_path)
 
-    assert record["status"] == "— 未测"
+    # 未纳入跑批也落「尚未验证」（四态合并），区分只写在 `note` 里 ⇒ 两句一起断。
+    assert record["status"] == _JUDGE.LEDGER_UNTESTED
     assert "运行目录不存在" in record["note"]
+    assert "尚未纳入跑批" in record["note"]
 
 
 def test_collector_pairs_rerun_for_a4(tmp_path):
-    """双跑 + **两棵不同目录树** ⇒ A4 具备可判性（即使 A2/A3 因缺权重证据未通过）。
+    """双跑 + **两棵不同目录树** + 两跑权重逐位相同 ⇒ A4 判「确定性复现」**通过**。
 
-    ★ 2026-09-21 更新（A4 独立通道落地后）：这个合成 fixture 的**两跑权重文件逐位
-    相同**（都写同一份 ``lora_b``）**且**末步 loss 也逐位相同 ⇒ 这正是新判据里
-    "末步 loss 是无鉴别力的死通道"的**冲突形态**，按锁三判「不可判定」而不是通过。
-    这不是回归：**真实的**两次训练在 GPU 内核残余下权重不可能逐位相同（AD1 §6.2 实测
-    两跑 ckpt sha 不同）。要看到 A4 ✅，须让两跑权重指纹不同——见
-    ``test_collector_msswift_layout_makes_a1_to_a6_decidable``。
+    ★ 2026-09-22 口径（commit `74f42c71`，见 `result_judge.py:2130` 的
+    ``_a4_independence_signals``）：这个合成 fixture 的两跑权重文件**逐位相同**
+    （都写同一份 ``lora_b``）**且**末步 loss 也逐位相同 ⇒ 这正是"末步 loss 是无鉴别力
+    的死通道"的**冲突形态**。旧实现按锁三判「不可判定」；**现行口径**是：只要另有
+    **≥2 项运行级独立身份证据**（本次 = 运行根不同 + 产物根文件系统身份不同），
+    逐位相同就只能解释为**确定性复现** ⇒ A4 通过。
     """
     # 用 ms-swift 布局（权重文件是可定位的 checkpoint-6/adapter_model.safetensors），
     # 两跑写**逐位相同**的 lora_b ⇒ 独立通道有证据，且证据是"两跑权重相同"。
@@ -238,11 +274,14 @@ def test_collector_pairs_rerun_for_a4(tmp_path):
         tmp_path, "--rerun-root", str(tmp_path / "reruns"), manifest=_MSSWIFT_MANIFEST
     )
 
-    assert record["criteria"]["A4"] is False
-    assert record["failure_class"] == "取证不足（不可判定）"
+    assert record["criteria"]["A4"] is True, record["criteria_detail"]["A4"]
     detail = record["criteria_detail"]["A4"]
-    assert "双通道冲突" in detail
-    assert "不可判定" in detail
+    assert "确定性复现" in detail
+    assert "独立身份证据" in detail
+    # ★ A4 是**诊断**（`result_judge.py:1598` 的 `DIAGNOSTIC_CRITERIA`）：它通过**不**让
+    #   整档通过 —— 本档 A3 只有 safetensors 头部级证据 ⇒ 仍落「尚未验证（取证缺口）」。
+    #   这条同时锁住"诊断项不许抬高整档结论"。
+    assert record["failure_class"] == "取证不足（不可判定）"
 
 
 # ── A6 首末 loss 走向：记录项必须进台账（2026-09-20 裁定）────────────────────
@@ -376,7 +415,7 @@ def test_collector_real_oom_writes_oom_boundary_context(tmp_path):
     record = _run_collector(tmp_path)
 
     assert record["criteria"]["A1"] is False  # 真 OOM 必然 exit≠0
-    assert record["status"] == "❌ 失败"
+    _assert_unusable(record)
     assert record["failure_class"] == "真 OOM"
     # 关键（阻断点）：该档实测上下文必须落盘，不得再是 null。
     assert record["max_context"] == 8192
@@ -396,7 +435,7 @@ def test_collector_non_oom_failures_never_write_max_context(tmp_path):
 
         record = _run_collector(case)
 
-        assert record["status"] == "❌ 失败"
+        _assert_unusable(record)
         assert record["failure_class"] != "真 OOM"
         assert record["max_context"] is None
         assert record["max_context_kind"] is None
@@ -445,8 +484,12 @@ def _write_msswift_run(
     checkpoint: bool = True,
     args_json: bool = True,
     corrupt_checkpoint: bool = False,
+    torch_probe: bool = False,
 ) -> Path:
-    """造一个 ms-swift 布局的运行目录（不触 GPU、不需要 torch/safetensors）。"""
+    """造一个 ms-swift 布局的运行目录（不触 GPU、不需要 torch/safetensors）。
+
+    ``torch_probe=True`` ⇒ 额外写 ``<run>/torch_probe.json``（A3 的内容级证据）。
+    """
     run = run_root / tier_id
     run.mkdir(parents=True, exist_ok=True)
     (run / "exit_code").write_text(f"{exit_code}\n", encoding="utf-8")
@@ -501,20 +544,52 @@ def _write_msswift_run(
                     "base_model.model.model.layers.0.self_attn.q_proj.lora_B.weight": payload,
                 },
             )
+        if torch_probe:
+            # ★ A3 的**内容级**证据（契约见 `scripts/collect_results.py:1579-1640`）：
+            #   `schema` 逐字 + `all_ok` 布尔 + 逐文件 sha256（必须等于磁盘**当前**内容）。
+            #   为什么必须走这条：safetensors 头部级证据自 2026-09-23 起只落「不可判定」
+            #   （`collect_results.py:1772-1787`）⇒ 没有它 A3 永远到不了 True。
+            import hashlib
+
+            (run / "torch_probe.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "graspo.torch_probe.v1",
+                        "torch": "2.11.0+cu130",
+                        "all_ok": True,
+                        "checked": [
+                            {
+                                "relpath": weights.relative_to(run).as_posix(),
+                                "ok": True,
+                                "sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
     return run
 
 
 def test_collector_msswift_layout_makes_a1_to_a6_decidable(tmp_path):
-    """★F-D 正向：ms-swift 布局 + 双跑 ⇒ A1–A6 **全部可判且全部通过**。
+    """★F-D 正向：ms-swift 布局 + 双跑 + 内容级证据 ⇒ 主判据**全部可判且全部通过**。
 
     这条用例在旧 collector 下必须失败（旧实现读不到产物根：无 config.yaml、
     无 rank_metrics、checkpoint 叫 checkpoint-6 不叫 final ⇒ A2/A3/A5/A6 fail-closed）。
+
+    ★ 2026-09-23 起 A3 必须有**内容级**证据：safetensors 头部级证据只落「不可判定」
+    （`scripts/collect_results.py:1772-1787`）⇒ 夹具补写 `<run>/torch_probe.json`
+    （容器内 torch.load 探测，契约见 `collect_results.py:1579-1640`）。
     """
     # ★ 两跑写**不同**的 lora_b 字节 ⇒ 末步权重指纹不同。这是"真双跑"的最小真实形状：
     # 真实训练在 §6 排除的 GPU 内核残余下权重必然分叉（AD1 §6.2 实测两跑 ckpt sha 不同）。
-    # 若两跑权重逐位相同（合成 fixture 的默认行为）⇒ 新判据判「双通道冲突/不可判定」。
-    _write_msswift_run(tmp_path / "runs", lora_b=struct.pack("<4f", 0.1, -0.2, 0.3, 0.0))
-    _write_msswift_run(tmp_path / "reruns", lora_b=struct.pack("<4f", 0.1, -0.2, 0.3, 1e-6))
+    # 两跑各带自己的探测文件（真机上每次运行都会产一份）。
+    _write_msswift_run(
+        tmp_path / "runs", lora_b=struct.pack("<4f", 0.1, -0.2, 0.3, 0.0), torch_probe=True
+    )
+    _write_msswift_run(
+        tmp_path / "reruns", lora_b=struct.pack("<4f", 0.1, -0.2, 0.3, 1e-6), torch_probe=True
+    )
 
     record = _run_collector(
         tmp_path,
@@ -529,15 +604,20 @@ def test_collector_msswift_layout_makes_a1_to_a6_decidable(tmp_path):
     # 自比防呆两列：台账必须自证"两跑来自两棵不同目录树"。
     assert record["run_root"] != record["rerun_root"]
 
-    assert record["criteria"] == {
-        "A1": True,
-        "A2": True,
-        "A3": True,
-        "A4": True,
-        "A5": True,
-        "A6": True,
-    }, record["criteria_detail"]
-    assert record["status"] == "✅ 通过"
+    # ★ A3 的通过必须来自**内容级**证据（容器探测），不是 safetensors 头部级。
+    assert record["reload_evidence_source"] == "container_torch_probe"
+    # ★ criteria 键集（`result_judge.py:1576-1584/1598`）：主判据 A1–A7 + 诊断 A4/U4。
+    #   断"必需键在、且值为 True"而不是"全等 6 键" —— 后者会把判据层每次加键
+    #   （2026-10-17 加了 A7/CPT_LOSS/U4）都变成这里的一次假红；必需键的值一条不放松。
+    criteria = record["criteria"]
+    required = ("A1", "A2", "A3", "A4", "A5", "A6", "A7")
+    missing = [name for name in required if name not in criteria]
+    assert not missing, f"criteria 缺主判据键：{missing}"
+    assert all(criteria[name] is True for name in required), record["criteria_detail"]
+    # CPT_LOSS 只对 CPT 档生效（本档 SFT ⇒ 不适用，恒 True）；U4 的采集面未落 ⇒ False。
+    assert criteria["CPT_LOSS"] is True
+    assert criteria["U4"] is False
+    assert record["status"] == _JUDGE.LEDGER_PASS
     assert record["failure_class"] is None
     # 读数口径必须自证（§1.4）：序列来自 ms-swift logging.jsonl，而不是 stdout 兜底。
     assert record["series_source"] == "msswift_logging"
@@ -546,13 +626,19 @@ def test_collector_msswift_layout_makes_a1_to_a6_decidable(tmp_path):
 
 
 def test_collector_msswift_a5_artifacts_are_recognised_in_swift_layout(tmp_path):
-    """A5 四件套在 ms-swift 布局下逐个可识别（含 checkpoint-<step> 目录）。"""
-    _write_msswift_run(tmp_path / "runs")
+    """A5 四件套在 ms-swift 布局下逐个可识别（含 checkpoint-<step> 目录）。
+
+    A3 要求**内容级**证据（safetensors 头部级只落「不可判定」，2026-09-23 裁定）
+    ⇒ 夹具带 `<run>/torch_probe.json`。
+    """
+    _write_msswift_run(tmp_path / "runs", torch_probe=True)
 
     record = _run_collector(tmp_path, manifest=_MSSWIFT_MANIFEST)
 
     assert record["criteria"]["A5"] is True
     assert record["criteria"]["A3"] is True
+    # A3 的通过必须来自内容级证据，不是 safetensors 头部级。
+    assert record["reload_evidence_source"] == "container_torch_probe"
     assert "checkpoint" in record["criteria_detail"]["A5"]
 
 
@@ -566,8 +652,8 @@ def test_collector_msswift_without_evidence_is_indeterminate_never_pass(tmp_path
 
     record = _run_collector(tmp_path, manifest=_MSSWIFT_MANIFEST)
 
-    assert record["status"] == "⚠ 不可判定（取证缺口）"
-    assert record["status"] != "✅ 通过"
+    _assert_indeterminate(record)
+    assert record["status"] != _JUDGE.LEDGER_PASS
     assert record["failure_class"] == "取证不足（不可判定）"
     assert record["max_context"] is None
 
@@ -583,7 +669,7 @@ def test_collector_msswift_zero_lora_weights_is_a_substantive_failure(tmp_path):
     record = _run_collector(tmp_path, manifest=_MSSWIFT_MANIFEST)
 
     assert record["criteria"]["A2"] is False
-    assert record["status"] == "❌ 失败"
+    _assert_unusable(record)
     assert record["failure_class"] != "取证不足（不可判定）"
     assert "权重未变化" in record["criteria_detail"]["A2"]
 
@@ -600,7 +686,7 @@ def test_collector_msswift_unfinished_steps_is_a_substantive_failure(tmp_path):
     record = _run_collector(tmp_path, manifest=_MSSWIFT_MANIFEST)
 
     assert record["criteria"]["A2"] is False
-    assert record["status"] == "❌ 失败"
+    _assert_unusable(record)
     assert "计划 6" in record["criteria_detail"]["A2"]
 
 
@@ -611,7 +697,7 @@ def test_collector_corrupt_checkpoint_is_a_substantive_failure(tmp_path):
     record = _run_collector(tmp_path, manifest=_MSSWIFT_MANIFEST)
 
     assert record["criteria"]["A3"] is False
-    assert record["status"] == "❌ 失败"
+    _assert_unusable(record)
     assert record["failure_class"] != "取证不足（不可判定）"
 
 
@@ -637,8 +723,9 @@ _A4_BASE_LOSSES = (1.3, 0.9, 0.6, 0.4, 0.3, 0.2)
 def _a4_pair(tmp_path: Path, second_losses: tuple[float, ...], *, same_ckpt: bool = False) -> dict:
     """造一对 ms-swift 双跑。
 
-    ``same_ckpt=True`` ⇒ 两跑写**逐位相同**的权重文件（用于专门测"双通道冲突"）；
-    默认两跑权重指纹不同，模拟真实双跑（GPU 内核残余下权重必然分叉，AD1 §6.2）。
+    ``same_ckpt=True`` ⇒ 两跑写**逐位相同**的权重文件（"确定性复现"的形态，
+    现行口径见 ``test_collector_pairs_rerun_for_a4``）；默认两跑权重指纹不同，
+    模拟真实双跑（GPU 内核残余下权重必然分叉，AD1 §6.2）。
     """
     _write_msswift_run(tmp_path / "runs", losses=_A4_BASE_LOSSES)
     _write_msswift_run(
@@ -661,12 +748,16 @@ def test_collector_a4_rejects_controllable_nondeterminism_at_the_first_step(tmp_
     构造：第二跑只有**首步** loss 不同（1.3 vs 1.300001），终态完全相同（0.2 == 0.2）。
     这正是"去掉种子"或"打乱数据顺序"的指纹 —— 首步只取决于种子/初始化/数据顺序/首批样本。
     如果没有零容差子检查，这条会（错误地）判通过。
+
+    ★ A4 自 2026-09-22 起是**诊断**（`result_judge.py:329-333` 的
+    ``A4_TOLERANCE_RETIRED_NOTE``、`:1598` 的 ``DIAGNOSTIC_CRITERIA``）：它判否**不**参与
+    整档 ✅/❌ ⇒ 这里不断 `status`（本档落「尚未验证」是 A3 只剩 safetensors 头部级
+    证据造成的，与 A4 无关）。A4 自己的鉴别力由下面两条断言锁死。
     """
     record = _a4_pair(tmp_path, (1.300001, 0.9, 0.6, 0.4, 0.3, 0.2))
 
     assert record["criteria"]["A4"] is False, record["criteria_detail"]["A4"]
     assert "首步" in record["criteria_detail"]["A4"]
-    assert record["status"] == "❌ 失败"
 
 
 def test_collector_a4_accepts_measured_bf16_drift(tmp_path):
@@ -679,11 +770,15 @@ def test_collector_a4_accepts_measured_bf16_drift(tmp_path):
 
 
 def test_collector_a4_still_rejects_gross_divergence(tmp_path):
-    """★A4 负向：量级更大的分歧（终态 0.2 vs 0.25）仍必须被拒绝 ⇒ 容差不是空断言。"""
+    """★A4 负向：量级更大的分歧（终态 0.2 vs 0.25）仍必须被拒绝 ⇒ 容差不是空断言。
+
+    A4 是**诊断**（同 ``test_collector_a4_rejects_controllable_nondeterminism_at_the_first_step``
+    的说明），判否不参与整档 ✅/❌ ⇒ 不断 `status`。
+    """
     record = _a4_pair(tmp_path, (1.3, 0.9, 0.6, 0.4, 0.3, 0.25))
 
     assert record["criteria"]["A4"] is False
-    assert record["status"] == "❌ 失败"
+    assert "最终 loss 不一致" in record["criteria_detail"]["A4"]
 
 
 # ── H1：A2/A3 的"环境性伪否"收口 ────────────────────────────────────────────
@@ -805,7 +900,7 @@ def test_collector_native_lora_all_zero_delta_is_substantive_failure(tmp_path):
 
     assert record["criteria"]["A2"] is False
     assert "权重未变化" in record["criteria_detail"]["A2"]
-    assert record["status"] == "❌ 失败"
+    _assert_unusable(record)
     assert record["failure_class"] != "取证不足（不可判定）"
 
 
@@ -834,7 +929,7 @@ def test_collector_native_without_torch_reports_structural_only_not_pass(tmp_pat
     assert record["criteria"]["A3"] is False
     assert record["reload_evidence_source"] == "structural_only:zip_crc"
     assert "structural_only" in record["criteria_detail"]["A3"]
-    assert record["status"] == "⚠ 不可判定（取证缺口）"
+    _assert_indeterminate(record)
     assert record["failure_class"] == "取证不足（不可判定）"
 
 
@@ -852,7 +947,7 @@ def test_collector_native_broken_rank_archive_is_substantive_failure(tmp_path):
     assert record["criteria"]["A3"] is False
     assert "无法重新加载" in record["criteria_detail"]["A3"]
     assert record["reload_evidence_source"] == "structural_only:zip_crc"
-    assert record["status"] == "❌ 失败"
+    _assert_unusable(record)
 
 
 def test_collector_native_rank_torch_load_crash_is_caught(tmp_path):
@@ -903,7 +998,7 @@ def test_collector_native_rank_torch_load_crash_is_caught(tmp_path):
     # 异常类型与消息必须可见，而不是被吞成一句"缺证据"。
     assert "UnpicklingError" in record["criteria_detail"]["A3"], record["criteria_detail"]["A3"]
     assert "could not find MARK" in record["criteria_detail"]["A3"]
-    assert record["status"] == "❌ 失败"
+    _assert_unusable(record)
 
 
 def test_collector_native_container_probe_grades_a3_without_host_torch(tmp_path):
@@ -965,7 +1060,7 @@ def test_collector_native_stale_torch_probe_is_not_trusted(tmp_path):
 
     assert record["criteria"]["A3"] is False
     assert record["reload_evidence_source"] == "structural_only:zip_crc"
-    assert record["status"] == "⚠ 不可判定（取证缺口）"
+    _assert_indeterminate(record)
     assert record["failure_class"] == "取证不足（不可判定）"
     # 探测文件被拒的原因必须出现在台账明细里（不静默丢弃）。
     assert "sha256 不符" in record["criteria_detail"]["A3"], record["criteria_detail"]["A3"]

@@ -173,6 +173,14 @@ POLICY: dict[str, Spec] = {
         "填表写范围硬闸门（§22）：原版 vs 填表后两份 HTML 纯结构 diff，差异只许落在第 4 章实验数据"
         "单元格文本；否则 rc=2 + 违规清单（文件:行:列 + 片段）；纯读，已接进回填链（不过即回滚）",
     ),
+    # ★ 补登记（2026-10-29 · 边界声明块轮，`81951348`）：②b 机核 —— **冻结原件 ↔ 模板基线** 的差异
+    #   必须**恰为**边界声明块（`verify_dated.sh:111` ②b 步无参调用它；差异多一处/少一处都 rc=2）。
+    #   **纯读**（只比对两份在盘 HTML，不写任何文件）⇒ 冒烟跑 `--help`（argparse，rc=0、零写入）。
+    "tools/matrix/check_baseline_declaration.py": Spec(
+        HELP,
+        "②b 机核：冻结原件 ↔ 模板基线的差异必须恰为边界声明块（verify_dated.sh ②b 步调用）；"
+        "纯读比对，argparse CLI ⇒ --help 冒烟",
+    ),
     # ★ 补登记（2026-10-22 基线轮）：68 档开跑前就绪闸门 —— **十条**口径（档号集合 / LoRA 三参+目标整块 /
     #   子集 size 与在盘 sha / 全参必分片 / native 开关 / DeepSpeed 禁用 + R1-3 交叉断言 ⑦身份同源 /
     #   ⑧并行形状×卡数 / ⑨全参真分片 / ⑩步数子集不滞后）；argparse CLI ⇒ --help 冒烟。
@@ -208,6 +216,35 @@ POLICY: dict[str, Spec] = {
         SH_HELP,
         "取证/回填链唯一入口（⓪读数件合成 → ①record_checks → ②fill_one.sh，⛔ 无第二份派生调用）；"
         "--help 打印用法 rc=0、零写入；真跑需跑次目录 ⇒ 冒烟只做 --help",
+    ),
+    # ★ 补登记（2026-10-25 · 单档回填一条命令轮，`c55f42d2`）：`fill_one.sh` 的**实现体** ——
+    #   把现役三件（`mk_readings.py` → `make_result_json.py` → `backfill_matrix.py`）封装成一条
+    #   命令：只写该档 7 个单元格、幂等（同档重跑 sha256 不变）、打进度行、⛔ 不手填任何数值。
+    #   真跑要跑次目录与当轮副本 ⇒ 冒烟只做 `--help`（自印用法、rc=0、零写入）。
+    "tools/matrix/fill_one.py": Spec(
+        HELP,
+        "单档回填一条命令的实现体（⓪mk_readings → ①make_result_json → ②backfill_matrix；"
+        "幂等、只写该档 7 个单元格）；--help 自印用法 rc=0、零写入",
+    ),
+    # ★ 补登记（同日）：`fill_one.sh` 是**同目录 shell 外层**：选解释器 + 容器门槛（宿主缺
+    #   `import graspo` 的依赖时把自身送进训练镜像再跑一遍）。**无 `-h/--help` 分支**（参数只有
+    #   `<档号> [--dry-run]`）⇒ 不能 SH_HELP/SH_FAILCLOSED；跑一次会真回填（写当轮副本）
+    #   ⇒ 冒烟只做 `bash -n`。
+    "tools/matrix/fill_one.sh": Spec(
+        SH_SYNTAX,
+        "单档回填的 shell 外层（选解释器 + 容器门槛：宿主缺 `import graspo` 时送自身进训练镜像）；"
+        "无 -h/--help 分支、跑一次会真回填 ⇒ 冒烟只做 bash -n",
+    ),
+    # ★ 补登记（2026-10-25 · 回流第一轮轮，`dc5bc791`）：**回流命令** —— 把「当轮已回填的两份
+    #   结果件」从远端机在役树拉回本仓，落盘前后各做一遍硬校验（2a 逐字节相同 / 2b 基准件三锁
+    #   sha+字节+444 / 2c 写范围闸门 rc=0 且 `SCOPE PASS`）；⛔ 基准件只读不写。
+    #   真跑会 `ssh` 远端并写 `docs/` 按轮副本 ⇒ 冒烟只做 `bash -n` + `--help`
+    #   （脚本 `:55` 自己处理 `-h|--help`：只打印用法后 rc=0，不触远端）。
+    "tools/matrix/sync_results.sh": Spec(
+        SH_HELP,
+        "回流命令：把当轮两份结果件从远端在役树拉回本仓 + 落盘前后硬校验"
+        "（2a 逐字节 / 2b 基准件三锁 / 2c 写范围闸门）；"
+        "真跑要 ssh 远端并写 docs/ 副本 ⇒ 冒烟只做 bash -n + --help",
     ),
     # ★ 补登记（2026-10-22 基线轮）：回填防呆 wrapper —— 钉死「带日期副本对」与 .local 台账，指向仓内
     #   原版（数据件或人读件）一律 rc=2 拒起。跑一次会真回填（写数据件/HTML）⇒ 冒烟只做 --help 与 bash -n。
@@ -254,6 +291,17 @@ POLICY: dict[str, Spec] = {
     "scripts/eval_export_checkpoint.sh": Spec(SH_HELP, "评测导出入口；-h 显式 exit 0"),
     "scripts/eval_serve_vllm.sh": Spec(
         SH_SYNTAX, "容器生命周期脚本，跑一次会起 vLLM 并占 GPU（红线：不占 GPU）"
+    ),
+    # ★ 补登记（2026-10-29 · 主机侧评测入口轮，`83e8b509`）：**档级评测执行件**（chroot 版、无
+    #   docker）：`eval_a800.sh <TIER> <FORM:adapter|full> <CKPT> <SERVE_GPUS> [SIDE]`，
+    #   ⚠ 只在评测主机上直接执行（自身不进容器）。`GRASPO_EVAL_HOST_ROOT` **必填无缺省**
+    #   （§15.1 不写宿主路径字面量，且错一个字符就是拿错大盘的 rootfs ⇒ 缺省即报错退出）；
+    #   跑一次会起 vLLM 服务并占卡、写 `$EVAL_DIR` ⇒ **无 `-h/--help` 分支**、冒烟只做 `bash -n`。
+    "scripts/host/eval_a800.sh": Spec(
+        SH_SYNTAX,
+        "主机侧档级评测执行件（chroot 版评测：起 vLLM 服务 + 在训练 rootfs 里跑评测，"
+        "⛔ 自身不进容器）；GRASPO_EVAL_HOST_ROOT 必填无缺省、"
+        "跑一次会占卡并写 $EVAL_DIR ⇒ 冒烟只做 bash -n",
     ),
     "docker/build.sh": Spec(SH_SYNTAX, "构建期脚本，跑一次会真 build 镜像（本轮 ⛔ 不跑构建）"),
     "docker/proxy-env.sh": Spec(SH_SYNTAX, "被 build.sh source 的代理注入片段，无独立 CLI"),

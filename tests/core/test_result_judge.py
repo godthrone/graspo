@@ -72,6 +72,12 @@ def make_evidence(**overrides) -> RunEvidence:
         },
         losses=(1.0, 0.8, 0.6),
         grad_norms=(1.0, 0.9, 0.8),
+        # ★ A7（训练真推进 = 无 nonfinite 跳过）是**主判据**（`result_judge.py:1993`
+        #   judge_a7 / `:2999` 进 primary_status；commit `a4355165`）。基座不给这条
+        #   正面读数 ⇒ A7 落「取证缺口」⇒ 整档判不了通过，与 A1/A2/A4 的用例无关的
+        #   失败会让它们全部被淹没。口径与 `test_result_judge_u2_u4.py:116-117` 一致。
+        nonfinite_skips=0,
+        nonfinite_skips_source="unit_test",
     )
     base.update(overrides)
     return RunEvidence(**base)
@@ -367,9 +373,13 @@ def test_gate_not_applicable_never_masks_a_real_failure():
     真例：T035/T036（native GRASPO PP）——`A1 exit=1`（真崩），同时该档可达步数上限
     < 门槛（口径不可测）。第三态**只**说"步数这条测不了"，**不替 A1 说话**。
     简化 `ledger_status` 时漏掉这个守卫，会把真失败误标成「⚠ 口径不可测」。
+
+    ★ 步数必须给**读得到**的读数（`:2930-2932`）：`optimizer_steps=None` 是「这次没取到
+    读数」的**取证缺口**，它不是第三态（两者修法完全不同）——要触发第三态，得是
+    "读到了、但没跑满该档计划步数"（本例：实测 1 < 可达上限 2 = 计划步数）。
     """
     crashed_with_unreachable_steps = make_evidence(
-        exit_code=1, optimizer_steps=None, losses=(), grad_norms=(),
+        exit_code=1, optimizer_steps=1, losses=(), grad_norms=(),
         artifacts_present={}, expected_optimizer_steps_reachable=2,
         min_optimizer_steps=5,
     )
