@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -67,25 +68,48 @@ def _numbers(note: str) -> list[str]:
     return re.findall(r"[0-9]+(?:\.[0-9]+)?", note)
 
 
-def guard(tier: str, old: str, new: str) -> list[str]:
+def _declared_truncated(dropped: str, value) -> bool:
+    """这个值的消失是不是 `render_with_report` **报告过**的截断（原值就在被丢从句的原文里）。
+
+    ⛔ 只认「被丢从句里逐字写着这个原值」——没有报告 ⇒ 丢就是丢，守卫照拦。
+    """
+    if not dropped:
+        return False
+    text = str(value)
+    if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", text):
+        # 纯数字要**整个数词**对上：「8」不能靠 dropped 里的「65.82」蒙过去
+        return re.search(rf"(?<![0-9.]){re.escape(text)}(?![0-9.])", dropped) is not None
+    return text in dropped
+
+
+def guard(tier: str, old: str, new: str, dropped: str = "") -> list[str]:
     """语义守卫：清洗后**不许**丢/改任何结论或承重数字（⛔ 一旦不符就停下报人）。
 
     ⚠️ 只查**承重**的那几项 —— `r=32`、「1020 个张量名」、签署时间戳、`stdout.log:4248`
     这类**证据细节本来就该被删**（E1 的「删」清单），不能当丢失来拦。
+
+    `dropped`：`note_style.render_with_report` 报告的**被丢从句原文**（无截断 ⇒ 空串）。
+    某项在新备注里**消失**、且原值逐字出现在 `dropped` 里 ⇒ 算「已声明的截断」，不算违规
+    （`note_style` 自 2026-11-12 起按 `CLAUSE_PRIORITY` 截断到 `NOTE_LIMIT`）；
+    其余三条判据（`fail_ids`/`unk_ids` 守恒、长度上限、噪声）不受它影响。
     """
     problems = []
     f_old, f_new = note_style.parse_legacy(old), note_style.parse_legacy(new)
     for key in ("ckpt", "naninf", "exit_code", "exit_derived",
                 "epochs_done", "epochs_planned", "peak", "steps"):
-        if f_old.get(key) != f_new.get(key):
-            problems.append(f"{key} 变了：{f_old.get(key)!r} → {f_new.get(key)!r}")
+        old_v, new_v = f_old.get(key), f_new.get(key)
+        if old_v == new_v:
+            continue
+        if new_v is None and _declared_truncated(dropped, old_v):
+            continue                      # 已声明截断：原值就在被丢的从句里
+        problems.append(f"{key} 变了：{old_v!r} → {new_v!r}")
     # 承重数字必须逐字还在（退出码 / 步数 / 轮数 / 峰值显存）
     for key in ("exit_code", "steps", "epochs_done", "epochs_planned"):
         v = f_old.get(key)
-        if v is not None and str(v) not in new:
+        if v is not None and str(v) not in new and not _declared_truncated(dropped, v):
             problems.append(f"承重数字丢了：{key}={v}")
     peak = f_old.get("peak")
-    if peak and peak not in new:
+    if peak and peak not in new and not _declared_truncated(dropped, peak):
         problems.append(f"峰值显存丢了：{peak}")
     # 判据集合守恒（去重比较：老备注里同一编号可能出现多次，⛔ 关键是不许洗成"通过"）
     for key in ("fail_ids", "unk_ids"):
@@ -165,10 +189,14 @@ def main(argv=None) -> int:
         if (a.criteria_line and row.get("status") == "通过"
                 and not facts.get("fail_ids") and not facts.get("unk_ids")):
             facts["judged"] = True
-        new = note_style.render(facts)
+        new, report = note_style.render_with_report(facts)
         if new == old:
             continue
-        problems += [f"{row['tier']}：{p}" for p in guard(row["tier"], old, new)]
+        # ★ 截断是 render 报告过的**已声明**行为 ⇒ 把被丢从句的原文交给守卫，
+        #   让「承重数字消失」只有在**没有声明**时才算违规。
+        dropped = "；".join(d["text"] for d in report["dropped"])
+        problems += [f"{row['tier']}：{p}"
+                     for p in guard(row["tier"], old, new, dropped=dropped)]
         changes.append((row["tier"], old, new))
 
     print(f"▶ 已回填 {len(filled)} 档；需规范化 {len(changes)} 档；"
