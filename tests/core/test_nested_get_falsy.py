@@ -15,8 +15,6 @@
 ``part not in node`` 改成真值判定，下面的用例会真失败。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 

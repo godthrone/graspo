@@ -24,8 +24,6 @@ msswift 配置也会**静默跑 native 栈**（用错后端却无声）—— �
 msswift 项，证明"必须 ValueError"这条断言测的是**真行为**：补表后它必红。
 """
 
-from __future__ import annotations
-
 import importlib
 import json
 from pathlib import Path

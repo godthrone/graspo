@@ -22,7 +22,6 @@
 
 纯标准库（不 import torch/pyyaml/项目包），按文件路径加载被测脚本原文。
 """
-from __future__ import annotations
 
 import importlib.util
 import json

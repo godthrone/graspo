@@ -22,8 +22,6 @@
 收集错误数**完全不变**（22），即没有顺带"解锁"任何本工作包之外的用例。）
 """
 
-from __future__ import annotations
-
 import contextlib
 import importlib
 import importlib.util

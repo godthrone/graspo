@@ -3,7 +3,6 @@
 ★ 教训（2026-10-13）：断言在"生成器写出的 yaml"上通过，而**被执行的那份 config** 里
 字段是空的 ⇒ 导出未触发、`ec=1`。**校验对象必须 = 实际执行对象**。
 """
-from __future__ import annotations
 
 import argparse
 import re

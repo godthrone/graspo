@@ -13,8 +13,6 @@ T028 实测（native 后端，0 个 optimizer step）：
 再重建日志器。本文件用"旧顺序 / 新顺序"两种调用序列做负向对照。
 """
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

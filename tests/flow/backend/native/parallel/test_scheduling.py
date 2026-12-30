@@ -7,8 +7,6 @@
 3. backward 只在前向完成对应 chunk 后调用（依赖顺序正确）。
 """
 
-from __future__ import annotations
-
 from graspo.flow.backend.native.parallel.scheduling import OneFOneBScheduler, build_scheduler
 
 

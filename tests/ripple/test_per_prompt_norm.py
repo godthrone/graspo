@@ -9,8 +9,6 @@
    题级标量乘在该题那一组行上，且**任何一条 a_t 都没被改**。
 """
 
-from __future__ import annotations
-
 import math
 
 import pytest

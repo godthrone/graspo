@@ -29,8 +29,6 @@ label token 数）⇒ 权重必须是 ``L_i / Σ_j L_j``。
       tests/flow/backend/native/models/test_qwen35_36_sft_accumulation.py -q -p no:cacheprovider
 """
 
-from __future__ import annotations
-
 import pytest
 
 torch = pytest.importorskip("torch", reason="F-13' 测试需要 torch（目标容器内跑）")

@@ -4,8 +4,6 @@
 ms-swift 回调经官方扩展点注册（不改上游源码）、默认关时 argv 逐字不变。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import sys

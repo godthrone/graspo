@@ -12,8 +12,6 @@ native 侧本来就有真重采样循环（``flow/backend/native/trainer/trainer
 ⛔ 不许既不换也不判、静默扔掉。
 """
 
-from __future__ import annotations
-
 from types import SimpleNamespace
 
 from graspo.flow.backend.native.trainer import trainer as trainer_module

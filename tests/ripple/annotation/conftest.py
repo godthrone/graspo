@@ -13,8 +13,6 @@
 - ``.local/p0p1p2-verify/tok`` —— 训练用的同一个 tokenizer。
 """
 
-from __future__ import annotations
-
 import json
 from collections import defaultdict
 from pathlib import Path

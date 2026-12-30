@@ -22,8 +22,6 @@
 `.local/hb-workspace/20261014-sft-kickoff/task-threshold-align/evidence/`。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

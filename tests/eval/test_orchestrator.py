@@ -4,8 +4,6 @@
 **判定与产物**这两块：要服务哪个目录、报告里必须有哪些字段。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

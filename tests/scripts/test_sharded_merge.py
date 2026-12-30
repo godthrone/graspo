@@ -10,8 +10,6 @@ DP 副本取一、embeddings/lm_head 归属、以及**五类 fail-closed**。
 切成各 rank 的分片，再让合并器拼回来，断言**逐位还原**。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 from pathlib import Path

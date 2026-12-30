@@ -17,8 +17,6 @@
 后续需要人工/后续轮次执行的命令——不碰 GPU、不起容器、不写大文件。
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os

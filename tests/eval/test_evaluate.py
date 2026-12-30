@@ -3,8 +3,6 @@
 Δ 配对的**拒绝路径**比通过路径更重要：一个不可比的 Δ 会直接导致错误的发布决策。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

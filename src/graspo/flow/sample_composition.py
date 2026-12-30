@@ -16,8 +16,6 @@
 - ``msswift``：``backend/msswift/dataset.py`` 的 **RLHF 数据集行**（提示词行多写几份）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 
 from graspo.core.schema import Sample

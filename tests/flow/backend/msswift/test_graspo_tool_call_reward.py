@@ -12,8 +12,6 @@
 本文件不需要 GPU / ms-swift / torch，直接走仓内真实代码路径。
 """
 
-from __future__ import annotations
-
 import json
 from typing import Any
 

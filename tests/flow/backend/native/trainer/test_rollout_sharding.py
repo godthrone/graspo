@@ -9,8 +9,6 @@
 ⛔ 不用行号（行号会漂移）。
 """
 
-from __future__ import annotations
-
 import inspect
 from types import SimpleNamespace
 

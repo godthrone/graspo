@@ -25,8 +25,6 @@ A6「数值健康」也只查 NaN/Inf ⇒ 负读数落在两个检查的口径�
     python -m pytest tests/flow/backend/native/models/test_qwen35_36_sft_negative_loss_count.py -q
 """
 
-from __future__ import annotations
-
 import pytest
 
 torch = pytest.importorskip("torch", reason="本测试需要 torch（目标容器内跑）")

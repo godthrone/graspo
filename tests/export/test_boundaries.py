@@ -4,8 +4,6 @@
 eval 进的这一层**根本不含 flow**。全层级扫描（含函数体内延迟 import）。
 """
 
-from __future__ import annotations
-
 import ast
 from pathlib import Path
 

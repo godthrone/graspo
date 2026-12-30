@@ -10,8 +10,6 @@
 每条判据都带**阳性对照**（能构造出让该检查真失败的输入）。
 """
 
-from __future__ import annotations
-
 import ast
 import importlib.util
 import sys

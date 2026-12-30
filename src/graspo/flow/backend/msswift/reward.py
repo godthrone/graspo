@@ -26,8 +26,6 @@
 本适配器必须与它同源，不得只在文本路径上判分。
 """
 
-from __future__ import annotations
-
 import json
 from typing import Any
 

@@ -27,8 +27,6 @@ L2² 量级 3.228e6 的 fp32 ULP 是 **0.25**，而真实的 Δ(Σp²) ≈ 5.25e
 任何人把生产实现改回 fp32 累加，第 2 条立刻失败。
 """
 
-from __future__ import annotations
-
 import math
 
 import pytest

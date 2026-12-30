@@ -5,8 +5,6 @@
 端到端对照，本文件是**契约模块自身**的可失败机核（⛔ 不接受恒 PASS 的检查）。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from graspo.flow.adapter.contract import (

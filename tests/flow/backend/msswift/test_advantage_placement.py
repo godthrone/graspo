@@ -12,8 +12,6 @@ token、原位 0），而结构 token 上 π≈1 ⇒ ∇log π≈0 ⇒ 有效信
 3. 文本与批**一个 token 都对不上**时显式失败（⛔ 不按长度硬塞、不静默）。
 """
 
-from __future__ import annotations
-
 from collections import defaultdict
 from types import SimpleNamespace
 

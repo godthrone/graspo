@@ -1,7 +1,5 @@
 """拓扑边界（V3/V5/V6/V7/V8/V10）：分片完备性、PP 覆盖、DP 副本唯一性、LoRA 语义防线。"""
 
-from __future__ import annotations
-
 import json
 
 import pytest

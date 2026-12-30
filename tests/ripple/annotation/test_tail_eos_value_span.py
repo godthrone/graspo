@@ -16,8 +16,6 @@ token 从 +1.0 翻成 −1.0**。模型把值写对了，只因没写 ``</parame
 方向 2 在"值截断也当对（前缀容错）"或"干脆不罚未闭合"时红。
 """
 
-from __future__ import annotations
-
 from graspo.ripple.annotation.advantages import (
     compute_group_advantages,
     field_score,

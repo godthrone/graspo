@@ -13,8 +13,6 @@ checker 要求文件名是 `snake(类名)` 的下划线后缀；`errors` 不是 
 **本文件不 import 任何东西**（无依赖 ⇒ 不可能引入导入环）。
 """
 
-from __future__ import annotations
-
 
 class OrchestrationError(RuntimeError):
     """编排失败。调用方应终止并把这条信息原样报给上级。"""

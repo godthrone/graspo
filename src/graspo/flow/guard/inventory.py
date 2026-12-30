@@ -9,8 +9,6 @@
 - runtime 重编号后宿主卡号在这里看不到，因此**不得**拿宿主卡号去查容器内的卡。
 """
 
-from __future__ import annotations
-
 import subprocess
 from collections.abc import Callable
 

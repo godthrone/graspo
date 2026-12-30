@@ -17,8 +17,6 @@
 :class:`graspo.export.errors.ExportError`（§2.4 单一可捕获类型）。消息文本逐字未变。
 """
 
-from __future__ import annotations
-
 import pytest
 import torch
 

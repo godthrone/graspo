@@ -23,8 +23,6 @@ commander 据此定下。要点：组内结构 token 全对就不训；不因可
 ``compute_group_advantages``），以及转正后的 800 条参考账本（SHA256，见 conftest）。
 """
 
-from __future__ import annotations
-
 import hashlib
 
 import pytest

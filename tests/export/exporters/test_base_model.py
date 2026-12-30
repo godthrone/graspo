@@ -1,7 +1,5 @@
 """F1：HF 基座 → merged-hf 的**显式回执**（no-op，不写盘、不假装合并）。"""
 
-from __future__ import annotations
-
 import json
 
 import pytest

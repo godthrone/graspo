@@ -67,8 +67,6 @@ torch / transformers / peft / safetensors / ms-swift，或需要真模型、真�
 torch/transformers；否则归入"容器内测试"。
 """
 
-from __future__ import annotations
-
 import importlib.util
 import sys
 import types

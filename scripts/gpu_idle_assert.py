@@ -43,8 +43,6 @@
 脚本路径（稳定契约，不得迁址）；两者契约见 ``docs/devops-cli.md``。
 """
 
-from __future__ import annotations
-
 import argparse
 import importlib.util
 import sys

@@ -21,8 +21,6 @@ native · 4 卡 ``pp=4``）给出的后果：
 - **可单测**：判据 ``grad_gate_verdict`` 是纯函数，输入是三个布尔量。
 """
 
-from __future__ import annotations
-
 import math
 import os
 import re

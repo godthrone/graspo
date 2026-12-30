@@ -20,8 +20,6 @@ graspo RL 消费。ARD 落盘 ``output.content`` 为 **str**，而 graspo 消费
 logprob 字段。
 """
 
-from __future__ import annotations
-
 import copy
 from typing import Any
 

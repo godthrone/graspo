@@ -1,7 +1,5 @@
 """注册表不变量（T12）：每个 ``CheckpointForm`` 都有处置、唯一分派点、未登记即 fail-closed。"""
 
-from __future__ import annotations
-
 import pytest
 
 from graspo.export import registry

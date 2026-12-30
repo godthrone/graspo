@@ -5,8 +5,6 @@
 - **入口**：`graspo.ripple.__init__` 导入本模块即完成注册（幂等）。
 """
 
-from __future__ import annotations
-
 from graspo.core.discovery import register_dev_fallbacks
 
 register_dev_fallbacks(

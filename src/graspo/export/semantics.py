@@ -17,8 +17,6 @@ native 的导出通道（``graspo/export/exporters/native_lora.py``）是 **LoRA
 必须在边界上 fail-closed（宪法 §2.3）。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 

@@ -22,8 +22,6 @@ checker 的判定链是：0 类 ⇒ 跳过；≥2 类 ⇒ 多类文件豁免（�
 **本文件不 import 任何东西**（无依赖 ⇒ 脚本直接执行与 importlib 加载都能用）。
 """
 
-from __future__ import annotations
-
 
 class CalibrationInputError(ValueError):
     """池规格非法（缺字段 / 违反 M1 / 独立性与卡集纪律）。"""

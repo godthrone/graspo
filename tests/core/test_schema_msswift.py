@@ -9,8 +9,6 @@
   （防"假配置"，§7.2）
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

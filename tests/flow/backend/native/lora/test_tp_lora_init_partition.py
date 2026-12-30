@@ -18,8 +18,6 @@
 5. tp=1 路径**逐字节不变**（golden）：``tp_size=1`` 时抽样量与旧实现完全一致。
 """
 
-from __future__ import annotations
-
 import torch
 from torch import nn
 

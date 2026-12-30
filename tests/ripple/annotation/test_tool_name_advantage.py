@@ -15,8 +15,6 @@
 ⛔ 不改「第一个错误之后 drop」；⛔ 名字写错不产生 E（保住「E 之后全部为 D」不变式）。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from graspo.ripple.annotation.advantages import compute_group_advantages, value_spans

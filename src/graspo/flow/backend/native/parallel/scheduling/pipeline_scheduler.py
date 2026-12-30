@@ -5,8 +5,6 @@
 实现本接口并注册，不改通信或计算层——满足宪法 §1.2（对扩展开放，对修改关闭）。
 """
 
-from __future__ import annotations
-
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any

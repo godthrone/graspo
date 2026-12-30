@@ -14,8 +14,6 @@
 ``CE ≈ 2e-3`` 的确定性用例（旧实现 4/4 返回 ``0.0``）。
 """
 
-from __future__ import annotations
-
 import pytest
 
 torch = pytest.importorskip("torch", reason="SFT loss 测试需要 torch")

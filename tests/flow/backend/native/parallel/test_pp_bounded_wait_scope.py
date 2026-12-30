@@ -14,8 +14,6 @@ the NCCL work is completed or timed out"；不设 timeout 时只是"让当前流
 本文件是**接线守卫**：源码级断言，防止以后有人"顺手"把超时加回热路径。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

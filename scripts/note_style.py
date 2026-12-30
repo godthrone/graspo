@@ -23,8 +23,6 @@
   —— **纯文本规范化，⛔ 不重新推导任何读数**（这也是两者能收敛到同一句话的原因）。
 """
 
-from __future__ import annotations
-
 import re
 
 #: 单档备注上限（字）。超过 ⇒ 按 :data:`CLAUSE_PRIORITY` 丢掉优先级最低的从句 ＋ 追加 :data:`TAIL`。

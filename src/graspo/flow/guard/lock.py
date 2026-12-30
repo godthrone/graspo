@@ -5,8 +5,6 @@
 可见卡、必要时 fail-closed 退出。
 """
 
-from __future__ import annotations
-
 import os
 from collections.abc import Callable, Mapping, Sequence
 

@@ -15,8 +15,6 @@
    ratio ≡ 1（旧 bug 的等价物）；传当前策略前向 + 旧基线时 ratio ≠ 1。
 """
 
-from __future__ import annotations
-
 import json
 import sys
 import types

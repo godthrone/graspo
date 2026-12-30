@@ -1,7 +1,5 @@
 """CLI 契约（T18 / §10.1 推论 2）：``graspo export`` **只接受** ``--config``。"""
 
-from __future__ import annotations
-
 import argparse
 
 from graspo.cli.app import build_parser

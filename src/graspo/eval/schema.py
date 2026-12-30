@@ -13,8 +13,6 @@
 （如剔除图像重叠子集）重算。明细是复现的最小充分信息。
 """
 
-from __future__ import annotations
-
 import datetime
 from typing import Any, Literal
 

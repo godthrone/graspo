@@ -1,7 +1,5 @@
 """落盘回读自校验（V14/V15）：产物键集合守恒、失败不留"半成品 + 成功记录"。"""
 
-from __future__ import annotations
-
 import json
 
 import pytest

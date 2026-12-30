@@ -16,8 +16,6 @@
 运行：``python3 -m pytest tests/e2e/rig_synth/test_config_guards.py -q``
 """
 
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 

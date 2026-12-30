@@ -6,8 +6,6 @@
 - 返回值是 lazy-loading callable：调用方只遍历 .keys() 时不触发重量级导入
 """
 
-from __future__ import annotations
-
 import importlib
 import importlib.metadata
 from collections.abc import Callable

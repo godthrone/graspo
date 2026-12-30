@@ -8,8 +8,6 @@
 ——这是重构期最容易漏的接线（§1.4 单一真相源）。
 """
 
-from __future__ import annotations
-
 from graspo.core.discovery import register_dev_fallbacks
 
 register_dev_fallbacks(

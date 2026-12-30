@@ -10,8 +10,6 @@
 - **单一来源**：两种形态（int / list）都从同一个函数解析。
 """
 
-from __future__ import annotations
-
 import pytest
 import torch
 

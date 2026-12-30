@@ -16,8 +16,6 @@
 stage 尚未到达的 receive，导致时序死锁（详见 ``docs/flow.md`` 设计决策记录）。
 """
 
-from __future__ import annotations
-
 import time
 from typing import Any
 

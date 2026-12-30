@@ -4,8 +4,6 @@
 与验证台 `task-equiv-harness/msswift_p5_live_check.py` 同判据（同一真相源，§1.4）。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

@@ -7,8 +7,6 @@
 4. 没有 ``eval:`` 段的训练配置会得到**可操作**的报错，而不是 NoneType 崩溃。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

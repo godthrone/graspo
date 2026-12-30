@@ -10,8 +10,6 @@
 （它对整个输出目录直接 ``shutil.rmtree``，未列出、未逐项删除 —— 违反 §2.4）。
 """
 
-from __future__ import annotations
-
 import shutil
 from pathlib import Path
 

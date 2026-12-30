@@ -9,8 +9,6 @@
 6. **0 行改动演练**：注册第三个 backend ⇒ ``create_backend`` 立刻可用，既有代码 0 行改动。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

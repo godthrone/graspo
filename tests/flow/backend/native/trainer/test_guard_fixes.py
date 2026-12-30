@@ -12,8 +12,6 @@
 "修复前一直为真"断言与 ``TestSFTPreflightWiring``），不是假绿。
 """
 
-from __future__ import annotations
-
 import inspect
 from types import SimpleNamespace
 

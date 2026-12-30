@@ -31,8 +31,6 @@ checkpoint              ──classify──▶ base / native / peft
 把逐样本明细与全部上下文一并写入。
 """
 
-from __future__ import annotations
-
 import json
 import time
 from pathlib import Path

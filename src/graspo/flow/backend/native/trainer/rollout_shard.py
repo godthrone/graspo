@@ -76,8 +76,6 @@ P5（token 级逐位置门控）要的是**逐位置**的整组判定，不是�
 ``n·m`` ⇒ **显式 RuntimeError**。⛔ 不用"长度不对就按行号猜"的退路（那正是 I2 禁止的双真相源）。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 

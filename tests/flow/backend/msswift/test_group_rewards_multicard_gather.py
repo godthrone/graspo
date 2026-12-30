@@ -20,8 +20,6 @@
 本文件只测**纯函数 + 注入的分布式缝**（CPU、零 torch 进程组、零 ms-swift）。
 """
 
-from __future__ import annotations
-
 import types
 
 import pytest

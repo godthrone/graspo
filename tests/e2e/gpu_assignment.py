@@ -61,8 +61,6 @@
 不读源码、不碰 GPU、不启动任何进程。
 """
 
-from __future__ import annotations
-
 import argparse
 import hashlib
 import json

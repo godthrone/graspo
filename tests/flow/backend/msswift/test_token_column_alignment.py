@@ -5,8 +5,6 @@
 本文件钉住对齐本身：**只按 token id 对，⛔ 不写死位移量**。
 """
 
-from __future__ import annotations
-
 from graspo.flow.adapter.contract import AlignmentError
 from graspo.flow.backend.msswift.token_column_alignment import align_text_tokens_to_columns
 

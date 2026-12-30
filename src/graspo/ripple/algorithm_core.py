@@ -6,8 +6,6 @@ token 级 advantage 计算、PPO-clip loss、经验回放缓冲。
 不依赖 graspo.flow 的任何模块。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 import torch

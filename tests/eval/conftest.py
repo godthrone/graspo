@@ -24,8 +24,6 @@
 工作包，避免与其冲突）。
 """
 
-from __future__ import annotations
-
 import importlib.machinery
 import importlib.util
 import sys

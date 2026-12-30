@@ -12,8 +12,6 @@ token 优势 ``1−1=0``；全错组 ``μ=0`` ⇒ 错误 token 优势 ``0−0=0`
 ⛔ 本文件不验证任何组内归一化（减均值/z-score/baseline 已被否决）。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from graspo.ripple.annotation.advantages import compute_group_advantages, field_score

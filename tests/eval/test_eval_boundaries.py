@@ -14,8 +14,6 @@
 3. **无环**：``graspo.eval`` 内部不得出现模块级循环导入。
 """
 
-from __future__ import annotations
-
 import ast
 from pathlib import Path
 

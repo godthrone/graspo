@@ -19,8 +19,6 @@ ms-swift 4.3.2/4.5.3 的 ``RLHFArguments.rlhf_type`` 是 ``Literal[...]``，**�
 本身就是错误状态，不该被静默忽略。
 """
 
-from __future__ import annotations
-
 
 def register() -> None:
     """把 graspo 的 GRPO 训练器注册进 ms-swift 的 ``TrainerFactory``（幂等）。

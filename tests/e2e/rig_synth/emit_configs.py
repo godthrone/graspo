@@ -26,8 +26,6 @@
         [--tiers 4k,8k,16k,32k,64k,96k,128k] [--variants v1-image-copy,v2-text-only]
 """
 
-from __future__ import annotations
-
 import argparse
 import difflib
 import hashlib

@@ -53,8 +53,6 @@ ms-swift 收到的是 ``resume_from_checkpoint=None`` ⇒ 从 ``global_step=0`` 
   若 ms-swift 不转发就会重演同一个静默丢弃 bug）。
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 from typing import Any

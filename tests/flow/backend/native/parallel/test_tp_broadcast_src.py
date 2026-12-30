@@ -11,8 +11,6 @@
 本文件锁定两条契约：**TP=1 不广播**、**TP>1 广播到组内 rank0 的全局 rank**。
 """
 
-from __future__ import annotations
-
 import pytest
 import torch
 import torch.distributed as dist

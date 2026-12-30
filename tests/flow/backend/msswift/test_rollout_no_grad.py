@@ -26,8 +26,6 @@ inference 标记并被缓存）。本补丁只把那段执行体的上下文换�
 ``test_rollout_seed.py`` 同一手法）。
 """
 
-from __future__ import annotations
-
 import sys
 import types
 from collections.abc import Callable

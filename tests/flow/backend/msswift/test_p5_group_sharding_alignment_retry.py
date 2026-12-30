@@ -4,8 +4,6 @@
 本文件只测 **纯函数**（CPU、零 ms-swift）：多卡实测部分标 **待跑次阶段**。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from graspo.flow.adapter.contract import AlignmentError

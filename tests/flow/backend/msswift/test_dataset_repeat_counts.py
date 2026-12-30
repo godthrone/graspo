@@ -14,8 +14,6 @@
 **断言的是纯计算**：不加载模型、不启动训练、不 import ms-swift。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

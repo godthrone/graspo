@@ -41,8 +41,6 @@ graspo 的 ``a_t`` 是按**文本**算的（``char_to_token_labels``：把 ``com
 / ``per_prompt_grad_norm_mean``）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 from difflib import SequenceMatcher
 

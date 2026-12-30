@@ -23,8 +23,6 @@
 错处下标取自标注器的 ``StructureError``（那是标注口径自己的记录），并另断言该处 tag 是 ``E``。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

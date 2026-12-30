@@ -31,8 +31,6 @@
 ``--require-measured``：在"上机实测已回填"时用来收紧门槛（缺实测即失败）。
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import sys

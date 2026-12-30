@@ -5,8 +5,6 @@
 探针把"一次挂死 = 一次无信息的白耗卡"变成"一次有界运行 ⇒ 定位到唯一一行"。
 """
 
-from __future__ import annotations
-
 import inspect
 
 import pytest

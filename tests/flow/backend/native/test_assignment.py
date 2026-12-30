@@ -11,8 +11,6 @@
 8. `NativeBackend._step_batches` 只交出**本卡的完整组**且组数均衡。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from graspo.flow.adapter.contract import (

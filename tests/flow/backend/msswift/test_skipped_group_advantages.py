@@ -11,8 +11,6 @@
 3. 指标能一眼区分「注入且非零 / 注入但全 0（跳过）/ 回退」，回退次数必须为 0。
 """
 
-from __future__ import annotations
-
 import json
 from collections import defaultdict
 from types import SimpleNamespace

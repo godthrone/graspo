@@ -12,8 +12,6 @@
    （旧代码就是用它取行），因此"取末位"与旧索引是同一批数值。
 """
 
-from __future__ import annotations
-
 import pytest
 
 torch = pytest.importorskip("torch", reason="b1 等价性测试需要 torch")

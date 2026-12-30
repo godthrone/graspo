@@ -1,7 +1,5 @@
 """F3–F6：native LoRA rank 的端到端导出 + T4（禁止静默取副本）。"""
 
-from __future__ import annotations
-
 import json
 import re
 from pathlib import Path

@@ -1,7 +1,5 @@
 """``tests/export/`` 的 conftest：把本目录加入 ``sys.path``（子目录用例可 ``import helpers``）。"""
 
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 

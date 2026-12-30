@@ -1,7 +1,5 @@
 """形态检测（V1）：逐形态正例 + 零命中/多命中 fail-closed（注册表驱动、顺序不敏感）。"""
 
-from __future__ import annotations
-
 import pytest
 from helpers import write_hf_base, write_native_checkpoint
 

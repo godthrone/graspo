@@ -21,8 +21,6 @@ graspo 配置 → ms-swift 参数向量的映射、数据集行形态——这�
 （属测试基建工作包，避免与其冲突）。
 """
 
-from __future__ import annotations
-
 import importlib.machinery
 import importlib.util
 import sys

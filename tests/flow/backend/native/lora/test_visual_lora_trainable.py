@@ -24,8 +24,6 @@
    报错点名该改的键（``lora.target_modules``）。
 """
 
-from __future__ import annotations
-
 import pytest
 import torch
 from torch import nn

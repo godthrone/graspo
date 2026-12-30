@@ -38,8 +38,6 @@ import 了 ``graspo.core.schema``，同目录/同仓库其它测试文件里对�
 错误数完全不变（22）。
 """
 
-from __future__ import annotations
-
 import importlib.util
 import sys
 import types

@@ -10,8 +10,6 @@
    只有"native 块对基座行段的最近邻指派"能查出来，因此它必须有独立的负例。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """模板方法契约（T13/T14）：公开流程不可被覆盖；钩子调用顺序被锁定。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

@@ -18,8 +18,6 @@
 重新引回源码。机制消失的**静态**证明见 `report.md §③`。
 """
 
-from __future__ import annotations
-
 import importlib.util
 import inspect
 import sys

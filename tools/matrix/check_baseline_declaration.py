@@ -10,7 +10,6 @@
 唯一真相源：期望块**从 `tools/matrix/template.html` 现抽**，⛔ 不在本脚本里复制一份文案
 （改文案必须改模板；本脚本只负责"冻结件与模板基线之差 == 模板里那块"）。
 """
-from __future__ import annotations
 import argparse
 import difflib
 import sys

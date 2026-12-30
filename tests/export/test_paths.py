@@ -1,7 +1,5 @@
 """输出目录防呆（V11/V12）：非空拒绝、预授权后逐项删除、落点重叠拒绝。"""
 
-from __future__ import annotations
-
 import pytest
 from helpers import make_export_config, write_native_checkpoint
 

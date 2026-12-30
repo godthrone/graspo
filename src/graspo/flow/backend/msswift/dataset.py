@@ -96,8 +96,6 @@ ms-swift 的 swift 后端为多轮工具对话设计了一条复杂链路（``_p
 SFT / OPD / CPT 行**不变**（仍走 :func:`build_ms_swift_messages`）。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os

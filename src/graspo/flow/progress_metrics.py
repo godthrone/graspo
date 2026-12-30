@@ -18,8 +18,6 @@ lora 参数，于是这三个值**结构性恒为 0**——而台账的 A2 判�
 （宪法 §1.3 计算与设施分离）。
 """
 
-from __future__ import annotations
-
 #: 指标的**定义**标识（不是数值），供消费者判断 ``nonzero_grad_count`` 的语义。
 LORA_NORM_METRIC = "lora_parameter_l2_norm"
 TRAINABLE_NORM_METRIC = "trainable_parameter_l2_norm"

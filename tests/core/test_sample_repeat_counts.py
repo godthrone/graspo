@@ -12,8 +12,6 @@
 垫片只在 **torch 缺失时**替换 ``graspo.ripple.reward.reward`` 一个模块，**不改任何被测代码**。
 """
 
-from __future__ import annotations
-
 import contextlib
 import importlib
 import importlib.util

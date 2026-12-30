@@ -32,8 +32,6 @@ cos(±1 方向, SFT 方向) 在训练真实的逐行 1/n 权重下只有 **+0.09
 不碰训练循环状态 —— 那三件事都在设施层。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 from typing import Any
 

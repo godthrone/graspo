@@ -14,8 +14,6 @@
 ⛔ 不改任何阈值/超参：本文件只用环境变量切换开关。
 """
 
-from __future__ import annotations
-
 import inspect
 import json
 from types import SimpleNamespace

@@ -4,8 +4,6 @@
 （他人工作负载）算进来，污染显存读数。
 """
 
-from __future__ import annotations
-
 from graspo.flow.guard.lock import assert_inventory_visible
 
 from graspo.core.gpu_guard import (

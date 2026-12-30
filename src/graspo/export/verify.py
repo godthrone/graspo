@@ -8,8 +8,6 @@
 模块级与函数体内都不需要 torch —— 既满足 C1/C3，也让它可被按文件路径加载。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 from collections.abc import Mapping

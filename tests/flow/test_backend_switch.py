@@ -11,8 +11,6 @@
 - 无 ms-swift 环境下用 ``pytest.importorskip``/显式断言跳过而不是静默通过
 """
 
-from __future__ import annotations
-
 import importlib.util
 import sys
 from pathlib import Path
