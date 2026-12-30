@@ -46,6 +46,7 @@ GRASPO (Group Relative Advantage Structured Policy Optimization) — GRPO 风格
 > 已登记的纯记号差异（不算内容缺失）写在该脚本里，附理由。
 
 > **示例文件** 在 `samples/` 目录下：
+> - `samples/configs/config_example.yaml` — 全字段配置模板（每个键都带默认值与说明）；
 > - `samples/configs/sft_example.yaml` — 单卡 SFT 配置（开箱即用）；
 > - `samples/configs/rl_example.yaml` — 单卡 RL 配置；
 > - `samples/configs/a800x8_qwen35_9b_tp1_dp8_pp1.yaml` — 8×A800 多卡配置；

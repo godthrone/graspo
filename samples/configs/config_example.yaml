@@ -216,7 +216,7 @@ training:
   run_name: ""
   overwrite_output_dir: false    # 预授权退路（§3.3）：true 才允许覆盖已有输出目录
   seed: 42
-  max_epochs: 20
+  max_epochs: 100
   rollout_group_size: 8
   rollout_queue_batch_size: 8
   gradient_accumulation_micro_batches: 4

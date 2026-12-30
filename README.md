@@ -62,6 +62,7 @@ GRASPO (Group Relative Advantage Structured Policy Optimization) — GRPO-style 
 > registered in that script with their reasons.
 
 > **Sample files** live in `samples/`:
+> - `samples/configs/config_example.yaml` — full field-by-field config template (every key with its default and notes);
 > - `samples/configs/sft_example.yaml` — single-GPU SFT config (works out of the box);
 > - `samples/configs/rl_example.yaml` — single-GPU RL config;
 > - `samples/configs/a800x8_qwen35_9b_tp1_dp8_pp1.yaml` — 8×A800 multi-GPU config;
