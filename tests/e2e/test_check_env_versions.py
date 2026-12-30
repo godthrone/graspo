@@ -154,15 +154,23 @@ def test_dockerfile_pin_parser_finds_all_pinned_packages():
 # ── F-5：门禁对**真镜像**必须通过（三项声明对齐实测值）────────────────────────
 
 #: `graspo-msswift:4.5.3` 的实测血统（来源：task-r2-onmachine §0.4，
-#: `python3 scripts/check_env_versions.py --from-container graspo-msswift:4.5.3`）。
+#: `python3 scripts/check_env_versions.py --from-container graspo-msswift:4.5.3`；
+#: 15 项取自 2026-12-30 在 228 上重建的
+#: `graspo-msswift:4.5.3-rebuild20261230`，同一条命令，rc=0，与原镜像 15/15 逐项相同）。
 #: **这是实测快照，不是"希望值"**——若谁改了声明或换了镜像，这里就会失败，
 #: 逼他跑一次真门禁并更新快照。
 _MEASURED_MSSWIFT_45_3: dict[str, str] = {
+    "decord": "0.6.0",
+    "deepspeed": "0.19.7",
     "ms-swift": "4.5.3",
+    "msgspec": "0.22.0",
     "numpy": "1.26.4",
+    "nvidia-cuda-nvcc": "13.0.88",
     "pillow": "11.3.0",
+    "pyarrow": "25.0.1",
     "pydantic": "2.11.10",
     "pyyaml": "6.0.3",
+    "qwen-vl-utils": "0.0.14",
     "safetensors": "0.8.0",
     "torch": "2.11.0+cu130",
     "torchvision": "0.26.0+cu130",

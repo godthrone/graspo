@@ -60,7 +60,7 @@ RUN \
     http_proxy="${HTTP_PROXY:-}" https_proxy="${HTTPS_PROXY:-}" \
     pip install --break-system-packages --no-cache-dir --index-url "${PIP_INDEX_URL}" \
     transformers==5.12.1 pydantic==2.11.10 pyyaml==6.0.3 safetensors==0.8.0 \
-    pillow==11.3.0 numpy==1.26.4 ms-swift==4.5.3 pytest==9.0.3
+    pillow==11.3.0 numpy==1.26.4 pyarrow==25.0.1 ms-swift==4.5.3 pytest==9.0.3
 
 # CUDA 渠道断言（fail-closed）。
 RUN python -c "import torch, sys; cuda=torch.version.cuda or ''; print('torch', torch.__version__, 'cuda', cuda); sys.exit('CUDA CHANNEL FAILED: '+cuda) if not cuda.startswith('13.0') else None"
@@ -79,14 +79,18 @@ RUN mkdir -p /opt/graspo-image \
     && printf '%s\n' "${VERSION}" > /opt/graspo-image/VERSION \
     && python -c "import swift, torch, transformers, pydantic; print('ms-swift', swift.__version__); print('torch', torch.__version__); print('transformers', transformers.__version__); print('pydantic', pydantic.VERSION)" >> /opt/graspo-image/VERSION
 
-# ── 项目安装 + 构建期版本门禁（fail-closed）──────────────────────────────────
-# 门禁脚本按自身路径推导 PROJECT_ROOT=/workspace/graspo，能读到 pyproject 与两个 Dockerfile。
+# ── 项目安装 ──────────────────────────────────────────────────────────────────
+# 这里原先还有一句 `python scripts/check_env_versions.py --local`，**已删除**：
+# 它跑在补遗层之前，而 `pyproject.toml` 现在多钉了 5 个要到第 1/2/3 层才装的包
+# （qwen-vl-utils / decord / deepspeed / msgspec / nvidia-cuda-nvcc）⇒ 中途必报
+# "镜像内缺失"、rc=1（2026-12-30 构建实测）。版本门禁只在补遗之后跑一次
+# （见第 6 层末尾那句 `RUN python scripts/check_env_versions.py --local`），
+# 那次才是"补遗没破坏 pin"这句结论的来源。
 RUN \
     HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
     http_proxy="${HTTP_PROXY:-}" https_proxy="${HTTPS_PROXY:-}" \
     pip install --break-system-packages --no-cache-dir --index-url "${PIP_INDEX_URL}" uv \
-    && uv pip install --system --break-system-packages --no-deps -e . \
-    && python scripts/check_env_versions.py --local
+    && uv pip install --system --break-system-packages --no-deps -e .
 
 # ── 运行时依赖补遗（不在 pyproject pin 内，但 ms-swift / 矩阵档位需要）─────────────
 # 背景：`ms-swift==4.5.3` 自身**不声明**下列包（其 89 条 requires_dist 里没有
@@ -116,7 +120,7 @@ RUN \
     HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
     http_proxy="${HTTP_PROXY:-}" https_proxy="${HTTPS_PROXY:-}" \
     pip install --break-system-packages --no-cache-dir --index-url "${PIP_INDEX_URL}" \
-    "deepspeed==0.18.9"
+    "deepspeed==0.19.7" "nvidia-cuda-nvcc==13.0.88"
 
 # 第 3 层：RL 档（GRASPO/OPD）需要 vllm + ray。
 #
@@ -140,7 +144,7 @@ RUN \
     "cachetools==7.1.4" "blake3==1.0.9" "py-cpuinfo==9.0.0" "prometheus_client==0.25.0" \
     "prometheus-fastapi-instrumentator==8.0.2" "lm-format-enforcer==0.11.3" "llguidance==1.7.6" \
     "outlines_core==0.2.14" "diskcache==5.6.3" "lark==1.2.2" "xgrammar==0.2.3" \
-    "partial-json-parser==0.2.1.1.post7" "pyzmq==27.1.0" "msgspec==0.21.1" "gguf==0.19.0" \
+    "partial-json-parser==0.2.1.1.post7" "pyzmq==27.1.0" "msgspec==0.22.0" "gguf==0.19.0" \
     "mistral_common==1.11.5" "compressed-tensors==0.17.0" "depyf==0.20.0" "watchfiles==1.2.0" \
     "python-json-logger==4.1.0" "pybase64==1.4.3" "cbor2==6.1.2" "ijson==3.5.0" \
     "setproctitle==1.3.7" "openai-harmony==0.0.8" "anthropic==0.112.0" \
@@ -158,7 +162,10 @@ RUN \
 # 第 3 层断言（fail-closed）：vllm/ray 必须真正可 import，且**不得**改动 transformers/hub。
 # 在构建期暴露问题，而不是等跑矩阵时才发现。
 RUN python -c "import msgpack, jsonschema, ray, vllm, cv2, uvloop; import transformers, huggingface_hub as hub; assert transformers.__version__.startswith('5.12.1'), transformers.__version__; assert hub.__version__.startswith('1.'), hub.__version__; print('RL DEPS OK', 'vllm', vllm.__version__, '| ray', ray.__version__, '| transformers', transformers.__version__, '| hf-hub', hub.__version__)"
-RUN vllm --version && ray --version
+# `vllm --version` 在无 GPU 的构建期必崩（`vllm/config/device.py:56 RuntimeError:
+# Failed to infer device type`，2026-12-30 构建实测），`docker build` 看不到 GPU ⇒
+# 改为只查入口点存在。import 本身已由上一行断言。
+RUN command -v vllm && command -v ray
 
 # 第 4 层：内核 / 并行后端（独立成层，便于失败时单独回退）。
 RUN \
@@ -235,7 +242,8 @@ RUN python -c "import z3, docstring_parser, distro, loguru, pydantic_settings, d
 #   （`mcore_bridge/__init__.py:8` → `patcher.py:285` → `patcher.py:31`，裸 import 无 try）。
 #   单向门禁只能防"没装"，防不住"装了但跑不了"。双向之后：将来若有人装了 transformer_engine
 #   让它变可用 ⇒ 构建会**因断言失败而报警**，迫使我们更新"能力自述"，不会再出现假绿（§2.4）。
-# 末尾重跑版本门禁，证明补遗未破坏既有 pin。
+# 版本门禁（全流程**唯一**一次运行——中途那句已删除，见"项目安装"一节）：
+# 全部补遗装完后跑，证明补遗未破坏既有 pin。
 
 RUN python scripts/check_env_versions.py --local
 
