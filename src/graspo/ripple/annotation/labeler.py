@@ -1,4 +1,4 @@
-"""标注主入口：completion + targets → 逐字符标注（List[CharTag] + field 数组）。
+"""标注主入口：completion + targets → 逐字符标注（list[CharTag] + field 数组）。
 
 职责：只做分类与对齐判定，不做打分。
 """
