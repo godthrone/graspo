@@ -367,7 +367,7 @@ rollout 完成后，每条 completion 会被**逐字符标注**结构角色（`C
 - **截断/结构不完整不标 E**：已有字符全部正确，硬标 E 只误标正确 token；不完整性信号在算 advantage 之前施加——末尾非空白字符置 E（`apply_tail_eos`，该位 −1；被 `max_new_tokens` 硬截断的样本不施加，completion 为空或标注里已有 E 时也不施加，其后的尾随空白保持 `W`）
 - **值错误不触发 E**：内容相似度由下游打分，仅结构/类型错误触发 E
 - **tool call 参数无序集合匹配**：参数顺序颠倒不是错误（JSON 对象语义）；GT 参数缺失或多余参数是错误（期望缺失 `<parameter=NAME>` 与实际输出比对定位 E）
-- **与 reward 层语义一致**：只有结构/类型错误标 E——缺字段/多余字段/拼错/类型错；语义正确不标（如参数顺序）
+- 只有结构/类型错误标 E——缺字段/多余字段/拼错/类型错；语义正确不标（如参数顺序）
 
 65 条测试数据集（`tests/data/annotation_testset_v3.jsonl`，tool call 44 + JSON 21）覆盖完美输出/值错误/前导文本/拼错/双开标记/多余字段/缺字段/顺序颠倒/截断/乱码/think/嵌套结构等场景，每条含期望标注，经独立 agent 核验。`tests/data/generate_annotation_viewer.py` 生成 HTML 逐字符着色视图供人工检查。
 

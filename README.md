@@ -473,9 +473,8 @@ v0.16-v0.19):
   semantics): order swap is not an error; a missing GT parameter or an extra
   parameter is (the expected missing `<parameter=NAME>` is compared against
   the actual output to locate `E`).
-- **Consistent with the reward layer**: only structural/type errors set `E` —
-  missing fields, extra fields, typos, type mismatches; semantically-correct
-  output (e.g. parameter order) does not.
+- Only structural/type errors set `E` — missing fields, extra fields, typos,
+  type mismatches; semantically-correct output (e.g. parameter order) does not.
 
 A 65-case test dataset (`tests/data/annotation_testset_v3.jsonl`, 44 tool_call +
 21 JSON) covers perfect outputs, value errors, lead text, typos, duplicate
