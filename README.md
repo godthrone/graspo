@@ -6,7 +6,7 @@
 
 GRASPO (Gated Rollout Annotation Structured Policy Optimization) — RL and SFT for structured LLM outputs. Token-level reward via character annotation. 9B on a single 80GB GPU. GraspoFlow unifies TP+DP+PP+SP+Checkpoint five-dimensional parallelism. Token-position gating, multimodal, tool-call reward.
 
-**Three layers of structured-output RL, from token signal to group decision:**
+**Three layers of structured-output RL, from token signal to per-position gating:**
 
 - **Token-level reward via character annotation (the core innovation).** Completion
   text is annotated character-by-character against a structural template, then
@@ -26,8 +26,9 @@ GRASPO (Gated Rollout Annotation Structured Policy Optimization) — RL and SFT 
   it correctly, its advantage is 0 (not trained); if rollouts disagree, the
   correct tokens get +1 and the wrong ones −1. The only reason a whole group is
   skipped is that it has **no token with a non-zero advantage**
-  (`no_trainable_token_groups`). The former six-way group verdicts
-  (perfect_skip / invalid / retry / no_preference_gap) are gone.
+  (`no_trainable_token_groups`). The old group verdicts
+  (`perfect_skip` / `invalid_no_preference_gap` / `retry`) are no longer
+  produced; `invalid` remains for an empty group (a wiring error).
 
 **Infrastructure designed for production:**
 
@@ -402,10 +403,10 @@ A completion is scored in four steps:
    `content_score`, and `all_right`.
 
    `dict_compare_score` returns a `CompareResult` that carries two parallel
-   scores: the full `dcs` (numeric leaf values included, for gradient signal)
+   scores: the full `dcs` (numeric leaf values included, for the numeric score)
    and `base_dcs` (numeric leaves stripped from both sides, for `all_right`
    gating).  This means numeric fields like `distance_cm` or `angle_deg`
-   still flow through `content_score` for training, but `all_right` only
+   still count towards `content_score`, but `all_right` only
    requires non-numeric structure to match — an action-type-correct completion
    with a slightly-off distance is still considered "all right", so
    the `max_correct` / `not_correct` report is no longer blocked by continuous
@@ -413,10 +414,10 @@ A completion is scored in four steps:
 
 The important outputs are:
 
-- `reward`: scalar used for GRASPO group decisions, advantage calculation, and
-  ReplayBuffer training;
-- `content_score`: normalized structured-content match before group filtering
-  (includes numeric continuous scoring);
+- `reward`: a monitoring reading only — it does not enter the advantage, the skip
+  criterion, or the loss (it is stored alongside each rollout for inspection);
+- `content_score`: normalized structured-content match (includes numeric
+  continuous scoring);
 - `base_content_score`: structural match with numeric fields stripped, used to
   diagnose numeric field contribution;
 - `all_right`: true when at least one target's non-numeric structure is fully
@@ -425,13 +426,13 @@ The important outputs are:
 Identifiers or categorical codes that should not receive continuous numeric
 credit should be represented as JSON strings in the dataset.
 
-GRASPO uses the reward distribution inside each rollout group, not just one
-absolute score. Groups with useful differences become trainable; already-perfect
-groups can be skipped; groups with no reward variance or no preference gap are
-discarded or retried. The readable rollout log (`logs/rollouts.readable.jsonl`)
-stores the messages, completion, parsed tool calls, extracted fields, reward
-details, parser errors, and invalid reason so reward behavior can be inspected
-without rerunning generation.
+GRASPO trains on a per-token binary advantage, not on a group's reward
+distribution: the reward is a monitoring reading only, and the only reason a
+whole group is skipped is that it has no token with a non-zero advantage
+(`no_trainable_token_groups`). The readable rollout log
+(`logs/rollouts.readable.jsonl`) stores the messages, completion, parsed tool
+calls, extracted fields, reward details, and parser errors so reward behavior
+can be inspected without rerunning generation.
 
 ## Token-Level Annotation (v0.20.0)
 
@@ -461,8 +462,11 @@ v0.16-v0.19):
 - **Strict-alignment truncation**: everything after `E` is `D` (not trained) —
   tokens under a wrong prefix have no training value.
 - **Truncation/incomplete structure does not set `E`**: existing chars are all
-  correct; the incompleteness signal is left to the reward layer
-  (`content_score = 0` → group RETRY/INVALID).
+  correct; the incompleteness signal is applied before the advantage is
+  computed — the tail non-whitespace char becomes `E` (`apply_tail_eos`, so it
+  scores −1; not applied to samples hard-truncated by `max_new_tokens`, nor when
+  the completion is empty or the annotation already has an `E`, and the trailing
+  whitespace stays `W`).
 - **Value errors do not set `E`**: content similarity is scored downstream;
   only structural/type errors set `E`.
 - **Tool-call parameters are matched as an unordered set** (JSON object
@@ -738,8 +742,8 @@ Each run writes to `training.output_dir`:
 - `logs/train_batches.readable.jsonl`: one row per optimize-trigger batch;
 - `logs/rank_metrics.rank_*.jsonl`: per-rank memory, timing, LoRA, and optimizer
   diagnostics;
-- `logs/error.log`: aggregated ERROR-level text events (invalid groups, reward
-  variance failures, format-broken groups);
+- `logs/error.log`: aggregated ERROR-level text events (a group judged invalid —
+  an empty group — and a group skipped for `no_trainable_token`);
 - `logs/timing_events.jsonl`: timing diagnostics for each phase;
 - `epoch_*`: epoch-end recoverable checkpoints (when `save_checkpoint_every_epoch` is true);
 - `step_*`: periodic recoverable checkpoints (when `save_steps > 0`);
@@ -759,12 +763,13 @@ RL-only and not written during SFT training.
   **only** skip reason
 - `trainable` (max_correct / not_correct): whether the group's best completion
   reached the threshold (a report, not a gate)
-- ⛔ the old group verdicts (`perfect_skip`, `invalid`, `invalid_no_preference_gap`,
-  `retry`) no longer exist; a metric or log line carrying them would read 0 forever
+- ⛔ the old group verdicts (`perfect_skip`, `invalid_no_preference_gap`, `retry`)
+  are no longer produced; a metric or log line carrying them would read 0 forever
+  (only `invalid` still has a producer: an empty group)
 
 **Reward Trends**:
 - `reward_mean` / `reward_median` rising → training is effective
-- `reward_max_median_gap_mean` > 0 → group still has preference signal
+- `reward_max_median_gap_mean` > 0 → the rewards still differ (observation only)
 - `nonzero_range_rate` near 0 → model may be overfitting
 
 **Content Score**:

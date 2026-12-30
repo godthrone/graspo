@@ -6,7 +6,7 @@
 
 GRASPO (Gated Rollout Annotation Structured Policy Optimization) — 面向结构化 LLM 输出的 RL 与 SFT。基于字符标注的 token 级 reward。单张 80GB GPU 即可训练 9B 模型。GraspoFlow 统一 TP+DP+PP+SP+Checkpoint 五维并行。token 位置门控、多模态、工具调用 reward。
 
-**结构化输出 RL 的三层防御纵深，从 token 信号到组决策：**
+**结构化输出 RL 的三层防御纵深，从 token 信号到逐位置门控：**
 
 - **字符级标注驱动 token 级 reward（核心创新）。** 对 completion 文本逐字符比对结构模板，
   通过 offset_mapping 映射到 token——天然 tokenizer 无关。标注模块给每个字符/token 赋予
@@ -19,8 +19,9 @@ GRASPO (Gated Rollout Annotation Structured Policy Optimization) — 面向结�
   token 级梯度训练都不用动。
 - **token 级门控——组不再是判定单位。** 组内每个位置单独判：读到它的 rollout 都写对 ⇒
   该位置 advantage 记 0（不训）；有分歧 ⇒ 写对的 +1、写错的 −1。**唯一**的整组跳过理由 =
-  该组没有任何非零 advantage 的 token（`no_trainable_token_groups`）。旧的六路组判决
-  （perfect_skip / invalid / retry / no_preference_gap）已删除。
+  该组没有任何非零 advantage 的 token（`no_trainable_token_groups`）。旧的组判决
+  （`perfect_skip` / `invalid_no_preference_gap` / `retry`）已不再产出；`invalid` 只剩
+  空组（接线错误）这一种。
 
 **面向生产的基础设施：**
 
@@ -333,18 +334,18 @@ GRASPO 通过可扩展的 **`GraspoReward` 类**提供 reward 机制，并注册
    列表（list）内的 dict 元素会递归展开计分：`count_target_score` 将 dict 元素按完整结构计入分母，`count_check_score` 使用 raw check score 而非压缩后的 normalized 0-1 分。这确保复杂 dict 列表（如 tool-call `arguments`）的字段差异能正确反映在 reward 信号中，同时不影响 scalar 列表和扁平大 JSON（如工单字段抽取）的计分行为。
 4. 归一化 reward：标记分、结构化内容分、完全正确 bonus 和多余文本惩罚/奖励合成 `reward`、`content_score` 和 `all_right`。
 
-   `dict_compare_score` 返回 `CompareResult`，同时携带两个并行分数：完整 `dcs`（含数值叶节点，保留训练梯度）和 `base_dcs`（两边同步去除数值字段后比较，用于 `all_right` 判定）。这样 `distance_cm`、`angle_deg` 等数值字段仍通过 `content_score` 参与训练，但 `all_right` 只要求非数值结构匹配——动作正确但距离略有偏差的 completion 也算 "all right"，`max_correct` / `not_correct` 这条**读数**不再被连续数值打分阻塞。
+   `dict_compare_score` 返回 `CompareResult`，同时携带两个并行分数：完整 `dcs`（含数值叶节点，保留数值打分）和 `base_dcs`（两边同步去除数值字段后比较，用于 `all_right` 判定）。这样 `distance_cm`、`angle_deg` 等数值字段仍计入 `content_score`，但 `all_right` 只要求非数值结构匹配——动作正确但距离略有偏差的 completion 也算 "all right"，`max_correct` / `not_correct` 这条**读数**不再被连续数值打分阻塞。
 
 关键输出：
 
-- `reward`：用于 GRASPO group decision、advantage 计算和 ReplayBuffer 训练；
-- `content_score`：组过滤前的结构化内容匹配分（含数值连续打分）；
+- `reward`：只作监控读数——不进 advantage、不进跳过判据、不进 loss（随每条 rollout 一并存下供检查）；
+- `content_score`：结构化内容匹配分（含数值连续打分）；
 - `base_content_score`：去数值后的结构匹配分，用于诊断数值字段贡献；
 - `all_right`：非数值字段完全匹配即为 true，不再要求数值误差为 0。
 
 不应该获得连续数字分的 ID 或类别编码，应该在数据集中写成 JSON string。
 
-GRASPO 使用同一 rollout group 内的 reward 分布，而不是单条 completion 的绝对分数。有有效差异的 group 会进入训练；已经 perfect 的 group 可以跳过；没有 reward 方差或没有偏好差异的 group 会被丢弃或重试。`logs/rollouts.readable.jsonl` 会记录 messages、completion、parsed tool calls、抽取字段、parser errors、reward 细节和 invalid reason，方便检查 reward 行为。
+GRASPO 训的是逐 token 的二值 advantage，不是组内的 reward 分布：reward 只作监控读数，整组跳过的唯一理由是这组没有任何非零 advantage 的 token（`no_trainable_token_groups`）。`logs/rollouts.readable.jsonl` 会记录 messages、completion、parsed tool calls、抽取字段、parser errors 和 reward 细节，方便检查 reward 行为。
 
 ## Token 级标注（v0.20.0）
 
@@ -363,7 +364,7 @@ rollout 完成后，每条 completion 会被**逐字符标注**结构角色（`C
 
 - **字符级比对，tokenizer 无关**：期望 mark 序列（如 `<tool_call> <function=...> <parameter=...> ...`）与模型输出逐字符比对，首个不匹配字符标 E。token 标注经 `offset_mapping` 派生——任何 tokenizer 变体都不会误标正确前缀 token（如 `</parametr>` 与 `</parameter>` 共享 `</`、`param` 前缀 token）
 - **严格对齐截断**：E 之后全部 D（不训练）——错误前缀下的 token 无训练价值
-- **截断/结构不完整不标 E**：已有字符全部正确，硬标 E 只误标正确 token；不完整性信号交给 reward 层（`content_score = 0` → 组级 RETRY/INVALID）
+- **截断/结构不完整不标 E**：已有字符全部正确，硬标 E 只误标正确 token；不完整性信号在算 advantage 之前施加——末尾非空白字符置 E（`apply_tail_eos`，该位 −1；被 `max_new_tokens` 硬截断的样本不施加，completion 为空或标注里已有 E 时也不施加，其后的尾随空白保持 `W`）
 - **值错误不触发 E**：内容相似度由下游打分，仅结构/类型错误触发 E
 - **tool call 参数无序集合匹配**：参数顺序颠倒不是错误（JSON 对象语义）；GT 参数缺失或多余参数是错误（期望缺失 `<parameter=NAME>` 与实际输出比对定位 E）
 - **与 reward 层语义一致**：只有语义错误标 E——缺字段/多余字段/拼错/类型错；语义正确不标（如参数顺序）
@@ -570,7 +571,7 @@ export:
 - `logs/rollouts.raw.jsonl`：replay tensors、masks、old logprobs、advantages 和 reward metadata（仅终结 attempt）；
 - `logs/train_batches.readable.jsonl`：每个 optimize-trigger batch 一行；
 - `logs/rank_metrics.rank_*.jsonl`：每 rank 显存、耗时、LoRA 和 optimizer 诊断；
-- `logs/error.log`：ERROR 级别文本事件汇聚（无效 group、reward 方差失败、格式损坏 group）；
+- `logs/error.log`：ERROR 级别文本事件汇聚（被判 invalid 的空组、因 `no_trainable_token` 跳过的组）；
 - `logs/timing_events.jsonl`：各阶段 timing 诊断；
 - `epoch_*`：每个 epoch 结束时的可恢复 checkpoint（当 `save_checkpoint_every_epoch` 为 true 时）；
 - `step_*`：周期性可恢复 checkpoint（当 `save_steps > 0` 时）；
@@ -588,12 +589,12 @@ SFT 训练不写入。
 **token 门控**（每 step）：
 - `no_trainable_token_groups`：该组每个 token 的 advantage 都是 0 —— **唯一**的跳过理由
 - `trainable`（max_correct / not_correct）：该组最高分是否达标（是读数，不是门）
-- ⛔ 旧的四路组判决（`perfect_skip` / `invalid` / `invalid_no_preference_gap` / `retry`）
-  已不存在；指标或日志里若还有它们，读数会恒为 0
+- ⛔ 旧的组判决（`perfect_skip` / `invalid_no_preference_gap` / `retry`）已不再产出；
+  指标或日志里若还有它们，读数会恒为 0（只有 `invalid` 还有产出者：空组）
 
 **Reward 趋势**：
 - `reward_mean` / `reward_median` 上升 → 训练有效
-- `reward_max_median_gap_mean` > 0 → 组内仍有偏好信号
+- `reward_max_median_gap_mean` > 0 → reward 仍有差别（只观察）
 - `nonzero_range_rate` 接近 0 → 模型可能过拟合
 
 **Content Score**：
