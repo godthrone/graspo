@@ -876,8 +876,28 @@ LR_POLICY: dict[tuple[str, str], str] = {
 #: 训练轮次：epochs = f(算法)，与后端/卡数无关（`docs/capability-matrix.data.json` rows[].max_epochs）。
 EPOCH_POLICY: dict[str, int] = {"CPT": 2, "SFT": 4, "GRASPO": 8, "OPD": 2}
 
-#: 每档训练子集条数（口径沿用 `tests/e2e/generate_matrix.py:504` `SUBSET_SIZE_BY_ALGORITHM`）。
-SUBSET_SIZE_BY_ALGO: dict[str, int] = {"CPT": 100, "SFT": 100, "GRASPO": 20, "OPD": 20}
+#: ★ `rows[].final_formats` = 该档获批的**终态导出形态**（运行期门 = `export.final_formats`；
+#:   取值域见 `gen_configs.FINAL_FORMATS_ALLOWED`）。生效集合 = 下面这 5 档，
+#:   与 `gen_configs.FINAL_FORMATS_REQUIRED` / `FINAL_FORMATS_BY_TIER` 同一集合。
+#:   判据（2026-12-30）：在 68-M 里取「同 `(train_method, model, mode, backend, cards)` 且
+#:     `tp = 卡数`」那一行。旧 54-T 世代里带该列的 5 档是 T018 / T023 / T030 / T036 / T042：
+#:      · **T018→M015、T036→M030 是逐字段恒等**（train_method / tuner_type / backend / model /
+#:        cards / tp_size / dp_size / pp_size 全同）；
+#:      · 另 3 条按上述判据选（旧档的形状在 68-M 里已不存在：旧档是纯数据并行、dp=卡数，
+#:        68-M 同组里没有 `tp=1 ∧ pp=1 ∧ dp=卡数` 的 native 行）。
+FINAL_FORMATS_BY_TIER: dict[str, list[str]] = {
+    "M015": ["merged-hf"],   # SFT 9B 全参 native 4 卡 —— 旧 T018，逐字段恒等
+    "M030": ["merged-hf"],   # GRASPO 9B 全参 native 4 卡 —— 旧 T036，逐字段恒等
+    "M047": ["merged-hf"],   # SFT 27B LoRA native 2 卡 —— 旧 T023 同组：tp=2=卡数
+    "M025": ["merged-hf"],   # GRASPO 9B LoRA native 4 卡 —— 旧 T030 同组：tp=4=卡数
+    "M061": ["merged-hf"],   # GRASPO 27B LoRA native 4 卡 —— 旧 T042 同组：tp=4=卡数
+}
+
+#: 每档训练子集条数。★ 2026-10-16 判据变更（改动三）：旧矩阵里 GRASPO 与 OPD 的 20 行档
+#:   扩面到 100 行、与 SFT / CPT 适用同一条判定标准 ⇒ **四算法一律 100**
+#:   （数据件 `rows[].subset_size` 同源；派生步数由 `per_epoch_steps_of` 按 100 条现算）。
+#:   ⛔ 不再按算法分列 20：那会让 GRASPO / OPD 的档位与子集、派生步数三处口径互不相容。
+SUBSET_SIZE_BY_ALGO: dict[str, int] = {"CPT": 100, "SFT": 100, "GRASPO": 100, "OPD": 100}
 
 #: ── 每 epoch 优化步数（`rows[].per_epoch_steps` / `derived_steps` / `save_steps`）的推导常量 ──
 #: 每卡批大小：ms-swift 的 `per_device_train_batch_size` 与 native 的 `micro_batch_size`
@@ -930,6 +950,33 @@ def per_epoch_steps_of(algo: str, backend: str, cards: int, dp: int, subset: int
 
 #: 备注/开关里用到的固定事实。
 TEACHER_MODEL_PATH = "/models/Qwen3.8-27B"
+
+#: ★ OPD 教师**接入方式**（逐模型的行级事实；★ 2026-10-25 主席裁定）：27B×OPD 三档（M066–M068）
+#:   教师改走**外部 vLLM 服务** —— 教师另卡部署，占卡**不计入本档 cards**（矩阵卡数只算被训练的
+#:   模型）；9B×OPD 五档（M036–M040）仍走本地冻结教师（`meta.distill_teacher` 那一份）。
+#:   ★ 本表是这 8 档「教师从哪来」的**唯一取值处**：本模块据此写 `switches` 与两个行字段，
+#:     `gen_configs.teacher_server_of` 读行字段决定 yaml 形态（⛔ 它不再另判一次模型）。
+OPD_EXTERNAL_TEACHER_BY_MODEL: dict[str, dict[str, Any]] = {
+    # 端点 = 起服脚本 `tools/matrix/serve_teacher.sh` 的默认地址；topk = 外部服务只回 top-k
+    # logprobs（上游强制非空、须为正整数）⇒ 由数据件行字段给出，⛔ 生成器不写死超参。
+    "27B": {"server": "http://127.0.0.1:18901", "gkd_logits_topk": 64},
+}
+
+
+def opd_external_teacher_of(algo: str, model: str) -> dict[str, Any]:
+    """该档的 OPD 教师是否走外部服务。返回 `{}` = 走本地冻结教师（键不落进数据件）。"""
+    if algo != "OPD":
+        return {}
+    return OPD_EXTERNAL_TEACHER_BY_MODEL.get(model, {})
+
+
+def teacher_service_fields(algo: str, model: str) -> dict[str, Any]:
+    """外部教师服务要落进数据件的两个行字段（⛔ 本地冻结教师档返回 `{}` ⇒ 键根本不出现）。"""
+    ext = opd_external_teacher_of(algo, model)
+    if not ext:
+        return {}
+    return {"distill_teacher_server": ext["server"],
+            "distill_gkd_logits_topk": ext["gkd_logits_topk"]}
 
 
 def enumerate_shapes(card_limit: int) -> list[Shape]:
@@ -1019,7 +1066,10 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
         # ★ 2026-10-22 更正（侦察已推翻旧陈述"只在 SFT 通道生效、GRASPO 是否生效未确认"）：
         #   该开关是**后端级单一钩子**，SFT / RL 两条 trainer 共用同一 override。
         gaps.append("offload 是后端级单一钩子，SFT / RL 两条 trainer 共用")
-    if algo == "OPD" and chosen["teacher_variant"] == "offload":
+    if algo == "OPD" and chosen["teacher_variant"] == "offload" \
+            and not opd_external_teacher_of(algo, model):
+        # ★ 外部教师服务档（27B×OPD）的教师不在本档加载 ⇒ ⛔ 不写这条前提（与 `switches` 的
+        #   `offload_teacher=false` 相矛盾；`offload_teacher_model` 与外部服务互斥）。
         gaps.append("需 `offload_teacher_model=true`")
     gaps = gaps[:4]
 
@@ -1039,7 +1089,7 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
     epochs = EPOCH_POLICY[algo]
     derived = per_epoch * epochs
 
-    switches = _switches_of(algo, mode, backend, chosen, pp)
+    switches = _switches_of(algo, mode, backend, chosen, pp, model)
     allow_pp_rollout = "true" if (backend == "native" and algo == "GRASPO" and pp > 1) else "—"
 
     row: dict[str, Any] = {
@@ -1085,6 +1135,9 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
             "不足一整步的尾数按 1 步/epoch 计；总步数 = 每 epoch 步数 × 总训练轮数"
         ),
         "switches": switches,
+        # ★ 外部教师服务的两个行字段（27B×OPD 三档）：键的位置紧跟 `switches`，
+        #   由 `OPD_EXTERNAL_TEACHER_BY_MODEL` 决定 —— ⛔ 本地冻结教师档不写这两个键。
+        **teacher_service_fields(algo, model),
         "deepspeed": "—",                 # DeepSpeed 已禁用：任何档都不再以 DS 为配方
         "allow_unverified_pp_rollout": allow_pp_rollout,
         "cp_size": "1",
@@ -1100,8 +1153,12 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
         "planned_steps": str(per_epoch),
         "train_path": f"subsets-v2/{tier}.jsonl",
         "data_source": "ELAM V5 均衡子集（12 格分层 · seed 20261022 · 100 条）",
-        "data_subset": "待生成",
+        # ★ 子集件是**已实体化**的在盘文件（`subsets-v2/<档号>.jsonl`，与 `train_path` 同一份）
+        #   ⇒ 本字段写实际路径，⛔ 不再是「待生成」占位。
+        "data_subset": f"subsets-v2/{tier}.jsonl",
         "lora_target": "真实 HF 名正则（两后端共用同一条；取值以核心 LoRA 配置的 target 名单为准）" if mode == "LoRA" else "—",
+        # ★ 终态导出形态：只对生效集合内的 5 档写（见 `FINAL_FORMATS_BY_TIER`）⇒ 其余档键不出现。
+        **({"final_formats": list(FINAL_FORMATS_BY_TIER[tier])} if tier in FINAL_FORMATS_BY_TIER else {}),
         "applicable": True,
         # `runnable`：**今天**这个后端能不能起跑该算法（⛔ 与 `status` 正交：status 是"测没测过"，
         #   runnable 是"通道在不在"）。MISSING_CHANNEL 档 = 通道缺 ⇒ false，配置装载期会被
@@ -1204,13 +1261,20 @@ def _reason_rule(sel, backend) -> str:
     return "；".join(why)
 
 
-def _switches_of(algo: str, mode: str, backend: str, chosen: dict[str, Any], pp: int) -> str:
+def _switches_of(algo: str, mode: str, backend: str, chosen: dict[str, Any], pp: int,
+                 model: str) -> str:
     """关键开关：算法级 token + 后端级 token（⛔ 不含 deepspeed）。"""
     toks: list[str] = []
     if algo == "CPT":
         toks += ["loss_scale=all", "chat_template=false"]
     if algo == "OPD":
-        toks += [f"teacher={Path(TEACHER_MODEL_PATH).name}", "offload_teacher=true"]
+        # ★ 教师接入方式见 `OPD_EXTERNAL_TEACHER_BY_MODEL`：外部服务档的教师**不在本档加载**
+        #   ⇒ `offload_teacher=false`（⛔ 与本地冻结教师档的 `offload_teacher=true` 不得混用）。
+        if opd_external_teacher_of(algo, model):
+            toks += [f"teacher={Path(TEACHER_MODEL_PATH).name}@external-vllm",
+                     "offload_teacher=false"]
+        else:
+            toks += [f"teacher={Path(TEACHER_MODEL_PATH).name}", "offload_teacher=true"]
     if backend == "ms-swift" and mode == "全参":
         toks.append("fsdp2=full_state_dict")
     if chosen.get("recipe") == "offload":
@@ -1404,8 +1468,25 @@ def _human_view(text: str) -> str:
 
 
 def _publish_words(text: str) -> str:
+    """发布件用词中性化。★ 授权摘句（`build_official.SANCTIONED_PHRASES`）⛔ 不得被改写。
+
+    病史：判据② 正文由主席逐字钉死（「…同口径读数…」×2，统计意义的合法用法），
+    而本函数的「口径 → 判据」规则会把它改成「同判据读数」⇒ 数据件的判据② 与页面
+    四条 `<li>` 不再逐字一致（`verify_matrix` ④X-b 逐字比对面）。⇒ 先挖出授权摘句、
+    改完再放回：词表一项未删，其它语境（如「旧口径：…」）照样被改写。
+    ★ 摘句清单的唯一真相源 = `build_official.SANCTIONED_PHRASES`（⛔ 本文件不另抄一份）。
+    """
+    import build_official as _bo      # 同目录；纯常量与纯函数，无副作用
+    _kept: list[tuple[str, str]] = []
+    for _i, _p in enumerate(_bo.SANCTIONED_PHRASES):
+        if _p in text:
+            _token = f"\x02{_i}\x02"
+            text = text.replace(_p, _token)
+            _kept.append((_token, _p))
     for old, new in PUBLISH_WORD_REWRITES:
         text = text.replace(old, new)
+    for _token, _p in _kept:
+        text = text.replace(_token, _p)
     return text
 
 
@@ -1431,14 +1512,19 @@ def leak_hits_in_text(text: str) -> list[str]:
     ★ §1.4 单一真相源：⛔ 不在这里另抄一份禁词表 —— 直接 import 同目录扫描器的
       `PATTERNS`（其中已同源引用 `build_official.DEV_CHURN_TERMS`／`EVIDENCE_PATH_PATTERN`）
       与可选外部清单 `load_denylist()`。生成端与校验端因此**不会漂移**。
+    ★ 授权摘句（`build_official.SANCTIONED_PHRASES`）与 `scan_matrix_leaks` 同口径挖掉：
+      判据② 正文里的「同口径读数」是主席逐字钉死的合法用法 ⇒ 生成端若不挖，就会把
+      数据件挡在写盘外（校验端放行、生成端拒绝 = 两端不同口径）。
     """
     try:
         import scan_matrix_leaks as _leaks  # 同目录，纯常量与纯函数，⛔ 无副作用
+        import build_official as _bo       # 同目录；授权摘句的唯一真相源
     except Exception as exc:  # 扫描器不可用 ⇒ 失败即拒写（⛔ 不许"扫不了就放行"）
         return [f"扫描器不可用（{exc}）⇒ 无法完成脱敏机核"]
     rules = list(_leaks.PATTERNS) + list(_leaks.load_denylist())
     hits: list[str] = []
     for i, line in enumerate(text.splitlines(), 1):
+        line = _bo.strip_sanctioned(line)
         for pat, why in rules:
             m = re.search(pat, line)
             if m:

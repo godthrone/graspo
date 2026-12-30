@@ -242,13 +242,15 @@ def running_but_ready(row):
 
 
 #: ★ 生效集合：**由指挥部给、与铺开进度同步扩大**（⛔ 不得一次要求全部档）。
-#: 2026-10-13 起 = {"T023"}（单档小步验证：该档已知无评测通道）。
-FINAL_FORMATS_REQUIRED: set[str] = {"T018", "T023", "T030", "T036", "T042"}
-#: ★ 逐档取值（★ 与生效集合同步维护；2026-10-13 起 = T023 单档小步）
+#: ★ 2026-12-30：档号换成现行 68-M 的 M 编号（旧 54-T 世代已退役，那套号在现行数据件里
+#:   一个都不存在 ⇒ 本闸对现行数据**恒不触发**、形同虚设）。集合仍是获批的 5 档，
+#:   与 `enumerate_matrix.FINAL_FORMATS_BY_TIER` 同一集合（判据与来历见该处注释）。
+FINAL_FORMATS_REQUIRED: set[str] = {"M015", "M025", "M030", "M047", "M061"}
+#: ★ 逐档取值（★ 与生效集合同步维护）
 FINAL_FORMATS_BY_TIER: dict[str, list[str]] = {
     # ★ 只对"未跑/未判定/非 blocked"的档生效（已判定档保持可比性、⛔ 不动）
-    "T018": ["merged-hf"], "T023": ["merged-hf"], "T030": ["merged-hf"],
-    "T036": ["merged-hf"], "T042": ["merged-hf"],
+    "M015": ["merged-hf"], "M025": ["merged-hf"], "M030": ["merged-hf"],
+    "M047": ["merged-hf"], "M061": ["merged-hf"],
 }
 #: ★ 取值域（与 `lora_io.export_from_checkpoint` 对齐，⛔ 不得自造）
 FINAL_FORMATS_ALLOWED: set[str] = {"peft-adapter", "merged-hf"}
@@ -363,13 +365,13 @@ def _gen_self_test():
         ("⑱ ⑤ status 推导：blocked ⇒ `blocked`（优先于四态）",
          derive_tier_status("尚未验证", "blocked") == "blocked"),
         ("⑲ ① ★ final_formats：生效集合内缺该字段 ⇒ **必须拒**",
-         final_formats_explicit({"tier": "T023"}) is True),
+         final_formats_explicit({"tier": "M047"}) is True),
         ("⑲ ② ★ final_formats：生效集合内空数组 ⇒ **必须拒**",
-         final_formats_explicit({"tier": "T023", "final_formats": []}) is True),
+         final_formats_explicit({"tier": "M047", "final_formats": []}) is True),
         ("⑲ ③ final_formats：生效集合内显式给出 ⇒ 放行",
-         final_formats_explicit({"tier": "T023", "final_formats": ["merged-hf"]}) is False),
+         final_formats_explicit({"tier": "M047", "final_formats": ["merged-hf"]}) is False),
         ("⑲ ④ ★ final_formats：**作用范围外**的档不受约束（防误伤）",
-         final_formats_explicit({"tier": "T099"}) is False),
+         final_formats_explicit({"tier": "M099"}) is False),
         ("⑲ ⑤ ★ final_formats：非法取值（`hf`）⇒ **必须拒**",
          final_formats_valid(["hf"]) is True),
         ("⑲ ⑥ final_formats：合法取值 ⇒ 放行",
