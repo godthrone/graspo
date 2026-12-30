@@ -1,6 +1,6 @@
-"""GRASPO — Group Relative Advantage Structured Policy Optimization.
+"""GRASPO — Gated Rollout Annotation Structured Policy Optimization.
 
-GRPO-style LoRA reinforcement learning for structured-output tasks.
+Reinforcement learning with token-level annotation for structured-output tasks.
 """
 
 from graspo.core.schema import GraspoConfig, Sample
