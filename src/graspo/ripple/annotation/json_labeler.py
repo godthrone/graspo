@@ -18,6 +18,7 @@
 值错误（内容对不上 GT）**不**触发 E——那是下游打分的事；只有**结构/类型**错误触发 E。
 """
 
+import string
 from typing import Any
 
 from graspo.ripple.annotation.char_tag import CharTag
@@ -263,7 +264,7 @@ def annotate_json(
             i = end + 1
             continue
         # 数字 / true / false / null（值）
-        if c in "-0123456789" or text.startswith(("true", "false", "null"), i):
+        if c in "-" + string.digits or text.startswith(("true", "false", "null"), i):
             if not after_colon and not (stack and stack[-1] == "a"):
                 tags[i] = CharTag.ERROR
                 _drop(tags, i + 1)

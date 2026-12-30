@@ -51,6 +51,10 @@ _AWS_SECRET_KEY = "wJalrXUtnFEMIK7MDENGbPxRfiCY" + "EXAMPLEKEY"  # 凭据靶子�
 _FAKE_CREDENTIAL = "Sup3r" + "S3cretP4ssw0rd!"  # 硬编码口令靶子
 _PII_PHONE = "139" + "0" * 8                   # PII 靶子（合成占位号段）
 _DECLARED_EMAIL = "dev" + "@" + "team.project"  # 本地 config 声明域名下的地址（未声明即须被拒）
+# 占位账号路径靶子（负向对照夹具专用，**只作拼装件**）：拼出的串须与夹具里写的
+# 占位路径逐字节相同，但本文件自身不得出现完整形态（宪法判据是 `/home/<账号>/`）。
+_PLACEHOLDER_HOME = "/home/" + "user"
+_PLACEHOLDER_HOME_RUNNER = "/home/" + "runner/x"
 
 
 GATES = {
@@ -608,7 +612,8 @@ def test_content_keeps_bare_form_boundary_for_slash_prefixed_version(tmp_path: P
     (repo / "docs_note.md").write_text(
         "包版本号（斜杠前缀）：curand/VERSION_LIKE\n"
         "公网（RFC 5737 文档段）：198.51.100.7 / 192.0.2.10\n"
-        "占位符：/home/<acct>/models、/data/user/models、/data/users/vllm、/data/train\n"
+        "占位符："
+        f"{_PLACEHOLDER_HOME}/models、/data/user/models、/data/users/vllm、/data/train\n"
         "相对路径：samples/data/train.jsonl\n",
         encoding="utf-8",
     )
@@ -727,12 +732,13 @@ def test_content_account_shaped_root_keeps_placeholder_paths_clean(tmp_path: Pat
       · `/data/<段>` 段内**无数字后缀** ⇒ 不命中（`/data/train`、`/data/models`、
         `/data/user/models`、`/data/v2` 等，本仓真实存在的占位/示例路径）；
       · `/home/` 的排除项改成 `(?:user|…)(?![\\w.\\-])` 后，`/home/user`（**无尾斜杠**）
-        与 `/home/<acct>/x` 仍不命中——排除集逐项未变，只是不再靠"必须有尾斜杠"兜底。
+        与 `/home/<账号>/x` 仍不命中——排除集逐项未变，只是不再靠"必须有尾斜杠"兜底。
     """
     repo = make_repo(tmp_path)
     (repo / "placeholders.md").write_text(
         "示例路径：/data/train、/data/models、/data/json_output、/data/test.jsonl、/data/v2\n"
-        "占位账号：/data/user/models、/data/users/vllm、/home/user、/home/<acct>/x\n"
+        "占位账号：/data/user/models、/data/users/vllm、"
+        f"{_PLACEHOLDER_HOME}、{_PLACEHOLDER_HOME_RUNNER}\n"
         "相对路径：samples/data/train.jsonl\n",
         encoding="utf-8",
     )

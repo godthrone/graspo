@@ -2665,7 +2665,7 @@ def test_container_home_and_cache_dirs_are_explicitly_writable(tmp_path: Path):
     #   root-only 路径（否则又是"数据集装载阶段 PermissionError"）。
     assert f"MODELSCOPE_CACHE={_CONTAINER_HOME}/.cache/modelscope/hub" in argv, argv
     assert not any(token.startswith("MODELSCOPE_CACHE=/mnt/") for token in argv), argv
-    # 镜像 etc/passwd 里没有宿主这个 uid ⇒ `getpass.getuser()` 会落到 pwd.getpwuid 抛
+    # 镜像的 passwd 文件里没有宿主这个 uid ⇒ `getpass.getuser()` 会落到 pwd.getpwuid 抛
     # KeyError（ms-swift/deepspeed/wandb 启动横幅都调）⇒ 必须给中性值兜住。
     assert "USER=graspo" in argv, argv
     assert "LOGNAME=graspo" in argv, argv
