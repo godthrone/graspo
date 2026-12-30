@@ -36,6 +36,7 @@ D2 只把前者扩到 ms-swift 的带引号形态，后者仍是旧口径 ⇒ �
 一个步数读数都没有 ⇒ :func:`best_of` 返回 `None`（调用方判"不可回填"）。
 ⛔ 不猜（不从 batch/epoch 换算）、⛔ 不用 `0` 兜底、⛔ 不把「末条读数」当总步数。
 """
+from __future__ import annotations
 
 import re
 from pathlib import Path
