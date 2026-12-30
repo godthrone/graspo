@@ -569,7 +569,8 @@ def probe_extra_argv(enabled: bool) -> list[str]:
             见 :func:`probe_active_extra_argv`）。
 
     Returns:
-        形如 ``["--callbacks", PROBE_CALLBACK_NAME]``；``enabled=False`` ⇒ ``[]``。
+        形如 ``["--callbacks", PROBE_CALLBACK_NAME, "--logging_steps", "1"]``
+        （后者 = 逐步日志密度，2026-09-23 裁定）；``enabled=False`` ⇒ ``[]``。
     """
     if not enabled:
         return []

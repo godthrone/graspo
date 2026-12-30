@@ -594,8 +594,30 @@ def test_probe_extra_argv_default_off_is_empty_and_does_not_register(stub_swift_
 def test_probe_extra_argv_enabled_registers_and_names_the_callback(stub_swift_callbacks):
     from graspo.flow.backend.msswift.first_step_probe import probe_extra_argv
 
-    assert probe_extra_argv(True) == ["--callbacks", PROBE_CALLBACK_NAME]
+    # ★ 期望值含 ``--logging_steps 1``：2026-09-23 指挥官裁定（A7「训练真推进」需要
+    #   "**覆盖每一步**的读数"才能自证"没有跳过优化器步"，而 ms-swift/transformers 的
+    #   默认 ``logging_steps=5`` 只落 1/5 的步 ⇒ 非 logging 步上的跳过在日志里不可见）。
+    assert probe_extra_argv(True) == [
+        "--callbacks",
+        PROBE_CALLBACK_NAME,
+        "--logging_steps",
+        "1",
+    ]
     assert PROBE_CALLBACK_NAME in stub_swift_callbacks.callbacks_map
+
+
+def test_probe_enabled_forces_step_level_logging_for_a7(stub_swift_callbacks):
+    """逐步日志密度是探针契约的一部分（2026-09-23 裁定）—— 它是 A7 能取证的前提。
+
+    单独钉一条：断言的是「``--logging_steps`` 后紧跟 ``1``」这个**旗标/取值配对**，
+    与上面逐字相等的断言互为两道网（配对错位（``["--logging_steps", "--callbacks", …]``）
+    只有这里能一眼指出）。
+    """
+    from graspo.flow.backend.msswift.first_step_probe import probe_extra_argv
+
+    argv = probe_extra_argv(True)
+    assert "--logging_steps" in argv, f"探针开启却未覆盖逐步日志密度：{argv}"
+    assert argv[argv.index("--logging_steps") + 1] == "1"
 
 
 def test_probe_active_extra_argv_reads_the_process_switch(stub_swift_callbacks):
@@ -607,7 +629,13 @@ def test_probe_active_extra_argv_reads_the_process_switch(stub_swift_callbacks):
     assert probe_active_extra_argv() == []
     # 探针独立于总开关：``enabled=False`` 也能单独打开（A/B 的臂 A）。
     bind_active_switch(DeterminismSwitch(enabled=False, probe_first_step=True))
-    assert probe_active_extra_argv() == ["--callbacks", PROBE_CALLBACK_NAME]
+    # 同上：逐步日志密度随探针一并打开（2026-09-23 裁定）。
+    assert probe_active_extra_argv() == [
+        "--callbacks",
+        PROBE_CALLBACK_NAME,
+        "--logging_steps",
+        "1",
+    ]
     # 总开关打开但探针关 ⇒ 仍然什么都不追加。
     bind_active_switch(DeterminismSwitch(enabled=True))
     assert probe_active_extra_argv() == []

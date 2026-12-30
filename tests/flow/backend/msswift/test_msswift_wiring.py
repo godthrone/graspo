@@ -202,6 +202,12 @@ def test_rl_path_uses_ms_swift_python_api_not_cli(tmp_path, monkeypatch):
 
     monkeypatch.setattr(trainer_module, "_PIPELINE_CLASS_CACHE", {})
 
+    # 本用例只验"RL 门面走 Python API 而非 CLI"这段接线：把"缺 ms-swift 包"这一**环境前提**
+    # 换成替身（宪法 §11.3「外部依赖用 mock 替代」，与 test_rollout_seed.py:709 同一先例）。
+    # ⚠ 这不是 skip：下面的接线断言一字未改，「缺包即精确报错（fail-closed）」那条路不由本用例
+    #    承担（目前全仓没有它的正向用例，属已登记缺口）。
+    monkeypatch.setattr(trainer_module, "_require_ms_swift", lambda: None)
+
     from graspo.flow.backend.msswift.trainer import MsSwiftRlTrainer
 
     config = _config(tmp_path, train_method="graspo")
