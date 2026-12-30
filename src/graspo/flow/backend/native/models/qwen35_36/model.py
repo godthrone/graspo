@@ -21,7 +21,7 @@ from graspo.flow.backend.native.models.common.layers import (
     _qwen35_cache_sequence_len,
 )
 from graspo.flow.backend.native.models.common.native_qwen_config import NativeQwenConfig
-from graspo.flow.backend.native.parallel.placement_plan import NativePlacementPlan
+from graspo.core.placement_plan import NativePlacementPlan
 from graspo.flow.backend.native.parallel.tensor_utils import (
     _all_gather_sp,
     _dtype_size,

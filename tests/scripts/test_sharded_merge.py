@@ -32,7 +32,7 @@ from graspo.eval.sharded_merge import (  # noqa: E402
     native_module_to_peft_key,
     parse_shard_name,
 )
-from graspo.flow.backend.native.parallel.placement_plan import (  # noqa: E402
+from graspo.core.placement_plan import (  # noqa: E402
     build_placement_plan,
 )
 from graspo.flow.backend.native.parallel.tensor_utils import _shard_bounds  # noqa: E402

@@ -2,7 +2,7 @@
 
 import pytest
 
-from graspo.flow.backend.native.parallel.placement_plan import (
+from graspo.core.placement_plan import (
     NativePlacementPlan,
     _minimax_contiguous_ranges,
     _validate_manual_ranges,

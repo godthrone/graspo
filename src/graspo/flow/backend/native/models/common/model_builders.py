@@ -21,7 +21,7 @@ from graspo.flow.backend.native.models.common.native_qwen_config import NativeQw
 from graspo.flow.backend.native.lora.lora_linear import _replace_visual_lora_modules
 
 if TYPE_CHECKING:
-    from graspo.flow.backend.native.parallel.placement_plan import NativePlacementPlan
+    from graspo.core.placement_plan import NativePlacementPlan
     from graspo.flow.backend.native.parallel.tensor_utils import SafetensorIndex
 
 

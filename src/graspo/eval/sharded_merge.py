@@ -25,7 +25,7 @@
 PEFT adapter 进 native 模型时做的正是它的**逆变换**；本模块做的就是"反向拼回去"。）
 
 **层归属不在这里推断**：PP 各 stage 持有哪些层、谁持 embedding / lm_head，一律
-读分片自带 ``placement`` 记录，并用 ``parallel/placement_plan.build_placement_plan``
+读分片自带 ``placement`` 记录，并用 ``core/placement_plan.build_placement_plan``
 （该语义的唯一真相源）**复算对照**；不一致 ⇒ fail-closed。
 
 ## 三道防线（任一不符即拒，⛔ 绝不产出"看着像"的权重）
@@ -828,7 +828,7 @@ def merge_lora_shards(
         canonical[pp_rank] = slot
 
     # ── ③ 层归属：读分片 placement，用 placement_plan（唯一真相源）复算对照 ──
-    from graspo.flow.backend.native.parallel.placement_plan import build_placement_plan
+    from graspo.core.placement_plan import build_placement_plan
 
     stage_layers: dict[int, tuple[int, ...]] = {}
     module_layers: dict[int, tuple[int | None, ...]] = {}

@@ -36,7 +36,7 @@ from graspo.core.schema import GraspoConfig
 from graspo.flow.backend.native.models.common.native_qwen_config import NativeQwenConfig
 from graspo.flow.backend.native.models.qwen3 import model_adapter as qwen3_adapter_module
 from graspo.flow.backend.native.models.qwen35_36 import model_adapter as qwen35_adapter_module
-from graspo.flow.backend.native.parallel.placement_plan import build_placement_plan
+from graspo.core.placement_plan import build_placement_plan
 
 _NUM_LAYERS = 8
 _KEY_PREFIX = "model.language_model"

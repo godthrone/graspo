@@ -23,7 +23,7 @@ from graspo.flow.backend.native.lora.lora_helpers import (
     stage_exempt_lora_targets,
 )
 from graspo.flow.backend.native.lora.lora_io import load_peft_adapter_into_native_model
-from graspo.flow.backend.native.parallel.placement_plan import (
+from graspo.core.placement_plan import (
     build_placement_plan,
 )
 from graspo.flow.backend.native.parallel.tensor_utils import (

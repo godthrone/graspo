@@ -21,7 +21,7 @@ import torch.distributed as dist
 from graspo.flow.adapter.base_graspo_flow_adapter import BaseGraspoFlowAdapter
 from graspo.flow.backend.parallel_degree import ParallelDegree
 from graspo.flow.logging import append_jsonl_segment, rank_metrics_filename, run_log_dir
-from graspo.flow.backend.native.parallel.placement_plan import (
+from graspo.core.placement_plan import (
     NativePlacementPlan,
     placement_summary,
 )

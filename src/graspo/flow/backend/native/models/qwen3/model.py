@@ -9,7 +9,7 @@ from torch import nn
 from torch.utils.checkpoint import checkpoint as activation_checkpoint
 
 if TYPE_CHECKING:
-    from graspo.flow.backend.native.parallel.placement_plan import NativePlacementPlan
+    from graspo.core.placement_plan import NativePlacementPlan
     from graspo.flow.backend.native.parallel.tensor_utils import SafetensorIndex
 
 from graspo.flow.backend.native.models.common.base import QwenFamilyBase

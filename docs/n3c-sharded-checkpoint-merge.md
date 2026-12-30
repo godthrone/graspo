@@ -13,7 +13,7 @@
 | `row_start/row_stop`、`row_indices`、`col_start/col_stop` | 切片落点，必须**恰好铺满**（0 空洞、0 重叠） |
 | `hf_module_path` | ★ **模块全局身份**（见 §2）；导出 PEFT 键名以它为准 |
 | `r` / `alpha` | ★ native 缩放 = `alpha / r`（实测 `r=32, alpha=64` ⇒ 2）；导出必须写**真 alpha** |
-| `placement`（`local_layer_indices` / `include_embeddings` / `include_lm_head`） | 层归属；并用 `parallel/placement_plan` 复算对照 |
+| `placement`（`local_layer_indices` / `include_embeddings` / `include_lm_head`） | 层归属；并用 `core/placement_plan` 复算对照 |
 
 ## 2. `pp>1` 的命名契约（容易踩）
 

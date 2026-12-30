@@ -1,4 +1,8 @@
-"""层放置规划：minimax/手动区间 → 每层的 stage 分布。"""
+"""层放置规划：minimax/手动区间 → 每层的 stage 分布。
+
+纯计算件（宪法 §1.3 计算与设施分离），现位于 ``graspo.core``：flow 训练栈与
+eval 评测链路共用这一份真相源，且都不反向依赖对方。
+"""
 
 from dataclasses import dataclass
 from typing import Any

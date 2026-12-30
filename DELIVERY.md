@@ -31,7 +31,7 @@
 | `in`（权重按列切） | 列块 `[col_start,col_stop)` | 完整（复制） | 列块 scatter 回完整 |
 
 层归属（PP 谁持有哪些层 / 谁持 embedding、lm_head）**不推断**：读分片 `placement`，
-再用 `parallel/placement_plan.build_placement_plan`（该语义的唯一真相源）**复算对照**。
+再用 `core/placement_plan.build_placement_plan`（该语义的唯一真相源）**复算对照**。
 
 ### 键名映射
 **优先用元数据里的 `hf_module_path`**（落盘时记录的真实 HF 路径）。旧通道按
