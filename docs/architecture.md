@@ -1,15 +1,15 @@
 # GRASPO 架构设计
 
-GRASPO 是一个 GRPO 风格的 LoRA 强化学习训练器，面向结构化输出任务（JSON 生成、工具调用、信息抽取等）。设计遵循**边界思维**和**防呆原则**：模块边界清晰、接口稳定、防线前置。
+GRASPO 是一个逐 token 二值 advantage 的 LoRA 强化学习训练器，面向结构化输出任务（JSON 生成、工具调用、信息抽取等）。设计遵循**边界思维**和**防呆原则**：模块边界清晰、接口稳定、防线前置。
 
 ## 核心特性
 
 | 特性 | 说明 |
 |------|------|
 | **字符级标注驱动 token 级 reward** | 逐字符比对结构模板，通过 offset_mapping 映射到 token——天然 tokenizer 无关。仅首个不匹配字符受罚，其后排除在训练之外 |
-| **结构化输出专用 reward + 可扩展** | 递归 dict 比较，双分数（数值精度用于梯度，结构正确用于门控），多目标最优匹配；reward 通过 `GraspoReward` 类按 value 打分 |
+| **结构化输出专用 reward + 可扩展** | 递归 dict 比较，双分数（数值精度定值对错，结构正确用于 `all_right` 判定），多目标最优匹配；reward 通过 `GraspoReward` 类按 value 打分 |
 | **标注与 reward 分层（核心创新）** | 字符级标注模块对每个字符/每个 token 赋 credit（S/V/T/W/E/D）；reward 只对 value 打分——单个 JSON value / tool-call 参数，或把整段 JSON 序列视作一个 value 赋分。**扩展 reward 无需改标注模块与 token 级梯度训练** |
-| **token 级门控（组不再是判定单位）** | 组内每个位置「读到的 rollout 都写对」⇒ 该位置记 0（不训），有分歧才给 ±1；唯一整组跳过理由 = 该组没有任何非零 advantage 的 token（`no_trainable_token_groups`）。旧的六路组判决（perfect_skip/invalid/retry/no_preference_gap）已删 |
+| **token 级门控（组不再是判定单位）** | 组内每个位置「读到的 rollout 都写对」⇒ 该位置记 0（不训），有分歧才给 ±1；唯一整组跳过理由 = 该组没有任何非零 advantage 的 token（`no_trainable_token_groups`）。旧的组判决（`perfect_skip` / `invalid_no_preference_gap` / `retry`）已不再产出；`invalid` 只剩空组（接线错误） |
 | **RL+SFT 同构** | 同一套 JSONL 数据格式、同一套模型加载、同一套 checkpoint 格式。SFT 教格式，RL 优质量 |
 | **ripple/flow 分层** | 算法层（ripple，涟漪）纯计算，命名来自 token 间信用分配的涟漪效应；设施层（flow，水流）负责分布式执行，命名来自数据在流水线中的持续流动 |
 | **TP+DP+PP+SP+Checkpoint 五位一体** | 统一 GraspoFlow 后端，五维并行正交：TP 分片参数、DP 分片数据、PP 分片层、SP 分片序列、Checkpoint 节省显存。用户只需配置 `tp_size`、`dp_size`、`pp_size`，框架自动推导 world_size。多投入资源 = 跑更大模型 + 跑更快 |
@@ -76,7 +76,7 @@ flowchart TB
         CLI["launch / export / validate-reward / evaluate-checkpoint / analyze-profile"]
     end
     subgraph L1["算法层 ripple/ · 纯计算"]
-        R["reward/ · parity/ · loss · buffer<br/>data · parsing/ · monitoring/ · multimodal/<br/>annotation/"]
+        R["reward/ · group_decision · loss · buffer<br/>data · parsing/ · monitoring/ · multimodal/<br/>annotation/"]
     end
     subgraph L2["通用件 core/"]
         C["schema.py · chat_template.py · lora.py"]
@@ -126,7 +126,7 @@ flowchart TB
   仅**类型**引用可放 `if TYPE_CHECKING:`。守卫：`test_adapter_does_not_import_backend_at_runtime`。
 
 详细设计见：
-- **[Ripple 算法层](ripple.md)** — 奖励、标注、advantage、group 决策、loss
+- **[Ripple 算法层](ripple.md)** — 奖励、标注、advantage、组读数、loss
 - **[Flow 设施层](flow.md)** — TP+DP+PP+SP 调度、模型适配、训练循环、LoRA 管理
 
 ## 数据流

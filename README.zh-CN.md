@@ -14,7 +14,7 @@ GRASPO (Gated Rollout Annotation Structured Policy Optimization) — 面向结�
   其后所有字符排除在训练之外。
 - **结构化输出 reward，分离且可扩展。** reward 只对**某个 value 打分**（单个 JSON value /
   tool-call 参数），或**把整段 JSON 序列视作一个 value 赋分**，通过 `GraspoReward` 类 +
-  `REWARD_REGISTRY` 注册实现。递归 dict 比较，双分数（数值精度用于梯度，结构正确用于门控），
+  `REWARD_REGISTRY` 注册实现。递归 dict 比较，双分数（数值精度定值对错，结构正确用于 `all_right` 判定），
   多目标最优匹配，数值容差。要扩展更多打分能力，**只需改 reward 模块**——底层的标注模块与
   token 级梯度训练都不用动。
 - **token 级门控——组不再是判定单位。** 组内每个位置单独判：读到它的 rollout 都写对 ⇒
@@ -354,10 +354,10 @@ rollout 完成后，每条 completion 会被**逐字符标注**结构角色（`C
 | 枚举 | 含义 | 下游 |
 |------|------|------|
 | `S` | 结构字符，与期望模板字符相等 | +1.0 |
-| `V` | 值字符（参数值 / JSON value） | 相似度 0~1 |
+| `V` | 值字符（参数值 / JSON value） | 值对 +1.0 / 值错 −1.0 |
 | `T` | think 内容 | 0（不训练） |
 | `W` | 前导/尾随/夹缝文本 | 0（不训练） |
-| `E` | **首个**与期望模板不匹配的字符 | -1.0 |
+| `E` | **首个**与期望模板不匹配的字符 | −1.0 |
 | `D` | E 之后所有字符 | 0（不训练） |
 
 设计原则（源于 v0.16-v0.19 四次连续训练崩溃）：
@@ -367,7 +367,7 @@ rollout 完成后，每条 completion 会被**逐字符标注**结构角色（`C
 - **截断/结构不完整不标 E**：已有字符全部正确，硬标 E 只误标正确 token；不完整性信号在算 advantage 之前施加——末尾非空白字符置 E（`apply_tail_eos`，该位 −1；被 `max_new_tokens` 硬截断的样本不施加，completion 为空或标注里已有 E 时也不施加，其后的尾随空白保持 `W`）
 - **值错误不触发 E**：内容相似度由下游打分，仅结构/类型错误触发 E
 - **tool call 参数无序集合匹配**：参数顺序颠倒不是错误（JSON 对象语义）；GT 参数缺失或多余参数是错误（期望缺失 `<parameter=NAME>` 与实际输出比对定位 E）
-- **与 reward 层语义一致**：只有语义错误标 E——缺字段/多余字段/拼错/类型错；语义正确不标（如参数顺序）
+- **与 reward 层语义一致**：只有结构/类型错误标 E——缺字段/多余字段/拼错/类型错；语义正确不标（如参数顺序）
 
 65 条测试数据集（`tests/data/annotation_testset_v3.jsonl`，tool call 44 + JSON 21）覆盖完美输出/值错误/前导文本/拼错/双开标记/多余字段/缺字段/顺序颠倒/截断/乱码/think/嵌套结构等场景，每条含期望标注，经独立 agent 核验。`tests/data/generate_annotation_viewer.py` 生成 HTML 逐字符着色视图供人工检查。
 

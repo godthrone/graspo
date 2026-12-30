@@ -17,10 +17,10 @@ GRASPO (Gated Rollout Annotation Structured Policy Optimization) — RL and SFT 
 - **Structured-output reward, decoupled and extensible.** Reward scores a value (a
   JSON field / tool-call argument) or the whole JSON sequence treated as one value,
   via the `GraspoReward` class + `REWARD_REGISTRY`. Recursive dict comparison with
-  dual scoring (numeric accuracy for gradient signal, structural correctness for
-  gating), multi-target best-match, and numeric tolerance. To add more scoring
-  abilities you extend the reward module only — the annotation module and
-  token-level gradient training stay unchanged.
+  dual scoring (numeric accuracy decides whether a value is right, structural
+  correctness decides `all_right`), multi-target best-match, and numeric
+  tolerance. To add more scoring abilities you extend the reward module only —
+  the annotation module and token-level gradient training stay unchanged.
 - **Token-level gating — the group is no longer the unit of decision.** Each
   position in a group is judged on its own: if every rollout that reached it wrote
   it correctly, its advantage is 0 (not trained); if rollouts disagree, the
@@ -444,7 +444,7 @@ advantages:
 | Tag | Meaning | Downstream |
 |-----|---------|------------|
 | `S` | structure char, matches expected template | +1.0 |
-| `V` | value char (parameter value / JSON value) | similarity 0~1 |
+| `V` | value char (parameter value / JSON value) | +1.0 if the value is right, -1.0 if wrong |
 | `T` | think content | 0 (not trained) |
 | `W` | lead/trail/gap text | 0 (not trained) |
 | `E` | **first** mismatched char vs expected template | -1.0 |
@@ -473,9 +473,9 @@ v0.16-v0.19):
   semantics): order swap is not an error; a missing GT parameter or an extra
   parameter is (the expected missing `<parameter=NAME>` is compared against
   the actual output to locate `E`).
-- **Consistent with the reward layer**: only semantic errors set `E` — missing
-  fields, extra fields, typos, type mismatches; semantically-correct output
-  (e.g. parameter order) does not.
+- **Consistent with the reward layer**: only structural/type errors set `E` —
+  missing fields, extra fields, typos, type mismatches; semantically-correct
+  output (e.g. parameter order) does not.
 
 A 65-case test dataset (`tests/data/annotation_testset_v3.jsonl`, 44 tool_call +
 21 JSON) covers perfect outputs, value errors, lead text, typos, duplicate

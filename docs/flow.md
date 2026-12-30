@@ -6,7 +6,7 @@ Flow（水流）是 GRASPO 的设施层，负责将 Ripple 的算法逻辑接入
 
 ## 边界
 
-- **入**：配置参数 + ripple 产出的算法结果（reward、advantage、group 决策）
+- **入**：配置参数 + ripple 产出的算法结果（reward、advantage、组读数）
 - **出**：训练执行、模型权重更新、checkpoint 落盘、日志
 - **职责**：GPU 通信、TP/DP/PP/SP 并行、模型加载、训练循环、checkpoint 存取
 - **不碰**：算法逻辑（那是 ripple 的事）
