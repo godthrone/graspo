@@ -24,8 +24,8 @@
 `run.sh` 的逐卡占用守卫、镜像构建期 version gate、矩阵 runner），此时只能走
 `python3 scripts/<name>.py`。因此：
 
-- **仓内路径 `scripts/<name>.py` 是稳定契约**，`run.sh:114`、`docker/Dockerfile:92`、
-  `docker/Dockerfile.msswift:89,240` 的调用**不得改路径**；
+- **仓内路径 `scripts/<name>.py` 是稳定契约**，`run.sh:114`、`docker/Dockerfile` 末段的版本门禁、
+  `docker/Dockerfile.msswift` 第 6 层末尾的版本门禁，这三处调用**不得改路径**；
 - `graspo <子命令>` 只是「已安装环境」这一侧的同契约入口，两处调同一份实现。
 
 ## 3. 运维 / Docker 层入口（不登记为 python 子命令）
