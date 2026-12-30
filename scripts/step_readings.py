@@ -39,6 +39,7 @@ D2 只把前者扩到 ms-swift 的带引号形态，后者仍是旧口径 ⇒ �
 
 import re
 from pathlib import Path
+from typing import Any
 
 #: ③④ `global_step`（值可为带引号字符串或裸数字）。D2 之前的老口径卡在值前面那个 `'` 上。
 GLOBAL_STEP_RE = re.compile(r"['\"]?global_step['\"]?\s*[:=]\s*['\"]?(\d+)")
@@ -120,7 +121,7 @@ def best_of(candidates: list[dict]) -> dict | None:
     return max(candidates, key=lambda c: (c["value"], STEP_KIND_RANK.get(c["kind"], 0)))
 
 
-def origin_of(best: dict) -> str:
+def origin_of(best: dict[str, Any]) -> str:
     """provenance 串：`来源:行号（形态 …，原文 …）`——审计不必再翻日志。"""
     where = (f"{best['source']}:{best['line']}" if best.get("line") is not None
              else f"{best['source']}")

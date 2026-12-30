@@ -70,12 +70,13 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 DEFAULT_COUNT = 100
 SRC_ENV_VAR = "ELAM_TRAIN_JSONL"
 
 
-def count_images_and_chars(record: dict) -> tuple[int, int]:
+def count_images_and_chars(record: dict[str, Any]) -> tuple[int, int]:
     """返回 `(图像张数, 文本字符总数)`。
 
     只读遍历 `messages[*].content[*]`：`type == "image"` 计张数，
@@ -100,7 +101,7 @@ def count_images_and_chars(record: dict) -> tuple[int, int]:
     return n_images, n_chars
 
 
-def rank_key(record: dict, raw_line: str) -> tuple[int, int, str]:
+def rank_key(record: dict[str, Any], raw_line: str) -> tuple[int, int, str]:
     """排序键：图像张数 → 文本字符数 → id（确定性 tiebreak）。"""
     n_images, n_chars = count_images_and_chars(record)
     record_id = record.get("id")
@@ -126,7 +127,7 @@ def load_candidates(src: Path) -> list[tuple[tuple[int, int, str], str]]:
     return candidates
 
 
-def build(src: Path, out: Path, count: int) -> dict:
+def build(src: Path, out: Path, count: int) -> dict[str, Any]:
     """生成 mini 子集并返回统计字典。"""
     if not src.is_file():
         raise SystemExit(

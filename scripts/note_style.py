@@ -24,6 +24,7 @@
 """
 
 import re
+from typing import Any
 
 #: 单档备注上限（字）。超过 ⇒ 按 :data:`CLAUSE_PRIORITY` 丢掉优先级最低的从句 ＋ 追加 :data:`TAIL`。
 NOTE_LIMIT = 200
@@ -138,7 +139,7 @@ def _num(x, digits: int = 1) -> str:
         return "—"
 
 
-def effect_phrase(facts: dict) -> str:
+def effect_phrase(facts: dict[str, Any]) -> str:
     """效果读数短语：`after 46.0% / base 20.0% / Δ+26.0pp`（无评测 ⇒ 不可评）。"""
     a, b, d = facts.get("after_acc"), facts.get("base_acc"), facts.get("delta_pp")
     if a is None or b is None:
@@ -173,7 +174,7 @@ def criteria_ids(fails, unks) -> tuple[list[str], list[str]]:
     return f_ids, u_ids
 
 
-def _build_clauses(facts: dict) -> list[tuple[str, str]]:
+def _build_clauses(facts: dict[str, Any]) -> list[tuple[str, str]]:
     """`facts` ⇒ `[(从句种类, 从句文本), …]`（**输出顺序**；缺键 = 这一项不写）。
 
     种类名只用于 :data:`CLAUSE_PRIORITY` 查优先级与点名，⛔ 不进文本。
@@ -234,7 +235,7 @@ def _build_clauses(facts: dict) -> list[tuple[str, str]]:
     return clauses
 
 
-def render_with_report(facts: dict) -> tuple[str, dict]:
+def render_with_report(facts: dict[str, Any]) -> tuple[str, dict]:
     """同 :func:`render`，但**并列返回丢弃报告**（调用方要能看见「丢了哪几句」）。
 
     `report` 字段：
@@ -271,7 +272,7 @@ def render_with_report(facts: dict) -> tuple[str, dict]:
     return text, report
 
 
-def render(facts: dict) -> str:
+def render(facts: dict[str, Any]) -> str:
     """按 :data:`CLAUSE_PRIORITY` 拼备注；超 :data:`NOTE_LIMIT` 时丢**优先级最低**的从句。
 
     签名与返回类型不变（既有调用方无需改动）；要看得见「丢了什么」请用
@@ -303,7 +304,7 @@ def split_clauses(note: str) -> list[str]:
     return [c.strip() for c in out if c.strip()]
 
 
-def parse_legacy(note: str) -> dict:
+def parse_legacy(note: str) -> dict[str, Any]:
     """把**已落盘**的老备注解析成 facts（只读文本，⛔ 不碰任何证据件/读数）。"""
     text = str(note or "")
     facts: dict = {}
@@ -405,7 +406,7 @@ def normalize_legacy(note: str) -> str:
     return render(parse_legacy(note))
 
 
-def parse_effect_column(text) -> dict:
+def parse_effect_column(text) -> dict[str, Any]:
     """从**效果列**（数据件 `effect`）取 after/base/Δ 的展示读数（⛔ 不重算，只读现成数字）。
 
     形态（实测逐字）：`after acc=46.0000%；base acc=20.0000%；Δ = +26.0000 pp`。

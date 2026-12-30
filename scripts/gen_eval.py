@@ -46,6 +46,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "e2e" / "matrix68_manifest.json"
@@ -89,7 +90,7 @@ def die(msg: str, code: int = 2) -> "NoReturn":                     # noqa: F821
     raise SystemExit(code)
 
 
-def load_manifest(path: Path) -> dict:
+def load_manifest(path: Path) -> dict[str, Any]:
     if not path.is_file():
         die(f"清单不存在：{path}（先跑 tests/e2e/generate_matrix68_manifest_source.py）")
     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -98,14 +99,14 @@ def load_manifest(path: Path) -> dict:
     return doc
 
 
-def tier_of(manifest: dict, tier: str) -> dict:
+def tier_of(manifest: dict[str, Any], tier: str) -> dict[str, Any]:
     hit = [t for t in manifest["tiers"] if t["tier_id"] == tier]
     if not hit:
         die(f"清单里没有档号 {tier!r}（本件只认 {MANIFEST.name} 的 M 档号）")
     return hit[0]
 
 
-def find_teacher_tier(manifest: dict) -> dict:
+def find_teacher_tier(manifest: dict[str, Any]) -> dict[str, Any]:
     """按 `TEACHER_FORM`（= 文档第 3 章 OPD 教师口径）从清单现算教师档，⛔ 不写死档号。
 
     命中数必须**恰好 1**：0 ⇒ 清单里没有这一档（教师还不存在）；>1 ⇒ 口径有歧义（先修清单/文档，
@@ -130,7 +131,7 @@ def find_teacher_tier(manifest: dict) -> dict:
 
 
 # ── ① 评测集口径：按清单该行的 subset_size 现算（替代 T 档号清单）──────────────────
-def compute_caliber(mt: dict) -> dict:
+def compute_caliber(mt: dict[str, Any]) -> dict[str, Any]:
     subset_size = int(mt["data"]["subset_size"])
     train_container = mt["data"]["train_path"]
     if subset_size == 100:
@@ -157,7 +158,7 @@ def compute_caliber(mt: dict) -> dict:
 
 
 # ── ② §10：max-num-seqs 按形态现算（替代 T 档号名单）──────────────────────────────
-def compute_max_num_seqs(mt: dict, blocks: int | None) -> dict:
+def compute_max_num_seqs(mt: dict[str, Any], blocks: int | None) -> dict[str, Any]:
     """返回 {needed, value, basis, text}。`needed` 恒由**形态**决定，⛔ 不看档号。"""
     safe = _mamba_safe_default()
     needed = "27B" in str(mt.get("model") or "") or "mamba" in json.dumps(mt).lower()
@@ -299,7 +300,7 @@ say "delta rc=$?"; say "=== {tier} EVAL DONE ==="; echo done > "$EV/EVAL-DONE"
 """
 
 
-def render_yaml(*, role: str, cal: dict, mp: str, ckpt: str, port: str, gpu: str,
+def render_yaml(*, role: str, cal: dict[str, Any], mp: str, ckpt: str, port: str, gpu: str,
                 judge_method: str, out_dir_rel: str | None = None) -> str:
     """`out_dir_rel` = 评测产物在容器 `/evalout` 下的相对目录（缺省按 role 命名）。
 
@@ -397,8 +398,8 @@ fi
 """
 
 
-def gen_teacher_eval(*, args, manifest: dict, mt: dict, cal: dict, offline: bool, remote,
-                     tree: str, ev: str, lower: str, hostmodels: str,
+def gen_teacher_eval(*, args, manifest: dict[str, Any], mt: dict[str, Any], cal: dict[str, Any],
+                     offline: bool, remote, tree: str, ev: str, lower: str, hostmodels: str,
                      hostmodels_mount: str, elam_host: str) -> int:
     """OPD **教师侧**评测的产出者（判据② 的 `eval.teacher_after_acc` 唯一来源）。
 

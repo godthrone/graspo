@@ -69,6 +69,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:                                     # 作为脚本直跑 / 被 import 都成立
@@ -522,7 +523,7 @@ def install(eval_dir: str | Path, *, apply: bool = False, force: bool = False,
                          f"已写入 {dst}（sha256={sha[:16]}…，0755）＋ {meta.name}")
 
 
-def _write_meta(meta: Path, doc: dict) -> None:
+def _write_meta(meta: Path, doc: dict[str, Any]) -> None:
     meta.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

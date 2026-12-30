@@ -32,6 +32,7 @@
 """
 import argparse, hashlib, html, json, re, sys
 from pathlib import Path
+from typing import Any
 
 import render_matrix  # 同目录；复用唯一渲染通道
 import build_official  # 同目录；★ 结论列契约与归因依据关键词**同源**（⛔ 不复制一份）
@@ -529,7 +530,7 @@ def generator_displayed_uniform_keys(rows) -> tuple:
     return keys, probes
 
 
-def uniform_invariant_failures(target_text: str, template_text: str, data) -> list:
+def uniform_invariant_failures(target_text: str, template_text: str, data) -> list[tuple[str, str]]:
     """④E / ㉑ 的**统一超参并集不变量**（唯一实现；verify 与自证阳性对照**同源引用**）。
 
     各条（每条都能失败，见本包 `evidence/positive-controls.txt`）：
@@ -670,7 +671,7 @@ _RE_LORA_GROUP = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*的\s*"
                             r"（\s*(\d+)\s*条\s*）")
 
 
-def lora_claim_failures(target_text: str, data) -> list:
+def lora_claim_failures(target_text: str, data) -> list[tuple[str, str]]:
     """★★ LoRA 说明里**自报的计数与枚举**必须与数据件现算一致（复核新增，唯一实现）。
 
     数据件真值（现取，⛔ 不写死任何数字）：
@@ -1072,7 +1073,7 @@ def cell_text(cell_html: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", cell_html)).strip()
 
 
-def criteria_data_algo_failures(crit_data: list) -> list[tuple[str, str]]:
+def criteria_data_algo_failures(crit_data: list[dict[str, Any]]) -> list[tuple[str, str]]:
     """④X-d 的**唯一实现**（`verify_matrix` 与 `run_self_proof` 同源引用，⛔ 不各写一份）。
 
     判什么（两条，任一不成立即红）：

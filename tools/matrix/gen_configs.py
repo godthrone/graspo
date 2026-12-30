@@ -19,6 +19,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 # ★★ LoRA 目标的**唯一真相源**来自生产代码（宪法 §1.4）：两个后端共用同一条真实
 #    HF 模块名正则。⛔ 本生成器**不得**再抄一份字面量、也不再按后端分流
@@ -563,7 +564,7 @@ def is_cpt(row):
     return str(row.get("train_method") or "").lower() == "cpt"
 
 
-def declared_switch_gaps(cfg_dir, declared_by_tier, tiers) -> list:
+def declared_switch_gaps(cfg_dir, declared_by_tier, tiers) -> list[tuple[str, str, str, Any]]:
     """★★ 机检：「**声明所依赖的开关 ⊆ 该档实际配置**」（第 4 批）。
     逐档取清单 `feasibility.recipe.<backend>.*` 的**非几何**开关，核其是否真的写进了该档 yaml。
     ★ 与 `--check-dir` 走**同一条通路**（同一 `iter_declared`／同一 yaml 目录）；⛔ 不另立第二家。
@@ -613,7 +614,7 @@ def iter_declared(declared, backend):
     return [(k, recipe[k]) for k in sorted(recipe) if k not in DECLARED_GEOMETRY_KEYS]
 
 
-def load_declared(path) -> dict:
+def load_declared(path) -> dict[str, Any]:
     """读清单 ⇒ ``{tier: feasibility.recipe}``。★ fail-closed：清单不在 ⇒ 直接拒绝生成。"""
     p = Path(path)
     if not p.is_file():
@@ -625,7 +626,7 @@ def load_declared(path) -> dict:
             for t in (doc.get("tiers") or [])}
 
 
-def premises_by_tier(doc) -> dict:
+def premises_by_tier(doc) -> dict[str, list[tuple[str, str, Any]]]:
     """★ 已声明的**可行性前提**：``{tier: [(backend, key, value), ...]}``。
 
     判据（**机算**、⛔ 不手写档号）：
@@ -653,7 +654,7 @@ def premises_by_tier(doc) -> dict:
     return out
 
 
-def load_premises(path) -> dict:
+def load_premises(path) -> dict[str, list[tuple[str, str, Any]]]:
     """读清单 ⇒ `premises_by_tier()`。★ fail-closed：清单不在 ⇒ 直接拒绝（⛔ 不静默跳过检查）。"""
     p = Path(path)
     if not p.is_file():

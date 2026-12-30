@@ -69,6 +69,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 # ★ §12.2（单类文件的文件名须编码类名功能部分）：异常类 `Refusal` 单独落在同目录
 #   `refusal.py`（文件名 = 类名 snake），此处接回本模块 —— 本文件的
@@ -256,7 +257,7 @@ def _schema_defaults() -> dict[tuple[str, str], object]:
     return defaults
 
 
-def _load_yaml(path: Path) -> dict:
+def _load_yaml(path: Path) -> dict[str, Any]:
     import yaml  # noqa: PLC0415
 
     try:
@@ -268,7 +269,7 @@ def _load_yaml(path: Path) -> dict:
     return doc
 
 
-def tier_check(tier: str, tier_doc: dict, *, manifest_rel: str) -> dict:
+def tier_check(tier: str, tier_doc: dict[str, Any], *, manifest_rel: str) -> dict[str, Any]:
     """该档的机核事实：配置是否覆写算法参数 + 组切片是否合法（现算，⛔ 不猜）。"""
     cfg_field = str(tier_doc.get("config") or "").strip()
     if not cfg_field:
@@ -340,9 +341,9 @@ def tier_check(tier: str, tier_doc: dict, *, manifest_rel: str) -> dict:
 
 
 # ── 组装签署件 ──────────────────────────────────────────────────────────────
-def build_doc(tier: str, tier_doc: dict, *, doc_items: list[str],
+def build_doc(tier: str, tier_doc: dict[str, Any], *, doc_items: list[str],
               ids: tuple[tuple[str, str], ...], evidence: dict[str, dict],
-              check: dict, manifest_rel: str, html_rel: str, caveats: list[str]) -> dict:
+              check: dict, manifest_rel: str, html_rel: str, caveats: list[str]) -> dict[str, Any]:
     invariants = []
     for (iid, name), ordinal, doc_text in zip(ids, range(1, len(ids) + 1), doc_items, strict=True):
         ent = evidence[iid]

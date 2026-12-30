@@ -86,6 +86,7 @@ import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 #: 本文件可能被 `python3 scripts/make_result_json.py` 跑（此时 scripts/ 已在 sys.path），
@@ -934,7 +935,7 @@ def eval_block(eval_dir: Path | None, tier_json: Path | None) -> tuple[dict | No
                         "判据② 不可判定，回填器会 fail-closed）")
 
 
-def _acc(report: dict) -> float | None:
+def _acc(report: dict[str, Any]) -> float | None:
     """取准确率比例。★ 兼容评测产物契约：`eval_report.json` 的聚合结论在 `summary{}` 下
     （`src/graspo/eval/schema.py::EvalSummary`），不是顶层；顶层形态留给 `gen_tier_json` 那类
     扁平产物。⛔ 缺这两种形态之一 ⇒ 返回 None（判据② 由回填器 fail-closed，⛔ 不估算）。"""
@@ -967,7 +968,7 @@ def timeout_artifact_evidence(*, run_dir: Path, exit_code: int | None,
                               elapsed_raw: float | None, steps_actual: int | None,
                               steps_planned: int | None, epochs_done: int | None,
                               epochs_planned: int | None, loadable: bool | None,
-                              nan_inf: bool | None) -> dict:
+                              nan_inf: bool | None) -> dict[str, Any]:
     """D1 的**事后取证**：判断 `exit_code∈{124,137}` 是"训练失败"还是"外层超时伪影"。
 
     ★ 为什么需要（M016 实证）：D1 的挂死让容器活到外层 `timeout` 上限才被杀 ⇒ 训练**已经**
@@ -1127,7 +1128,8 @@ OPERATOR_STOP_ATTESTATION = "operator-stop.json"
 OPERATOR_STOP_WALLCLOCK_TOLERANCE = 0.01
 
 
-def read_operator_stop_attestation(run_dir: Path, tier: str, exit_code: int | None) -> dict:
+def read_operator_stop_attestation(
+        run_dir: Path, tier: str, exit_code: int | None) -> dict[str, Any]:
     """读并校验"人工停容器"的事实留痕 ⇒ `{ok, detail, raw}`。
 
     留痕必须**可机器核对**（⛔ 不接受自由文本）：容器名须是 `graspo-<档号>-<id>` 形态、
@@ -1181,7 +1183,7 @@ def operator_stop_evidence(*, run_dir: Path, tier: str, exit_code: int | None,
                            elapsed_raw: float | None, steps_actual: int | None,
                            steps_planned: int | None, epochs_done: int | None,
                            epochs_planned: int | None, loadable: bool | None,
-                           ckpt_path: str | None, nan_inf: bool | None) -> dict:
+                           ckpt_path: str | None, nan_inf: bool | None) -> dict[str, Any]:
     """D1 的**第二种**事后取证：容器由运维按授权停止（而非被外层 timeout 杀掉）。
 
     ★ 与 :func:`timeout_artifact_evidence`（`--recover-timeout-artifact`）**并列、互不影响**：
@@ -1307,7 +1309,7 @@ def operator_stop_evidence(*, run_dir: Path, tier: str, exit_code: int | None,
     return ev
 
 
-def _operator_stop_note(ev: dict) -> str:
+def _operator_stop_note(ev: dict[str, Any]) -> str:
     """note 列的人读句（⛔ 不含内部路径；数值全部取自证据）。
 
     「原始退出码 X；主流程于 <时刻> 返回后容器挂起（D1，entry.sh 无界等待采样器），
@@ -1358,7 +1360,7 @@ CRASH_FRAME_RE = re.compile(r"^" + _RANK_PREFIX + r'\s*File "([^"]+)", line (\d+
 
 def crashed_tier_evidence(*, run_dir: Path, tier: str, exit_code: int | None,
                           steps_actual: int | None, ckpt_dirs: list[Path],
-                          readings: dict) -> dict:
+                          readings: dict[str, Any]) -> dict[str, Any]:
     """D9 的**事后取证**：这档是不是「起跑即崩、一步优化都没跑」⇒ 可以按崩溃如实入表。
 
     ★ 为什么需要（M011 实证，远端机实测 2026-10-25）：native 全参档在 `_load_model` 就崩
@@ -1593,7 +1595,7 @@ def crashed_tier_evidence(*, run_dir: Path, tier: str, exit_code: int | None,
     return ev
 
 
-def _crash_note(ev: dict, exit_code: int) -> str:
+def _crash_note(ev: dict[str, Any], exit_code: int) -> str:
     """note 列首句（**逐字**模板，D9 的验收句）。
 
     「训练崩溃，未产生有效训练：exit_code=<原值>，<报错首行原文>（stdout.log:<行号>）」
@@ -1632,7 +1634,7 @@ def steps_phrase(steps_actual, steps_why) -> str:
 
 
 # ── 组装 ─────────────────────────────────────────────────────────────────────
-def build_doc(*, tier: str, run_dir: Path, manifest: dict, data_rows: dict,
+def build_doc(*, tier: str, run_dir: Path, manifest: dict[str, Any], data_rows: dict[str, Any],
               eval_dir: Path | None, tier_json: Path | None, note_extra: str,
               ledger: Path | None = None,
               recover_timeout_artifact: bool = False,
@@ -2031,7 +2033,7 @@ def _teacher_note(algo: str, ev: dict | None) -> list[str]:
     return [txt]
 
 
-def _algo_signing(row_algo: str, detail: dict) -> dict:
+def _algo_signing(row_algo: str, detail: dict[str, Any]) -> dict[str, Any]:
     """判据③ 的**签署信息**（从 `checks_evidence.algo.detail` 现读，⛔ 不由布尔反推）。
 
     为什么必须看证据：备注列会进人读发布件。此前只要 `algo_checks_passed is True` 就印
@@ -2053,7 +2055,8 @@ def _algo_signing(row_algo: str, detail: dict) -> dict:
             "checked_at": at or None}
 
 
-def _checks_note(checks: dict, checks_ev: dict, row: dict) -> list[str]:
+def _checks_note(checks: dict[str, Any], checks_ev: dict[str, Any],
+                 row: dict[str, Any]) -> list[str]:
     """判据③④ 的**备注列**文字（中性措辞：⛔ 无内部路径/工位名/过程行话）。
 
     只写"结论 + 可核数 + 签署人/时间"，不写证据路径（路径在 `provenance.checks_evidence`

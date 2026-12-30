@@ -71,6 +71,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # ★ 2026-10-23（基准件唯一 + 按轮副本）：路径常量的**唯一真相源**是同目录 `paths.py`
 #   （§1.4：⛔ 不在本文件再写一份「基准件文件名 / 副本命名模板」字面量）。
@@ -163,7 +164,7 @@ def line_changes(old: str, new: str, limit: int = 40) -> list[list[int]]:
 # ── 变更项模型 ────────────────────────────────────────────────────────────────
 def make_change(root: Path, relpath: str, *, group: str, action: str,
                 old_bytes: bytes | None, new_bytes: bytes | None,
-                field_changes: list[dict], note: str = "") -> dict:
+                field_changes: list[dict[str, Any]], note: str = "") -> dict[str, Any]:
     """一条「文件级」变更：老/新字节 + 字段级明细 + 行号区间（老坐标）。"""
     path = root / relpath
     old_text = old_bytes.decode("utf-8", "replace") if old_bytes is not None else ""
@@ -190,7 +191,7 @@ def make_change(root: Path, relpath: str, *, group: str, action: str,
     }
 
 
-def public(change: dict) -> dict:
+def public(change: dict[str, Any]) -> dict[str, Any]:
     """去掉内部字节（计划件不塞 68 × 200 KB 的正文）。"""
     return {k: v for k, v in change.items() if not k.startswith("_")}
 
@@ -228,10 +229,10 @@ def load_source(path: Path, expect_sha: str) -> tuple[bytes, dict]:
 
 
 # ── 计划：逐件算出「目标内容」 ────────────────────────────────────────────────
-def build_plan(root: Path, src_bytes: bytes, src_sha: str) -> dict:
+def build_plan(root: Path, src_bytes: bytes, src_sha: str) -> dict[str, Any]:
     changes: list[dict] = []
 
-    def add(change: dict) -> None:
+    def add(change: dict[str, Any]) -> None:
         # 目标内容与现状逐字节相同 ⇒ 不是变更（幂等的机制就在这里）
         if change["_new_bytes"] is not None and change["_old_bytes"] == change["_new_bytes"]:
             return
@@ -269,7 +270,8 @@ def build_plan(root: Path, src_bytes: bytes, src_sha: str) -> dict:
     m_new = json.loads(m_old_bytes)
     fields: list[dict] = []
 
-    def set_field(container: dict, key: str, old_ok: tuple, new_val, locator: str, note: str = ""):
+    def set_field(container: dict[str, Any], key: str, old_ok: tuple, new_val,
+                  locator: str, note: str = ""):
         cur = container.get(key)
         if cur == new_val:
             return
@@ -564,7 +566,7 @@ def restore(root: Path, bdir: Path) -> list[dict]:
 
 
 # ── 自检四道 ─────────────────────────────────────────────────────────────────
-def run(cmd: list[str], cwd: Path, timeout: int = 900) -> dict:
+def run(cmd: list[str], cwd: Path, timeout: int = 900) -> dict[str, Any]:
     proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
                           timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     tail = [ln for ln in (proc.stdout + proc.stderr).strip().splitlines() if ln.strip()]
@@ -598,7 +600,7 @@ def self_check(root: Path, dated_html: Path) -> tuple[list[dict], dict]:
 
 
 # ── 计划表打印 ────────────────────────────────────────────────────────────────
-def print_plan(plan: dict, src: dict, root: Path) -> None:
+def print_plan(plan: dict[str, Any], src: dict[str, Any], root: Path) -> None:
     ch = plan["changes"]
     print(f"\n=== 语料切换计划（共 {len(ch)} 件）===")
     print(f"源：{src['path']}\n    sha256={src['sha256']}  {src['bytes']:,} B  {src['lines']} 行  "

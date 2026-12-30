@@ -58,6 +58,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 TOOL_DIR = Path(__file__).resolve().parent
 ROOT = TOOL_DIR.parents[1]
@@ -92,11 +93,11 @@ def lock_of(p: Path) -> tuple[str, int, str]:
     return sha256(p), st.st_size, format(st.st_mode & 0o777, "o")
 
 
-def read_json(p: Path) -> dict:
+def read_json(p: Path) -> dict[str, Any]:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def rows_of(doc: dict) -> dict[str, dict]:
+def rows_of(doc: dict[str, Any]) -> dict[str, dict]:
     return {r["tier"]: r for r in (doc.get("rows") or []) if isinstance(r, dict) and "tier" in r}
 
 
@@ -111,7 +112,7 @@ def pick(out: str, *keys: str) -> list[str]:
     return [ln.strip() for ln in out.splitlines() if any(k in ln for k in keys)]
 
 
-def print_row(tag: str, row: dict, note_limit: int = 260) -> None:
+def print_row(tag: str, row: dict[str, Any], note_limit: int = 260) -> None:
     print(f"── {tag} ──")
     for k in ROW_COLS:
         v = row.get(k)
@@ -238,7 +239,7 @@ def html_cell_changes(before: str, after: str, cols: list[str], vocab) -> tuple[
     return changed, bad
 
 
-def data_scope_violations(before: dict, after: dict, tier: str) -> list[str]:
+def data_scope_violations(before: dict[str, Any], after: dict[str, Any], tier: str) -> list[str]:
     """数据件层面：除 `rows[<档号>]` 的 7 个结果字段与 `meta.backfill` 外，其它一字不许动。"""
     bad: list[str] = []
 

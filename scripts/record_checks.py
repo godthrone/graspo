@@ -94,6 +94,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "e2e" / "matrix68_manifest.json"
@@ -246,7 +247,7 @@ MERGE_DIR_PREFIX = "merged-hf"
 ENGINE_VLLM_RE = re.compile(r"(?i)vllm")
 
 
-def _engine_of(report: dict) -> str:
+def _engine_of(report: dict[str, Any]) -> str:
     """取报告声明的推理引擎（`engine` 或 `model.engine`；无此字段 ⇒ 空串 = 缺证据）。"""
     model = report.get("model") if isinstance(report.get("model"), dict) else {}
     for v in (report.get("engine"), model.get("engine")):
@@ -255,7 +256,7 @@ def _engine_of(report: dict) -> str:
     return ""
 
 
-def _judge_lora_merged(model: dict, tuner_type: str) -> tuple[bool | None, str]:
+def _judge_lora_merged(model: dict[str, Any], tuner_type: str) -> tuple[bool | None, str]:
     """判据④「LoRA 档合并后」：返回 (结论, 依据串)。`None` = 缺证据（不写键 = fail-closed）。"""
     tuner = str(tuner_type or "").strip().lower()
     served_path = str(model.get("path") or "").strip()
@@ -281,7 +282,8 @@ def _judge_lora_merged(model: dict, tuner_type: str) -> tuple[bool | None, str]:
                   f"checkpoint_path={ckpt_path!r} 都看不出是合并产物 ⇒ 判据④ 缺证据")
 
 
-def _judge_served_by_vllm(report: dict, model: dict) -> tuple[bool | None, str, str]:
+def _judge_served_by_vllm(report: dict[str, Any],
+                          model: dict[str, Any]) -> tuple[bool | None, str, str]:
     """判据④「用 vLLM 启动」：返回 (结论, 依据串, served_name)。`None` = 缺证据。"""
     served = str(model.get("served_name") or "").strip()
     engine = _engine_of(report)
@@ -296,7 +298,8 @@ def _judge_served_by_vllm(report: dict, model: dict) -> tuple[bool | None, str, 
 
 
 # ── 判据④：能推理（自动，判据来自评测报告实测）──────────────────────────────────
-def judge_inference(report, expected: int, report_path: Path, tuner_type: str = "") -> dict:
+def judge_inference(report, expected: int, report_path: Path,
+                    tuner_type: str = "") -> dict[str, Any]:
     """返回 `{ok: bool|None, why: str, evidence: {...}}`。`ok=None` = 缺证据（不写键）。"""
     ev: dict = {"criterion": "④ 能推理", "source": str(report_path), "expected": expected}
     if not isinstance(report, dict):
@@ -381,7 +384,7 @@ def judge_inference(report, expected: int, report_path: Path, tuner_type: str = 
 
 
 # ── 判据②（OPD）：教师侧读数 `teacher_after_acc` ─────────────────────────────────
-def read_accuracy(report: dict) -> float | None:
+def read_accuracy(report: dict[str, Any]) -> float | None:
     """取聚合准确率**比例**（0–1）。★ 与 `scripts/make_result_json.py::_acc` 同一读法：
     `graspo-eval-report-1` 的聚合结论在 `summary{}` 下（`EvalSummary.accuracy`），
     顶层形态只留给 `gen_tier_json` 那类扁平产物。⛔ 缺形态 ⇒ None（不估算）。"""
@@ -424,7 +427,7 @@ def teacher_tier_of(manifest) -> tuple[str, str] | None:
 
 
 def judge_teacher(report, expected: int, subset_sha: str | None, report_path: Path,
-                  after_report=None, manifest=None) -> dict:
+                  after_report=None, manifest=None) -> dict[str, Any]:
     """OPD 教师侧读数：`teacher_after_acc`（教师在**训练数据集**上的完全正确率，比例）。
 
     口径（与学生侧同一份，缺一条 ⇒ 不写键 ⇒ 回填器 fail-closed）：
@@ -557,7 +560,7 @@ def _sig_candidates(tier: str, one_dir: Path) -> tuple[list[Path], list[Path]]:
     return others, []
 
 
-def find_graspo_sig(tier: str, dirs) -> dict:
+def find_graspo_sig(tier: str, dirs) -> dict[str, Any]:
     """按**目录优先级 + 目录内 ①②③** 找该档签署件；返回 `{path, found_dir, searched, ambiguous}`。
 
     目录优先级 = `dirs` 的顺序（① 显式/缺省 algo-checks 目录 → ② 缺省时的仓内默认目录）；
@@ -574,7 +577,8 @@ def find_graspo_sig(tier: str, dirs) -> dict:
     return {"path": None, "found_dir": None, "searched": searched, "ambiguous": []}
 
 
-def judge_graspo_algo(tier: str, algo_dir: Path, fallback_dir: Path | None = None) -> dict:
+def judge_graspo_algo(tier: str, algo_dir: Path,
+                      fallback_dir: Path | None = None) -> dict[str, Any]:
     """GRASPO：必须有一份显式签署的算法检查证据；缺件/不合契约 ⇒ ok=None（不写键）。
 
     找件（★ 仓内签署件必须能被直接找到，不再要求跑次侧手铺一份）：
@@ -682,7 +686,7 @@ def judge_graspo_algo(tier: str, algo_dir: Path, fallback_dir: Path | None = Non
             "evidence": ev}
 
 
-def _rule_ok(entry: dict, key: str, label: str) -> str:
+def _rule_ok(entry: dict[str, Any], key: str, label: str) -> str:
     """规则字段是否"可核"：非空 ∧ 带实现坐标 `file:line`。返回空串 = 通过，否则是错误描述。"""
     text = str(entry.get(key) or "").strip()
     if not text:
@@ -692,7 +696,7 @@ def _rule_ok(entry: dict, key: str, label: str) -> str:
     return ""
 
 
-def judge_public_algo(algo: str, sig_doc, sig_path: Path) -> dict:
+def judge_public_algo(algo: str, sig_doc, sig_path: Path) -> dict[str, Any]:
     """SFT / CPT / OPD：必须有**签署件**（损失/掩码规则的核对留痕）。缺件 ⇒ `ok=None`。
 
     判据③ 原文（定稿报告第 2 章）＝「按各自公开的标准实现逻辑判断；…**另按公开标准核对损失函数
@@ -775,7 +779,7 @@ def judge_public_algo(algo: str, sig_doc, sig_path: Path) -> dict:
 
 def judge_algo(algo: str, tier: str, algo_dir: Path,
                sig_doc=None, sig_path: Path | None = None,
-               fallback_dir: Path | None = None) -> dict:
+               fallback_dir: Path | None = None) -> dict[str, Any]:
     a = str(algo or "").strip().upper()
     if a in PUBLIC_ALGOS:
         return judge_public_algo(a, sig_doc, sig_path or PUBLIC_ALGOS_SIG)
@@ -787,7 +791,7 @@ def judge_algo(algo: str, tier: str, algo_dir: Path,
 
 
 # ── 写回 readings.json（唯一渠道）──────────────────────────────────────────────
-def write_back(run_dir: Path, results: dict) -> list[str]:
+def write_back(run_dir: Path, results: dict[str, Any]) -> list[str]:
     """把本次结论写进 `<run-dir>/readings.json`（先清旧键：⛔ 不留陈旧通过）。
 
     写两类键：

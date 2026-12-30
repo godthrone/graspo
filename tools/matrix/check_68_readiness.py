@@ -62,6 +62,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 #: 期望档数（68 档 = M001–M068）。
 EXPECTED_TIERS = tuple(f"M{i:03d}" for i in range(1, 69))
@@ -101,12 +102,12 @@ def _i(v):
         return None
 
 
-def load_yaml(path: Path) -> dict:
+def load_yaml(path: Path) -> dict[str, Any]:
     import yaml
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def manifest_m_entries(path: Path) -> dict:
+def manifest_m_entries(path: Path) -> dict[str, Any]:
     """读登记清单 ⇒ `{tier: entry}`（只取 M 档条目）。★ fail-closed：清单缺失即拒判。"""
     if not path.is_file():
         raise SystemExit(f"FATAL: 登记清单不存在：{path}（⛔ 不静默跳过 ③ 的 sha 核对）")
@@ -119,7 +120,7 @@ def manifest_m_entries(path: Path) -> dict:
     return out
 
 
-def runner_manifest_tiers(path: Path) -> dict:
+def runner_manifest_tiers(path: Path) -> dict[str, Any]:
     """读**跑次侧** runner 清单 ⇒ `{tier: entry}`（⑩ 只核派生数值是否滞后）。
 
     ★ fail-closed：清单缺失即拒判（⛔ 不静默跳过 ⑩ 的步数/子集口径核对）。

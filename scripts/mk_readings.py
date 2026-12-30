@@ -41,6 +41,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 #: 无 `exit_code` / `exit_code_outer` 时的既有哨兵（沿用编排层原口径，⛔ 不用 0 冒充成功）。
 EXIT_UNKNOWN = 99
@@ -109,7 +110,7 @@ def compose(run_dir: Path) -> tuple[dict | None, str]:
     return out, "已从 readings.raw.json + exit_code/elapsed_sec 合成"
 
 
-def dumps(doc: dict) -> bytes:
+def dumps(doc: dict[str, Any]) -> bytes:
     """落盘字节的**唯一**写法（幂等的前提：同一 doc ⇒ 同一串字节）。"""
     return json.dumps(doc, indent=1, ensure_ascii=False).encode("utf-8")
 

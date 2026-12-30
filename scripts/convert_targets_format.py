@@ -18,6 +18,7 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 
 def is_json_string_target(target: object) -> bool:
@@ -25,7 +26,7 @@ def is_json_string_target(target: object) -> bool:
     return isinstance(target, str) and target.strip().startswith("{")
 
 
-def convert_targets(targets: list) -> list:
+def convert_targets(targets: list[Any]) -> list[Any]:
     """Convert a list of JSON string targets to dict format.
 
     If targets are already dicts (correct format), return unchanged.

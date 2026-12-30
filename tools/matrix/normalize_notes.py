@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -45,7 +46,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import note_style  # noqa: E402  —— 备注口径的唯一真相源（⛔ 不在本脚本里另写一套规则）
 
 
-def _paths() -> dict:
+def _paths() -> dict[str, str]:
     """路径一律取自 `tools/matrix/paths.py`（唯一真相源，⛔ 不在这里拼日期）。"""
     out = subprocess.run([sys.executable, str(HERE / "paths.py"), "--sh"],
                          capture_output=True, text=True)
@@ -59,7 +60,7 @@ def _paths() -> dict:
     return env
 
 
-def _dump(doc: dict) -> str:
+def _dump(doc: dict[str, Any]) -> str:
     return json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
 
 

@@ -30,6 +30,7 @@
 """
 import argparse, html, json, re, sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths as _paths  # noqa: E402  —— 冻结判据的唯一真相源（sha/字节/权限/基准两件身份，§22）
@@ -210,7 +211,7 @@ CHAPTER3_ITEM_LABELS = tuple(i["label"] for i in CHAPTER3_CONDITION_ITEMS)
 CHAPTER3_FIELDS = frozenset(i["row_field"] for i in CHAPTER3_CONDITION_ITEMS if i.get("row_field"))
 
 
-def check_enum_counts(meta: dict, rows: "list[dict]") -> None:
+def check_enum_counts(meta: dict[str, Any], rows: "list[dict]") -> None:
     """第 4 章章首的「保留 N 档、剔除 M 档」——**一律由数据现算**（⛔ 模板里不写死数字）。
 
     取值：`meta.enumeration.counts.kept` 与 `meta.enumeration.counts.excluded.MEMORY_UNFIT`。

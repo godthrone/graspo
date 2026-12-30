@@ -274,7 +274,7 @@ def rollout_no_grad(config: Any) -> Iterator[dict]:
         )
 
 
-def reset_rollout_no_grad_ledger(ledger: dict) -> None:
+def reset_rollout_no_grad_ledger(ledger: dict[str, Any]) -> None:
     """把账本清零（供测试与多次 run 复用同一账本）。"""
     for key, value in (
         ("installed", False),

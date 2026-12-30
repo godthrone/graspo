@@ -1,5 +1,7 @@
 """ParsedCompletion：模型输出解析结果数据模型（reward 前置）。"""
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -16,7 +18,7 @@ class ParsedCompletion(BaseModel):
     parse_errors: list[str] = Field(default_factory=list)
     extra_text: str = ""
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """兼容旧调用方（等价于 ``model_dump()``）。"""
         return self.model_dump()
 

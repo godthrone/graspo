@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse, collections, hashlib, importlib.util, json, os, re, sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 FAIL = "失败（效果）"
 PASS = "通过（已验证可用）"
@@ -101,12 +102,12 @@ def resolve_host_label(args) -> None:
     args.host = from_env
 
 
-def load_report(path: str) -> dict:
+def load_report(path: str) -> dict[str, Any]:
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
 
 
-def summarise(report: dict) -> tuple[int, int, float]:
+def summarise(report: dict[str, Any]) -> tuple[int, int, float]:
     """兼容两种 summary 口径：`total` 或 `sample_count_total`（远端机实测为后者）。"""
     s = report["summary"]
     total = s.get("total", s.get("sample_count_total"))
@@ -135,7 +136,7 @@ PARALLEL_RE = re.compile(r"^TP=\d+ PP=\d+ DP=\d+")
 MODE_BY_TUNER = {"lora": "LoRA", "full": "全参"}
 
 
-def identity_from_config_text(text: str) -> dict:
+def identity_from_config_text(text: str) -> dict[str, Any]:
     """从该档 `config.yaml`（或 manifest）文本提取身份事实（★ 只读、⛔ 不手填）。"""
     import re as _re
     out: dict = {}
@@ -295,7 +296,7 @@ def build(args) -> collections.OrderedDict:
     return d
 
 
-def selfcheck(d: dict) -> None:
+def selfcheck(d: dict[str, Any]) -> None:
     """落盘前自检（四类，全部来自远端机实测教训）。"""
     # ⓪ 不可评分支（2026-10-14，T018 驱动）：与矩阵侧校验器同判据
     if d.get("after_acc") is None:

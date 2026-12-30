@@ -785,7 +785,7 @@ def merge_peft_checkpoint(
 NATIVE_RANK_MERGE_ALLOWED = {"dp_size": 1, "pp_size": 1}
 
 
-def assert_native_rank_mergeable(manifest: dict) -> list[str]:
+def assert_native_rank_mergeable(manifest: dict[str, Any]) -> list[str]:
     """★ §防呆：`dp_size>1` 或 `pp_size>1` ⇒ fail-closed，绝不用分歧权重合出"看起来正常"的模型。
 
     静默合出错误模型比"暂不可评"更糟 —— 它会污染矩阵里的效果结论。
