@@ -1577,9 +1577,9 @@ def _unwrap_optional_model(annotation: Any) -> Any:
     看不到真正的原因（宪法 §13.1：异常必须转成可读信息）。
     """
     for candidate in getattr(annotation, "__args__", ()) or ():
-        if isinstance(candidate, type) and hasattr(candidate, "model_fields"):
+        if isinstance(candidate, type) and issubclass(candidate, BaseModel):
             return candidate
-    if isinstance(annotation, type) and hasattr(annotation, "model_fields"):
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         return annotation
 
     class _Unknown(BaseModel):
