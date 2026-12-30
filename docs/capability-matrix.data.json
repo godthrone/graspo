@@ -9,7 +9,7 @@
     "code_version": {
       "repo": "graspo",
       "branch": "feature/refactor-three-layer-architecture",
-      "commit": "53b0c24",
+      "commit": "106e4d93",
       "note": "commit = 本件的生成基线（生成时的 HEAD），与枚举脚本版本无关；枚举脚本身份以 meta.enumeration.script_sha256 + meta.enumeration.script_commit 为准。"
     },
     "authority": {
@@ -485,7 +485,7 @@
       "script": "tools/matrix/enumerate_matrix.py",
       "script_sha256": "9bce15098221cff0d3a649f3655eefeb8f1675dcc30d448e1b2423479c413fe5",
       "audit_ref": "逐档审计明细见枚举脚本 --audit-out 输出（随工作区，不入库）",
-      "script_commit": "c2af1fd6",
+      "script_commit": "106e4d93",
       "note": "script_sha256 = 实际跑枚举的 tools/matrix/enumerate_matrix.py 的 sha256；它与 script_commit 内的同名文件逐字节一致。该提交与 meta.code_version.commit（本件生成基线）不是同一个提交——枚举早于本件基线，两个提交不同属正常，不得据此推断脚本被改过。"
     }
   },
