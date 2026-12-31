@@ -16,9 +16,11 @@
 import json
 import logging
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from graspo.ripple.annotation.advantages import field_score
 from graspo.ripple.parsing.qwen_tool_parser import (
@@ -112,18 +114,39 @@ def classify_completion_error(text: str, tools: list[dict[str, Any]] | None) -> 
 _ERROR_TYPES = ("ok", "no_tool_call", "malformed_xml", "missing_param", "multi_call", "other_parse")
 
 
+class ErrorTypeCounts(BaseModel):
+    """一个 epoch 内 completion 格式错误类型的计数（六类互斥，缺省 0）。
+
+    落盘用 ``model_dump(exclude_defaults=True)``：只有**观测到**的类型才出现在
+    ``analysis_attribution.json`` 里（保持稀疏文件字节）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    ok: int = 0
+    no_tool_call: int = 0
+    malformed_xml: int = 0
+    missing_param: int = 0
+    multi_call: int = 0
+    other_parse: int = 0
+
+
 def _classify_errors_by_epoch(
     records: list[dict[str, Any]],
-) -> dict[str, dict[str, int]]:
+) -> dict[str, ErrorTypeCounts]:
     """按 epoch 聚合 completion 格式错误类型计数。"""
-    by_epoch: defaultdict[Any, defaultdict[str, int]] = defaultdict(lambda: defaultdict(int))
+    counters: defaultdict[Any, Counter[str]] = defaultdict(Counter)
     for rec in records:
         tools = rec.get("tools")
         epoch = rec.get("epoch")
         for comp in rec.get("completions") or []:
             text = (comp.get("completion") if isinstance(comp, dict) else str(comp)) or ""
-            by_epoch[epoch][classify_completion_error(text, tools)] += 1
-    return {str(epoch): dict(counts) for epoch, counts in sorted(by_epoch.items())}
+            counters[epoch][classify_completion_error(text, tools)] += 1
+    # `model_validate` 而非 `**counts`：未知错误类型 ⇒ 就地 fail-closed 报错
+    return {
+        str(epoch): ErrorTypeCounts.model_validate(dict(counts))
+        for epoch, counts in sorted(counters.items())
+    }
 
 
 def _has_comparable_target(record: dict[str, Any]) -> bool:
@@ -174,6 +197,30 @@ def _group_match(record: dict[str, Any]) -> tuple[int, int]:
     return fn_ok, param_ok
 
 
+class StepMatchCounts(BaseModel):
+    """一个 step 的工具名/参数匹配计数桶（**累加器 ⇒ 必须 mutable**）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    n: int = 0
+    fn_ok: int = 0
+    param_ok: int = 0
+    any_fn: int = 0
+    any_param: int = 0
+
+
+class DecisionMatchCounts(BaseModel):
+    """一个 decision 的匹配计数交叉桶（**累加器 ⇒ 必须 mutable**）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    n: int = 0
+    any_fn: int = 0
+    any_param: int = 0
+    all_fn: int = 0
+    all_param: int = 0
+
+
 def analyze_attribution(run_dir: Path) -> dict[str, Any]:
     """对一次运行目录做 rollout 归因（只读不写）。"""
     readable_path = latest_log_dir(run_dir) / "rollouts.readable.jsonl"
@@ -201,12 +248,8 @@ def analyze_attribution(run_dir: Path) -> dict[str, Any]:
             terminal[key] = rec
 
     nc_causes: defaultdict[str, int] = defaultdict(int)  # not_correct 原因
-    by_step: defaultdict[Any, dict[str, int]] = defaultdict(
-        lambda: {"n": 0, "fn_ok": 0, "param_ok": 0, "any_fn": 0, "any_param": 0}
-    )
-    cross: defaultdict[str, dict[str, int]] = defaultdict(
-        lambda: {"n": 0, "any_fn": 0, "any_param": 0, "all_fn": 0, "all_param": 0}
-    )
+    by_step: defaultdict[Any, StepMatchCounts] = defaultdict(StepMatchCounts)
+    cross: defaultdict[str, DecisionMatchCounts] = defaultdict(DecisionMatchCounts)
 
     for key, rec in sorted(terminal.items()):
         decision = rec.get("decision")
@@ -216,24 +259,24 @@ def analyze_attribution(run_dir: Path) -> dict[str, Any]:
         step = rec.get("step")
         if step is not None and decision not in ("retry", "perfect_skip"):
             st = by_step[step]
-            st["n"] += 1
-            st["fn_ok"] += fn_ok
-            st["param_ok"] += param_ok
+            st.n += 1
+            st.fn_ok += fn_ok
+            st.param_ok += param_ok
             if fn_ok > 0:
-                st["any_fn"] += 1
+                st.any_fn += 1
             if param_ok > 0:
-                st["any_param"] += 1
+                st.any_param += 1
         if decision:
             cx = cross[decision]
-            cx["n"] += 1
+            cx.n += 1
             if fn_ok > 0:
-                cx["any_fn"] += 1
+                cx.any_fn += 1
             if param_ok > 0:
-                cx["any_param"] += 1
+                cx.any_param += 1
             if fn_ok == 8:
-                cx["all_fn"] += 1
+                cx.all_fn += 1
             if param_ok == 8:
-                cx["all_param"] += 1
+                cx.all_param += 1
         if decision == "trainable_not_correct":
             if fn_ok == 0:
                 nc_causes["tool_mismatch"] += 1
@@ -248,22 +291,22 @@ def analyze_attribution(run_dir: Path) -> dict[str, Any]:
         step_rows.append(
             {
                 "step": step,
-                "groups": st["n"],
-                "fn_mean": round(st["fn_ok"] / st["n"], 3),
-                "param_mean": round(st["param_ok"] / st["n"], 3),
-                "any_fn_ratio": round(st["any_fn"] / st["n"], 3),
-                "any_param_ratio": round(st["any_param"] / st["n"], 3),
+                "groups": st.n,
+                "fn_mean": round(st.fn_ok / st.n, 3),
+                "param_mean": round(st.param_ok / st.n, 3),
+                "any_fn_ratio": round(st.any_fn / st.n, 3),
+                "any_param_ratio": round(st.any_param / st.n, 3),
             }
         )
     cross_rows = {}
     for decision in sorted(cross):
         cx = cross[decision]
         cross_rows[decision] = {
-            "groups": cx["n"],
-            "any_fn_ratio": round(cx["any_fn"] / cx["n"], 3) if cx["n"] else None,
-            "any_param_ratio": round(cx["any_param"] / cx["n"], 3) if cx["n"] else None,
-            "all_fn_ratio": round(cx["all_fn"] / cx["n"], 3) if cx["n"] else None,
-            "all_param_ratio": round(cx["all_param"] / cx["n"], 3) if cx["n"] else None,
+            "groups": cx.n,
+            "any_fn_ratio": round(cx.any_fn / cx.n, 3) if cx.n else None,
+            "any_param_ratio": round(cx.any_param / cx.n, 3) if cx.n else None,
+            "all_fn_ratio": round(cx.all_fn / cx.n, 3) if cx.n else None,
+            "all_param_ratio": round(cx.all_param / cx.n, 3) if cx.n else None,
         }
 
     total_nc = sum(nc_causes.values())
@@ -275,7 +318,12 @@ def analyze_attribution(run_dir: Path) -> dict[str, Any]:
         "not_correct_causes": dict(nc_causes),
         "step_trend": step_rows,
         "decision_cross": cross_rows,
-        "error_types_by_epoch": _classify_errors_by_epoch(records),
+        # 落盘是 JSON（`analysis_attribution.json`）：模型在这条边界上转回 plain dict，
+        # `exclude_defaults=True` 保住"只出现观测到的类型"的稀疏字节。
+        "error_types_by_epoch": {
+            epoch: counts.model_dump(exclude_defaults=True)
+            for epoch, counts in _classify_errors_by_epoch(records).items()
+        },
     }
 
 
@@ -531,6 +579,36 @@ def classify_completion(record: dict[str, Any], text: str) -> str:
     return "param_value_mismatch"
 
 
+class ErrorSampleCell(BaseModel):
+    """一个 ``(粒度桶, 错误分类)`` 单元的计数与去重样本引用（**累加器 ⇒ mutable**）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    count: int = 0
+    samples: list[Any] = Field(default_factory=list)
+
+
+class ErrorBucket(BaseModel):
+    """一个粒度桶（某个 step 或某个 epoch）内的错误分类单元表（**累加器 ⇒ mutable**）。
+
+    分类键 ⇒ :class:`ErrorSampleCell`；只出现观测到的分类（落盘行仍按
+    ``ERROR_CATEGORIES`` 顺序取）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    by_category: dict[str, ErrorSampleCell]
+
+
+def _error_cell(bucket: ErrorBucket, category: str) -> ErrorSampleCell:
+    """取出该分类的计数单元，首次见到则新建（等价于原 ``defaultdict`` 的建键语义）。"""
+    cell = bucket.by_category.get(category)
+    if cell is None:
+        cell = ErrorSampleCell()
+        bucket.by_category[category] = cell
+    return cell
+
+
 def _aggregate_errors(
     records: list[dict[str, Any]],
 ) -> dict[str, list[dict[str, Any]]]:
@@ -547,36 +625,32 @@ def _aggregate_errors(
         if cur is None or rec.get("attempt_number", 0) >= cur.get("attempt_number", 0):
             terminal[key] = rec
 
-    by_step: defaultdict[str, defaultdict[str, dict[str, Any]]] = defaultdict(
-        lambda: defaultdict(lambda: {"count": 0, "samples": []})
-    )
-    by_epoch: defaultdict[str, defaultdict[str, dict[str, Any]]] = defaultdict(
-        lambda: defaultdict(lambda: {"count": 0, "samples": []})
-    )
+    by_step: defaultdict[str, ErrorBucket] = defaultdict(lambda: ErrorBucket(by_category={}))
+    by_epoch: defaultdict[str, ErrorBucket] = defaultdict(lambda: ErrorBucket(by_category={}))
     for key, rec in terminal.items():
         step, epoch = rec.get("step"), rec.get("epoch")
         for comp in rec.get("completions") or []:
             text = (comp.get("completion") if isinstance(comp, dict) else str(comp)) or ""
             category = classify_completion(rec, text)
             if step is not None:
-                cell = by_step[str(step)][category]
-                cell["count"] += 1
-                if rec.get("sample_index") not in cell["samples"]:
-                    cell["samples"].append(rec.get("sample_index"))
+                cell = _error_cell(by_step[str(step)], category)
+                cell.count += 1
+                if rec.get("sample_index") not in cell.samples:
+                    cell.samples.append(rec.get("sample_index"))
             if epoch is not None:
-                cell = by_epoch[str(epoch)][category]
-                cell["count"] += 1
-                if rec.get("sample_index") not in cell["samples"]:
-                    cell["samples"].append(rec.get("sample_index"))
+                cell = _error_cell(by_epoch[str(epoch)], category)
+                cell.count += 1
+                if rec.get("sample_index") not in cell.samples:
+                    cell.samples.append(rec.get("sample_index"))
 
     def _to_rows(
-        agg: defaultdict[str, defaultdict[str, dict[str, Any]]],
+        agg: defaultdict[str, ErrorBucket],
         granularity: str,
     ) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for bucket in sorted(agg, key=int):
             for category in ERROR_CATEGORIES:
-                cell = agg[bucket].get(category)
+                cell = agg[bucket].by_category.get(category)
                 if cell is None:
                     continue
                 rows.append(
@@ -584,8 +658,8 @@ def _aggregate_errors(
                         "granularity": granularity,
                         "bucket": int(bucket),
                         "category": category,
-                        "count": cell["count"],
-                        "samples": cell["samples"],
+                        "count": cell.count,
+                        "samples": cell.samples,
                     }
                 )
         return rows
