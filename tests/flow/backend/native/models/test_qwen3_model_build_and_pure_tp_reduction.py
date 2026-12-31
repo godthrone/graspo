@@ -16,8 +16,6 @@
 光看形状分辨不出走的是哪一条 —— 计数才分得开。
 """
 
-from __future__ import annotations
-
 import zlib
 from types import SimpleNamespace
 
