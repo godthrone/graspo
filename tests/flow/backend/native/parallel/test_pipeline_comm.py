@@ -12,11 +12,16 @@
 6. **发送 buffer 的跨流使用登记（缺陷 B）**：通信流分支上的 ``dist.isend`` 之后
    必须对发送张量调 ``record_stream(comm_stream)``，否则发送 buffer 会被 caching
    allocator 提前复用、与在途 NCCL 读抢同一块显存（PP>1 第 2 步梯度 1e8）。
+7. **发送张量的保活（缺陷 B，第二包）**：``isend`` 之后、``wait()`` 之前，发送张量
+   必须被设施层**真实引用**（不依赖 allocator 语义）；``wait()`` 之后必须放掉，
+   不许拖到步末。释放点有两个：``comm.wait``/``comm.wait_all``，以及训练热路径
+   真正走的**模块级** ``wait_all``。
 """
 
 from __future__ import annotations
 
 import contextlib
+import weakref
 from datetime import timedelta
 from typing import Any
 
@@ -28,6 +33,7 @@ from graspo.flow.backend.native.parallel.pipeline_comm import (
     PipelineP2PTimeoutError,
     bounded_broadcast,
     pp_rendezvous_timeout,
+    wait_all,
 )
 
 
@@ -235,6 +241,69 @@ def test_send_records_comm_stream_use(fake_dist, cuda_send_path) -> None:
     assert recorded[0][1] is fwd_stream
     assert recorded[1][0] is send_calls[1]["tensor"]
     assert recorded[1][1] is bwd_stream
+
+
+# ── 发送张量的保活（缺陷 B，第二包）──────────────────────────────────────────
+
+
+def test_send_tensor_is_kept_alive_until_work_is_waited(fake_dist) -> None:
+    """**会先失败的回归测试**：在途期间发送张量必须被保活，``wait()`` 之后必须放掉。
+
+    为什么不能用 allocator 语义代替：``record_stream`` 生效与否取决于 allocator 的
+    实现与段策略（本环境开着 ``expandable_segments:True``，实测它单独挡不住第 2 步）。
+    用 ``weakref`` 判存活，是因为"还有人引用"正是这块 buffer 不被回收的充分条件。
+    """
+    send_calls, _ = fake_dist
+    comm = _comm(chunk_count=1)
+    sent = torch.randn(2, 3)
+    alive = weakref.ref(sent)
+
+    work = comm.fwd_send(sent, dst=1, tag=0)
+    # fake_dist 自己把张量记进了调用记录——那份引用先放掉，否则测不出设施层有没有保活。
+    send_calls.clear()
+    del sent
+    assert alive() is not None, "isend 之后、wait() 之前，发送张量必须被设施层引用着"
+
+    comm.wait(work)
+    assert alive() is None, "wait() 之后必须放掉（引用随 work 的在途记录一起丢）"
+
+
+def test_module_level_wait_all_releases_the_keepalive(fake_dist) -> None:
+    """训练热路径等发送用的是**模块级** ``wait_all``（``training.py`` 的
+    ``wait_all(send_works)``），不是 ``comm.wait`` ⇒ 保活必须在那里也能放开。
+    """
+    send_calls, _ = fake_dist
+    comm = _comm(chunk_count=1)
+    sent = torch.randn(2, 3)
+    alive = weakref.ref(sent)
+
+    work = comm.fwd_send(sent, dst=1, tag=0)
+    send_calls.clear()
+    del sent
+    assert alive() is not None
+
+    wait_all([work])
+    assert alive() is None
+
+
+def test_send_tensor_is_released_when_wait_times_out(fake_dist) -> None:
+    """超时抛错这条路径同样必须释放保活引用（否则 buffer 永久钉住）。"""
+    send_calls, _ = fake_dist
+    comm = _comm(chunk_count=1, wait_timeout_s=2)
+    sent = torch.randn(2, 3)
+    alive = weakref.ref(sent)
+
+    work = comm.fwd_send(sent, dst=1, tag=0)
+    send_calls.clear()
+    del sent
+
+    def timed_out(timeout: Any = None) -> Any:
+        raise RuntimeError(f"send timed out after {timeout}")
+
+    work._on_wait = timed_out
+    with pytest.raises(PipelineP2PTimeoutError, match="send"):
+        comm.wait(work, label="keepalive.send")
+    assert alive() is None
 
 
 # ── 有界等待（缺陷 P6 的 a1）────────────────────────────────────────────────

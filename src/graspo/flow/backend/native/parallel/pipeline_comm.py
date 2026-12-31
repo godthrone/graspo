@@ -257,6 +257,17 @@ class PipelineComm:
                 tensor.record_stream(comm_stream)
         else:
             work = dist.isend(tensor, dst=dst, group=group, tag=tag)
+        if work is not None:
+            # 除了 record_stream 之外**还要**自己握着这个张量，两条保护叠着用：
+            # record_stream 是"告诉 allocator 通信流也用过这块"，生效与否取决于
+            # allocator 的实现与段策略；这里挂上引用则是本类自己作主的显式保活，
+            # 不依赖任何 allocator 语义——只要 work 还在途，这块 buffer 就不可能被
+            # 回收。（33 上的臂⑤ vs 臂④ 已实测：本环境开着
+            # PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True，只有显式保活挡住了
+            # 第 2 步，record_stream 单独用挡不住。）引用在 work 被等完时丢弃——`_forget`
+            # 或模块级 `wait_all` 都会放（见 _SEND_TENSOR_KEEPALIVE）；调用方仍须 wait，
+            # 否则在途引用会一直累积。
+            _keep_send_tensor(work, tensor)
         self._remember(
             work,
             direction=f"{direction}_send",
@@ -378,7 +389,9 @@ class PipelineComm:
         }
 
     def _forget(self, work: Any) -> None:
+        """work 已不在途：连描述信息带发送张量的保活引用一起丢掉。"""
         self._inflight_info.pop(id(work), None)
+        _release_send_tensor(work)
 
     def _wait_work(self, work: Any, *, label: str = "") -> None:
         """等待一个底层 work（send 路径；recv 由 :class:`_RecvHandle` 负责）。"""
@@ -504,16 +517,43 @@ def _is_timeout(exc: BaseException, *, elapsed: float, timeout_s: float) -> bool
     return timeout_s > 0 and elapsed >= 0.9 * timeout_s
 
 
+#: **在途发送张量的保活表**：``id(work) → 该 work 正在读的发送张量``。
+#:
+#: 为什么是模块级、而不是 ``PipelineComm`` 的字段：释放点在**两个**地方——一个是
+#: ``PipelineComm._forget``（``comm.wait`` / ``comm.wait_all`` 走的路径），另一个是
+#: 模块级 :func:`wait_all`。本仓等发送 work 的四个热路径调用点都是后者
+#: （``training.py`` / ``training_sft.py`` 的 ``wait_all(send_works)``、
+#: ``logprobs.py`` / ``generation_pp.py`` 的 ``wait_all([send_work])``），它们按
+#: ``test_pp_bounded_wait_scope.py`` 的裁定 3 **禁止**用 ``comm.wait_all``。模块级
+#: 函数手里没有 comm 实例，所以"谁等完谁释放"要求这张表不挂在某个 comm 上。
+#: 键是 ``id(work)``：work 在被等完之前由调用方（或其 work 列表）引用着，不存在 id 复用。
+_SEND_TENSOR_KEEPALIVE: dict[int, torch.Tensor] = {}
+
+
+def _keep_send_tensor(work: Any, tensor: torch.Tensor) -> None:
+    """登记"这个 work 正在读这块发送 buffer"：没人等完它之前，这块显存不会被回收。"""
+    _SEND_TENSOR_KEEPALIVE[id(work)] = tensor
+
+
+def _release_send_tensor(work: Any) -> None:
+    """work 已被等完：放掉对发送张量的保活引用（幂等，无登记时是空操作）。"""
+    _SEND_TENSOR_KEEPALIVE.pop(id(work), None)
+
+
 def wait_all(works: list[Any]) -> None:
     """等待一组 work 全部完成。
 
     兼容旧调用（模块级、无 ``PipelineComm`` 上下文 ⇒ 无超时语义）。**新代码应优先
     走** :meth:`PipelineComm.wait_all`，才能拿到 ``native.pp_rollout_p2p_timeout_sec`` 的
     有界语义（§1.4：有界性是设施层的单一契约）。
+
+    等完即释放在途发送张量的保活引用（见 :data:`_SEND_TENSOR_KEEPALIVE`）——
+    训练热路径走的就是这里，保活只能在这里放开。
     """
     for work in works:
         if work is not None:
             work.wait()
+            _release_send_tensor(work)
 
 
 def bounded_broadcast(
