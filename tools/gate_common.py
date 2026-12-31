@@ -25,6 +25,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 # ── 退出码语义（§10.1 / CLI 契约）────────────────────────────────────────────
 EXIT_CLEAN = 0  # 扫描通过
@@ -46,7 +47,7 @@ class Finding:
     commit: str | None = None
     source_line: str = ""  # 命中所在行的完整原文（白名单上下文匹配用，不输出）
 
-    def as_dict(self) -> dict:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "rule": self.rule,
             "path": self.path,

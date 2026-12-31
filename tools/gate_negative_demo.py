@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 TOOLS = Path(__file__).resolve().parent
 PY = sys.executable
@@ -114,7 +115,7 @@ def make_repo(base: Path) -> Path:
     return repo
 
 
-def run_case(case: dict) -> dict:
+def run_case(case: dict[str, Any]) -> dict[str, Any]:
     base = Path(tempfile.mkdtemp(prefix="gate-demo-"))
     try:
         repo = make_repo(base)

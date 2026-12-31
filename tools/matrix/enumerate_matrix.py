@@ -1330,7 +1330,7 @@ def _v11_capability_selection(rows, budget: float) -> bool:
     return True
 
 
-def _v12_deleted_reason_codes(excluded: list, budget: float) -> bool:
+def _v12_deleted_reason_codes(excluded: list[dict[str, Any]], budget: float) -> bool:
     """两条新剔除判据必须真的落地（⛔ 不许"删了档却说不出为什么"）。
 
     · `NATIVE_NO_CHANNEL` 只许出现在 CPT / OPD 的**全参**档（形状本是 native 全参能吃的 `tp==1 ∧ dp==1`）；
