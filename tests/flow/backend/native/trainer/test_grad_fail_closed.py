@@ -517,10 +517,14 @@ class TestGradNormGatedDetailStep:
         assert "self.config.native.pp_numeric_probe_detail_grad_norm_threshold" in source
 
     def test_threshold_field_is_declared_with_the_documented_default(self) -> None:
-        """默认值 1000.0 住在 schema（单一真相源），并由 config 模板覆盖。"""
+        """**默认关闭（0.0）**住在 schema（单一真相源），并由 config 模板覆盖。
+
+        为什么默认必须是关：打开后每步多一次阻塞 D2H（判定要回读一个标量）⇒ 观测会
+        扰动被测对象，而缺陷 B 正是被同类"同步点掩体"掩盖了 4 个臂才被抓住。
+        """
         from graspo.core.schema import GraspoFlowConfig
 
-        assert GraspoFlowConfig().pp_numeric_probe_detail_grad_norm_threshold == 1000.0
+        assert GraspoFlowConfig().pp_numeric_probe_detail_grad_norm_threshold == 0.0
 
 
 # ── 7) 机制探针 #4：按层/按种类的直方图 + 首/末局部层命中（纯本地，无集合通信）──
