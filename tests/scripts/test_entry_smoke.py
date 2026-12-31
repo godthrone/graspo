@@ -404,6 +404,7 @@ EXCLUSIONS: dict[str, str] = {
     "tools/gate_common.py": "门禁库（无 __main__），由 6 个 gate 入口间接覆盖",
     "tools/matrix/refusal.py": "纯模块（无 __main__/无 CLI）：单类文件只定义 Refusal 异常（§12.2），被 sign_graspo_invariants 接回，不是启动脚本",
     "tools/matrix/plan_error.py": "纯模块（无 __main__/无 CLI）：单类文件只定义 PlanError 异常（§12.2），被 switch_corpus 接回，不是启动脚本",
+    "tools/matrix/schema.py": "纯模块（无 __main__/无 CLI）：矩阵数据结构契约（pydantic 模型，宪法 §9.1），被 enumerate_matrix 接回，不是启动脚本",
 }
 
 

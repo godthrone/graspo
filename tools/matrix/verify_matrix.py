@@ -1539,7 +1539,7 @@ def main():
                          "⇒ 有人偷偷增删档位或改了顺序"))
     # EXCEED_CARDS 发生在枚举之前（不进"枚举候选的剔除"合计，否则重复计数）
     _excl_like = {k for k, v in enumerate_matrix.REASON_CODES.items()
-                  if v.get("excludes") and k != "EXCEED_CARDS"}
+                  if v.excludes and k != "EXCEED_CARDS"}
     _sum_excl = sum(int(_cnt.get("excluded", {}).get(k, 0)) for k in _excl_like)
     if not (_cnt.get("raw_cube") == _cnt.get("exceed_cards", 0) + _cnt.get("enumerated", 0)
             and _cnt.get("enumerated") == _cnt.get("kept", 0) + _sum_excl):

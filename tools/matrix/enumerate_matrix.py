@@ -49,6 +49,9 @@ from typing import Any
 #   带空格的旧名 ⇒ 重跑本脚本会把数据件的 `human_view_path` 悄悄改回一个不存在的路径）。
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths as _PATHS  # noqa: E402
+from schema import ModelSpec, OpdExternalTeacher, ReasonCode  # noqa: E402
+# ↑ 数据结构契约在同目录 `schema.py`（宪法 §9.1：⛔ 裸 dict 套 dict）；本文件只放**取值**。
+
 
 # ════════════════════════════════════════════════════════════════════════════
 # §0 · 路径与常量
@@ -186,27 +189,27 @@ ALGO_BACKEND_NOTE: dict[tuple[str, str], str] = {
 #     - 每档按**两种情形分别估算**，取更优者作为该档的判定；恶劣情形写入备注与剔除清单。
 
 #: 模型参数量与激活常数（逐项标证据等级）。
-MODEL_SPEC: dict[str, dict[str, Any]] = {
-    "9B": {
-        "label": "Qwen3.5-9B",
-        "params": 9.0e9,
-        "params_level": "【推断】估算常量（`tests/e2e/generate_matrix.py:1332`）；docstring 另提 9.41B 但无出处 ⇒ 待实测",
-        "weights_gib_level": "【推断】由 9.0e9 × 2 B 推出（与 9B 实测峰值口径自洽，见激活项反推）",
-        "act_gib": 12.18,
-        "act_level": "【实测反推】79.24 − 67.06（显存不足 原文 `pp1-control-report.md:44-46,63`）",
-        "lora_trainable": 384_757_760,
-        "lora_trainable_level": "【实测】meta.lora_target_backends.native.signature_evidence（2026-10-12 探针）",
-    },
-    "27B": {
-        "label": "Qwen3.8-27B",
-        "params": 26.896e9,
-        "params_level": "【实测】上机 probe（`tests/e2e/matrix54_manifest.json:129`）",
-        "weights_gib_level": "【实测】50.10 GiB（`matrix54_manifest.json:128`；26.896e9×2/2³⁰ 逐位吻合）",
-        "act_gib": None,  # 由 §2 注释里的推导在模块加载时算出，见 `_derive_act_27b()`
-        "act_level": "【实测反推】78.64 − 50.10 − 12.85（适配器态估算）= 15.69",
-        "lora_trainable": None,  # 同上，等比例外推
-        "lora_trainable_level": "【推断】9B 实测值 × 参数量比（26.896/9.0）；27B 无实测 ⇒ 不确定性 ±30%",
-    },
+MODEL_SPEC: dict[str, ModelSpec] = {
+    "9B": ModelSpec(
+        label="Qwen3.5-9B",
+        params=9.0e9,
+        params_level="【推断】估算常量（`tests/e2e/generate_matrix.py:1332`）；docstring 另提 9.41B 但无出处 ⇒ 待实测",
+        weights_gib_level="【推断】由 9.0e9 × 2 B 推出（与 9B 实测峰值口径自洽，见激活项反推）",
+        act_gib=12.18,
+        act_level="【实测反推】79.24 − 67.06（显存不足 原文 `pp1-control-report.md:44-46,63`）",
+        lora_trainable=384_757_760,
+        lora_trainable_level="【实测】meta.lora_target_backends.native.signature_evidence（2026-10-12 探针）",
+    ),
+    "27B": ModelSpec(
+        label="Qwen3.8-27B",
+        params=26.896e9,
+        params_level="【实测】上机 probe（`tests/e2e/matrix54_manifest.json:129`）",
+        weights_gib_level="【实测】50.10 GiB（`matrix54_manifest.json:128`；26.896e9×2/2³⁰ 逐位吻合）",
+        act_gib=None,  # 由 §2 注释里的推导在模块加载时算出，见 `_derive_act_27b()`
+        act_level="【实测反推】78.64 − 50.10 − 12.85（适配器态估算）= 15.69",
+        lora_trainable=None,  # 同上，等比例外推
+        lora_trainable_level="【推断】9B 实测值 × 参数量比（26.896/9.0）；27B 无实测 ⇒ 不确定性 ±30%",
+    ),
 }
 
 #: 27B 族实测峰值（族级、零余量）：78.64 GiB / 卡容量 79.25 GiB ⇒ 余量 0.61 GiB
@@ -240,7 +243,7 @@ def _derive_act_27b() -> float:
     适配器态是本脚本的估算项 ⇒ 两者相减得到的激活项与适配器估算强耦合（不确定性约 ±30%），
     但**总占用恒锚在实测值上**：参数估算变大 ⇒ 激活项同步变小，反之亦然。
     """
-    weights = 2 * MODEL_SPEC["27B"]["params"] / GIB
+    weights = 2 * MODEL_SPEC["27B"].params / GIB
     lora_state = _lora_trainable("27B") * LORA_STATE_BYTES_PER_PARAM / GIB
     return PEAK_27B_FAMILY_GIB - weights - lora_state
 
@@ -248,19 +251,19 @@ def _derive_act_27b() -> float:
 def _lora_trainable(model: str) -> int:
     """LoRA 可训练参数量。9B = 实测值；27B = 按参数量等比例外推（【推断】）。"""
     spec = MODEL_SPEC[model]
-    if spec["lora_trainable"] is not None:
-        return int(spec["lora_trainable"])
-    ratio = MODEL_SPEC["27B"]["params"] / MODEL_SPEC["9B"]["params"]
-    return int(round(MODEL_SPEC["9B"]["lora_trainable"] * ratio))
+    if spec.lora_trainable is not None:
+        return int(spec.lora_trainable)
+    ratio = MODEL_SPEC["27B"].params / MODEL_SPEC["9B"].params
+    return int(round(int(MODEL_SPEC["9B"].lora_trainable) * ratio))
 
 
 def _act_gib(model: str) -> float:
     spec = MODEL_SPEC[model]
-    return float(spec["act_gib"]) if spec["act_gib"] is not None else _derive_act_27b()
+    return float(spec.act_gib) if spec.act_gib is not None else _derive_act_27b()
 
 
 def _weights_gib(model: str) -> float:
-    return 2 * MODEL_SPEC[model]["params"] / GIB
+    return 2 * MODEL_SPEC[model].params / GIB
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -552,9 +555,9 @@ def estimate_components(
     else:
         k = FULL_K_BYTES["native_offload" if recipe == "offload" else backend]
         share = _full_share(backend, tp, pp, dp)
-        comp["weights"] = 2.0 * MODEL_SPEC[model]["params"] / GIB / share
-        comp["grad"] = 2.0 * MODEL_SPEC[model]["params"] / GIB / share
-        comp["optimizer"] = (k - 4.0) * MODEL_SPEC[model]["params"] / GIB / share
+        comp["weights"] = 2.0 * MODEL_SPEC[model].params / GIB / share
+        comp["grad"] = 2.0 * MODEL_SPEC[model].params / GIB / share
+        comp["optimizer"] = (k - 4.0) * MODEL_SPEC[model].params / GIB / share
     if algo == "OPD" and teacher_variant == "gpu":
         comp["teacher"] = TEACHER_WEIGHT_GIB
     return comp
@@ -821,42 +824,42 @@ def select_backend(
 # ════════════════════════════════════════════════════════════════════════════
 
 #: 原因码（剔除清单里的枚举；`ALGO_BACKEND` **不是剔除**，见主笔裁定「缺实现 ≠ 不合理」）。
-REASON_CODES: dict[str, dict[str, Any]] = {
-    "EXCEED_CARDS": {
-        "desc": "tp*pp*dp > card_limit ⇒ 枚举阶段就不生成档位",
-        "excludes": True,
-    },
-    "MEMORY_UNFIT": {
-        "desc": "按显存模型估算，**所有**可选后端的最佳情形仍超预算 ⇒ 不合理",
-        "excludes": True,
-    },
-    "KNOWN_MEMORY_FAIL": {
-        "desc": "该档所有可选后端都有**实测** 显存不足/不可用证据 ⇒ 不合理（证据优先于算式）",
-        "excludes": True,
-    },
-    "ALGO_BACKEND": {
-        "desc": "某算法在某后端缺实现 —— ★ 定稿判据：**不算剔除**，保留为待测试并写清卡点",
-        "excludes": False,
-    },
-    "NATIVE_NO_CHANNEL": {
-        "desc": ("**该形状本该由 native 承担，而 native 后端没有这个训练方法的通道**"
-                 "（算法层未提供 CPT / OPD 在 native 后端的实现）⇒ 剔除"),
-        "excludes": True,
-    },
-    "MSSWIFT_NO_PARALLEL": {
-        "desc": ("**ms-swift 的张量 / 流水并行要走 Megatron 通道，该通道当前未接线**"
-                 "⇒ ms-swift 只能纯数据并行，需要 TP/PP 的形状一律剔除（此前按 tp*pp 打折估算属估算缺陷）"),
-        "excludes": True,
-    },
-    "MISSING_CHANNEL": {
-        "desc": ("**唯一能装下的后端缺该算法通道**（物理组合成立、拦住它的是我们自己的欠账）"
-                 "⇒ ★ 定稿判据 2026-10-21：**不算剔除**，保留为待测试，按补齐通道后的配方估算"),
-        "excludes": False,
-    },
-    "UNSUPPORTED_MODE": {
-        "desc": "某算法在**任何**后端都不支持该模式 ⇒ 该组合不生成",
-        "excludes": True,
-    },
+REASON_CODES: dict[str, ReasonCode] = {
+    "EXCEED_CARDS": ReasonCode(
+        desc="tp*pp*dp > card_limit ⇒ 枚举阶段就不生成档位",
+        excludes=True,
+    ),
+    "MEMORY_UNFIT": ReasonCode(
+        desc="按显存模型估算，**所有**可选后端的最佳情形仍超预算 ⇒ 不合理",
+        excludes=True,
+    ),
+    "KNOWN_MEMORY_FAIL": ReasonCode(
+        desc="该档所有可选后端都有**实测** 显存不足/不可用证据 ⇒ 不合理（证据优先于算式）",
+        excludes=True,
+    ),
+    "ALGO_BACKEND": ReasonCode(
+        desc="某算法在某后端缺实现 —— ★ 定稿判据：**不算剔除**，保留为待测试并写清卡点",
+        excludes=False,
+    ),
+    "NATIVE_NO_CHANNEL": ReasonCode(
+        desc=("**该形状本该由 native 承担，而 native 后端没有这个训练方法的通道**"
+              "（算法层未提供 CPT / OPD 在 native 后端的实现）⇒ 剔除"),
+        excludes=True,
+    ),
+    "MSSWIFT_NO_PARALLEL": ReasonCode(
+        desc=("**ms-swift 的张量 / 流水并行要走 Megatron 通道，该通道当前未接线**"
+              "⇒ ms-swift 只能纯数据并行，需要 TP/PP 的形状一律剔除（此前按 tp*pp 打折估算属估算缺陷）"),
+        excludes=True,
+    ),
+    "MISSING_CHANNEL": ReasonCode(
+        desc=("**唯一能装下的后端缺该算法通道**（物理组合成立、拦住它的是我们自己的欠账）"
+              "⇒ ★ 定稿判据 2026-10-21：**不算剔除**，保留为待测试，按补齐通道后的配方估算"),
+        excludes=False,
+    ),
+    "UNSUPPORTED_MODE": ReasonCode(
+        desc="某算法在**任何**后端都不支持该模式 ⇒ 该组合不生成",
+        excludes=True,
+    ),
 }
 
 #: 学习率策略：lr = f(算法, 模式)，**不按卡数缩放**。
@@ -956,27 +959,27 @@ TEACHER_MODEL_PATH = "/models/Qwen3.8-27B"
 #:   模型）；9B×OPD 五档（M036–M040）仍走本地冻结教师（`meta.distill_teacher` 那一份）。
 #:   ★ 本表是这 8 档「教师从哪来」的**唯一取值处**：本模块据此写 `switches` 与两个行字段，
 #:     `gen_configs.teacher_server_of` 读行字段决定 yaml 形态（⛔ 它不再另判一次模型）。
-OPD_EXTERNAL_TEACHER_BY_MODEL: dict[str, dict[str, Any]] = {
+OPD_EXTERNAL_TEACHER_BY_MODEL: dict[str, OpdExternalTeacher] = {
     # 端点 = 起服脚本 `tools/matrix/serve_teacher.sh` 的默认地址；topk = 外部服务只回 top-k
     # logprobs（上游强制非空、须为正整数）⇒ 由数据件行字段给出，⛔ 生成器不写死超参。
-    "27B": {"server": "http://127.0.0.1:18901", "gkd_logits_topk": 64},
+    "27B": OpdExternalTeacher(server="http://127.0.0.1:18901", gkd_logits_topk=64),
 }
 
 
-def opd_external_teacher_of(algo: str, model: str) -> dict[str, Any]:
-    """该档的 OPD 教师是否走外部服务。返回 `{}` = 走本地冻结教师（键不落进数据件）。"""
+def opd_external_teacher_of(algo: str, model: str) -> OpdExternalTeacher | None:
+    """该档的 OPD 教师是否走外部服务。返回 ``None`` = 走本地冻结教师（键不落进数据件）。"""
     if algo != "OPD":
-        return {}
-    return OPD_EXTERNAL_TEACHER_BY_MODEL.get(model, {})
+        return None
+    return OPD_EXTERNAL_TEACHER_BY_MODEL.get(model)
 
 
 def teacher_service_fields(algo: str, model: str) -> dict[str, Any]:
     """外部教师服务要落进数据件的两个行字段（⛔ 本地冻结教师档返回 `{}` ⇒ 键根本不出现）。"""
     ext = opd_external_teacher_of(algo, model)
-    if not ext:
+    if ext is None:
         return {}
-    return {"distill_teacher_server": ext["server"],
-            "distill_gkd_logits_topk": ext["gkd_logits_topk"]}
+    return {"distill_teacher_server": ext.server,
+            "distill_gkd_logits_topk": ext.gkd_logits_topk}
 
 
 def enumerate_shapes(card_limit: int) -> list[Shape]:
@@ -1067,7 +1070,7 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
         #   该开关是**后端级单一钩子**，SFT / RL 两条 trainer 共用同一 override。
         gaps.append("offload 是后端级单一钩子，SFT / RL 两条 trainer 共用")
     if algo == "OPD" and chosen["teacher_variant"] == "offload" \
-            and not opd_external_teacher_of(algo, model):
+            and opd_external_teacher_of(algo, model) is None:
         # ★ 外部教师服务档（27B×OPD）的教师不在本档加载 ⇒ ⛔ 不写这条前提（与 `switches` 的
         #   `offload_teacher=false` 相矛盾；`offload_teacher_model` 与外部服务互斥）。
         gaps.append("需 `offload_teacher_model=true`")
@@ -1120,7 +1123,7 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
         "gpus": "—",                      # 尚未排产：本轮只出设计矩阵，不跑批次
         "train_method": train_method,
         "tuner_type": tuner_type,
-        "model_path": MODEL_SPEC[model]["label"],
+        "model_path": MODEL_SPEC[model].label,
         "lr": LR_POLICY[(algo, mode)],
         "max_epochs": epochs,
         "save_steps": derived + 1,
@@ -1270,7 +1273,7 @@ def _switches_of(algo: str, mode: str, backend: str, chosen: dict[str, Any], pp:
     if algo == "OPD":
         # ★ 教师接入方式见 `OPD_EXTERNAL_TEACHER_BY_MODEL`：外部服务档的教师**不在本档加载**
         #   ⇒ `offload_teacher=false`（⛔ 与本地冻结教师档的 `offload_teacher=true` 不得混用）。
-        if opd_external_teacher_of(algo, model):
+        if opd_external_teacher_of(algo, model) is not None:
             toks += [f"teacher={Path(TEACHER_MODEL_PATH).name}@external-vllm",
                      "offload_teacher=false"]
         else:
@@ -1820,7 +1823,8 @@ def run_self_check(rows, budget: float, counts: dict[str, Any] | None = None,
                 continue
             # EXCEED_CARDS 发生在枚举之前 ⇒ 不进"枚举候选的剔除"合计（否则重复计数）
             excl_total = sum(v for k, v in counts["excluded"].items()
-                             if k != "EXCEED_CARDS" and REASON_CODES.get(k, {}).get("excludes"))
+                             if k != "EXCEED_CARDS" and k in REASON_CODES
+                             and REASON_CODES[k].excludes)
             kb = counts.get("kept_breakdown", {})
             mc_n = sum(1 for r in rows if r["backend_reason"].get("backend_implemented") is False)
             ok = (counts["raw_cube"] == counts["exceed_cards"] + counts["enumerated"]
@@ -2346,7 +2350,7 @@ def apply_meta_sync(meta: dict[str, Any], *, card_limit: int, budget: float,
             ),
         },
         "counts": counts,
-        "reason_codes": {k: {"desc": v["desc"], "excludes": v["excludes"]} for k, v in REASON_CODES.items()},
+        "reason_codes": {k: {"desc": v.desc, "excludes": v.excludes} for k, v in REASON_CODES.items()},
         "evidence_policy": ("证据优先级 = 实测（跑次记录里的 显存不足 / 峰值）> 算式；算式判「可行」而有实测不可行证据的档，"
                            "以实测为准并在备注写明冲突。实测证据表逐条登记在脚本 `MEASURED_EVIDENCE`（含出处），"
                            "不随发布件发布。"),
@@ -2473,7 +2477,7 @@ def build(
             detail = "；".join(f"{c['backend']}: {c.get('why') or ('装得下（%.2f GiB）' % c.get('peak_gib', 0.0))}"
                                for c in cands)
             if code in ("NATIVE_NO_CHANNEL", "MSSWIFT_NO_PARALLEL"):
-                detail += (f"；★ 剔除判据：{REASON_CODES[code]['desc']}")
+                detail += (f"；★ 剔除判据：{REASON_CODES[code].desc}")
             excluded.append({
                 "key": {"algo": algo, "model": model, "mode": mode,
                         "shape": {"tp": tp, "pp": pp, "dp": dp}, "total_cards": tp * pp * dp},
@@ -2500,7 +2504,7 @@ def build(
 
     counts["kept"] = len(rows)
     for code in REASON_CODES:
-        if REASON_CODES[code]["excludes"]:
+        if REASON_CODES[code].excludes:
             counts["excluded"].setdefault(code, 0)
     # 非剔除原因码：计的是"保留档位数"，⛔ 不与剔除混算
     counts["excluded"].setdefault("ALGO_BACKEND", 0)
@@ -2616,12 +2620,12 @@ def build(
             "FULL_K_BYTES": {"value": FULL_K_BYTES, "level": "【推断】generate_matrix.py:1347-1352（自述「都是假设」）"},
             "LORA_STATE_BYTES_PER_PARAM": {"value": LORA_STATE_BYTES_PER_PARAM, "level": "【推断】2+2+8"},
             "activation_gib": {
-                "9B": {"value": _act_gib("9B"), "level": MODEL_SPEC["9B"]["act_level"]},
-                "27B": {"value": round(_act_gib("27B"), 4), "level": MODEL_SPEC["27B"]["act_level"]},
+                "9B": {"value": _act_gib("9B"), "level": MODEL_SPEC["9B"].act_level},
+                "27B": {"value": round(_act_gib("27B"), 4), "level": MODEL_SPEC["27B"].act_level},
             },
             "lora_trainable": {
-                "9B": {"value": _lora_trainable("9B"), "level": MODEL_SPEC["9B"]["lora_trainable_level"]},
-                "27B": {"value": _lora_trainable("27B"), "level": MODEL_SPEC["27B"]["lora_trainable_level"]},
+                "9B": {"value": _lora_trainable("9B"), "level": MODEL_SPEC["9B"].lora_trainable_level},
+                "27B": {"value": _lora_trainable("27B"), "level": MODEL_SPEC["27B"].lora_trainable_level},
             },
             "teacher_weight_gib": {"value": TEACHER_WEIGHT_GIB, "level": "【实测】matrix54_manifest.json:128"},
         },
@@ -2646,7 +2650,7 @@ def summarize(doc: dict[str, Any], report: dict[str, Any]) -> str:
         if code == "EXCEED_CARDS":
             continue
         n = counts["excluded"].get(code, 0)
-        tag = "剔除" if REASON_CODES[code]["excludes"] else "不剔除（保留待测试并记卡点）"
+        tag = "剔除" if REASON_CODES[code].excludes else "不剔除（保留待测试并记卡点）"
         lines.append(f"  − {code:<22} : {n} 档（{tag}）")
     kb = counts.get("kept_breakdown", {})
     lines.append(f"  = 最终保留               : {counts['kept']} 档（全部 status=待测试；"
