@@ -246,7 +246,8 @@ GREEN (HEAD  修复后)   exit=3  stderr: 整份 checkpoint 的 LoRA 张量 dtyp
 分片缺失（列名）· 切片空洞 · 切片重叠 · 切片范围与张量形状不符 · 复制张量超 1 ulp ·
 `--require-bitwise` 下 1 ulp 也拒 · 未知 `shard_kind` · 元数据缺失 · 模块落在别的 PP stage ·
 层归属重叠/空洞 · manifest 缺失或非法 · 拓扑与文件集合不符 · 分片内 `tp/dp/pp/rank` 与文件名
-或 manifest 不符 · DP 副本不一致 · DP 副本元数据不一致 · 全参分片（显式拒绝并说明理由）。
+或 manifest 不符 · DP 副本不一致 · DP 副本元数据不一致 · 全参分片（在**本通道**显式拒绝并
+说明理由；`pp>1` 的全参拼装在**导出通道**，见 §2）。
 
 ## 6. 回归与红→绿
 
