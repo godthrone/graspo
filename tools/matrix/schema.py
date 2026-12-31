@@ -15,8 +15,6 @@
   ⛔ 本文件的模型：`extra="forbid"`（拒绝拼错的字段名）+ `frozen=True`（数据契约不可变）。
 """
 
-from __future__ import annotations
-
 from pydantic import BaseModel, ConfigDict
 
 
