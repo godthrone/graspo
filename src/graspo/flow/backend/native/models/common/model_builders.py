@@ -66,12 +66,16 @@ def build_native_qwen_model(
         # 函数内延迟导入：common 层不依赖具体家族（防家族反向依赖）
         from graspo.flow.backend.native.models.qwen3.model import Qwen3DenseModel
 
+        # ⛔ 不转发 use_sp：Qwen3 模型侧**从不切序列**（没有 scatter / all_gather），
+        # 整栈纯 TP（注意力与 MLP 归约恒为 `_all_reduce_tp`）。转发给一个不接收它的
+        # 构造器曾是硬伤：`TypeError: Qwen3DenseModel.__init__() got an unexpected
+        # keyword argument 'use_sp'` ⇒ qwen3 native 模型一律建不起来。
+        # 若将来给 qwen3 档位开 sequence_parallel，需要先补模型侧的 SP，不是改这一行。
         return Qwen3DenseModel(
             hf_config=hf_config,
             loader=loader,
             tp_rank=tp_rank,
             tp_size=tp_size,
-            use_sp=use_sp,
             placement=placement,
             lora_r=lora_r,
             lora_alpha=lora_alpha,
