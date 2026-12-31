@@ -29,6 +29,7 @@ from graspo.export.schema import (
     CheckpointClassification,
     CheckpointForm,
     ExportTarget,
+    LoraModuleSpec,
     NativeTopology,
     PlacementRecord,
     ShardPlan,
@@ -485,7 +486,7 @@ def _safetensors_keys(root: Path, safe_open: Any) -> set[str]:
 
 def _build_adapter_config(
     payloads: list[dict[str, Any]],
-    module_specs: dict[str, dict[str, int]],
+    module_specs: dict[str, LoraModuleSpec],
     base_model_path: str | None,
 ) -> dict[str, Any]:
     config = dict(payloads[0].get("config") or {})
@@ -493,24 +494,24 @@ def _build_adapter_config(
     first_spec = next(iter(module_specs.values()))
     target_modules = sorted({module.rsplit(".", 1)[-1] for module in module_specs})
     rank_pattern = {
-        module: int(spec["r"])
+        module: spec.r
         for module, spec in sorted(module_specs.items())
-        if int(spec["r"]) != int(first_spec["r"])
+        if spec.r != first_spec.r
     }
     alpha_pattern = {
-        module: int(spec["alpha"])
+        module: spec.alpha
         for module, spec in sorted(module_specs.items())
-        if int(spec["alpha"]) != int(first_spec["alpha"])
+        if spec.alpha != first_spec.alpha
     }
     adapter_config: dict[str, Any] = {
         "base_model_name_or_path": str(base_model_path or ""),
         "bias": lora_config.get("bias", "none"),
         "fan_in_fan_out": False,
         "inference_mode": True,
-        "lora_alpha": int(first_spec["alpha"]),
+        "lora_alpha": first_spec.alpha,
         "lora_dropout": float(lora_config.get("dropout", 0.0)),
         "peft_type": "LORA",
-        "r": int(first_spec["r"]),
+        "r": first_spec.r,
         "target_modules": target_modules,
         "task_type": lora_config.get("task_type", "CAUSAL_LM"),
     }
@@ -523,10 +524,10 @@ def _build_adapter_config(
 
 def _reconstruct_peft_export(
     payloads: list[dict[str, Any]],
-) -> tuple[dict[str, Any], dict[str, dict[str, int]], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, LoraModuleSpec], dict[str, Any]]:
     grouped = _records_with_tensors(payloads)
     output: dict[str, Any] = {}
-    module_specs: dict[str, dict[str, int]] = {}
+    module_specs: dict[str, LoraModuleSpec] = {}
     graspo_metadata: dict[str, Any] = {
         "format": "graspo-peft-adapter-metadata",
         "version": 1,
@@ -537,17 +538,19 @@ def _reconstruct_peft_export(
             lora_a, lora_b, slices = _reconstruct_combined_peft_pair(hf_module, items)
             output[f"base_model.model.{hf_module}.lora_A.weight"] = lora_a.contiguous()
             output[f"base_model.model.{hf_module}.lora_B.weight"] = lora_b.contiguous()
-            module_specs[hf_module] = {"r": int(lora_a.shape[0]), "alpha": int(lora_a.shape[0])}
+            module_specs[hf_module] = LoraModuleSpec(
+                r=int(lora_a.shape[0]), alpha=int(lora_a.shape[0])
+            )
             graspo_metadata["modules"][hf_module] = slices
             continue
         lora_a, lora_b = _reconstruct_peft_pair(hf_module, items)
         output[f"base_model.model.{hf_module}.lora_A.weight"] = lora_a.contiguous()
         output[f"base_model.model.{hf_module}.lora_B.weight"] = lora_b.contiguous()
         record = items[0][0]
-        module_specs[hf_module] = {
-            "r": int(record["r"]),
-            "alpha": int(record["alpha"]),
-        }
+        module_specs[hf_module] = LoraModuleSpec(
+            r=int(record["r"]),
+            alpha=int(record["alpha"]),
+        )
     return output, module_specs, graspo_metadata
 
 

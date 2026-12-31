@@ -78,6 +78,18 @@ class ShardRef(BaseModel):
     sha256: str
 
 
+class LoraModuleSpec(BaseModel):
+    """一个目标模块的 LoRA 规格：秩 ``r`` 与缩放分子 ``alpha``（仅内存，从不落盘）。
+
+    native 侧逐模块取，PEFT 侧汇成 ``r`` / ``lora_alpha`` 与两个 ``*_pattern``。
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    r: int
+    alpha: int
+
+
 class PlacementRecord(BaseModel):
     """PP 放置计划快照（``manifest.placement`` / payload ``placement`` 的映射）。"""
 
@@ -196,6 +208,7 @@ __all__ = [
     "Detector",
     "ExportResult",
     "ExportTarget",
+    "LoraModuleSpec",
     "NativeTopology",
     "PlacementRecord",
     "ReplicaCheck",
