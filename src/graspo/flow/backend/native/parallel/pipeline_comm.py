@@ -249,6 +249,12 @@ class PipelineComm:
             self._wait_for_stream(comm_stream, ev)
             with torch.cuda.stream(comm_stream):
                 work = dist.isend(tensor, dst=dst, group=group, tag=tag)
+                # 登记跨流使用：isend 的读发生在 comm_stream，而这块显存是计算流分配的
+                # （常是调用方现场 contiguous() 出来的临时张量），caching allocator 只认
+                # 分配流 ⇒ 调用方一丢引用它就立刻还给计算流复用，复用的写与在途 NCCL 读
+                # 抢同一块内存。2026-12-31 三臂对照已定死：单单"保留发送张量的引用"就能
+                # 掩盖本缺陷，而 PP>1 第 2 步梯度 1e8 / 末 stage loss 非有限正是它的后果。
+                tensor.record_stream(comm_stream)
         else:
             work = dist.isend(tensor, dst=dst, group=group, tag=tag)
         self._remember(
@@ -261,6 +267,17 @@ class PipelineComm:
         return work
 
     def _post_recv(self, tensor: torch.Tensor, src: int, *, tag: int, direction: str) -> Any:
+        """异步接收 → ``_RecvHandle``。
+
+        **为什么接收 buffer 不做 send 那样的 ``record_stream``**：通信流写它，但
+        1) 句柄自己持有这个 buffer（``_RecvHandle._tensor``），在途期间不可能被回收；
+        2) ``_RecvHandle.wait()`` 让**计算流等**通信流完成事件，此后再在计算流上复用
+        同一块显存，天然排在 recv 写之后。send 侧这两条在入队时都不成立：``_post_send``
+        不持有引用，而"计算流等通信流"的事件要等调用方 ``wait()`` 才挂上（引用可能早丢），
+        所以登记只能落在 :meth:`_post_send` 的通信流分支。
+        前提是接收 buffer 的分配流与调用 ``wait()`` 的当前流是同一条（本仓训练/生成
+        路径都是同一条计算流）；换流使用不在本契约范围内。
+        """
         self._validate_tag(direction, tag)
         group = self._fwd_group if direction == "fwd" else self._bwd_group
         comm_stream = self._fwd_stream if direction == "fwd" else self._bwd_stream

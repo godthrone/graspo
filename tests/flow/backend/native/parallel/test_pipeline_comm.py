@@ -9,10 +9,14 @@
    ``work.wait()`` 不带参）；配置后把 ``timedelta`` 透传下去，超时抛具名
    ``PipelineP2PTimeoutError``（含 direction/peer/shape）。**真进程组的端到端
    版本**在 ``tests/flow/backend/native/parallel/test_pp_rendezvous_e2e.py``（gloo/NCCL）。
+6. **发送 buffer 的跨流使用登记（缺陷 B）**：通信流分支上的 ``dist.isend`` 之后
+   必须对发送张量调 ``record_stream(comm_stream)``，否则发送 buffer 会被 caching
+   allocator 提前复用、与在途 NCCL 读抢同一块显存（PP>1 第 2 步梯度 1e8）。
 """
 
 from __future__ import annotations
 
+import contextlib
 from datetime import timedelta
 from typing import Any
 
@@ -50,6 +54,28 @@ class _FakeGroup:
         self.name = name
 
 
+class _FakeStream:
+    """模拟通信流：``_post_send`` 在通信流分支上只用它 ``wait_event``。"""
+
+    def __init__(self) -> None:
+        self.waited_events = 0
+
+    def wait_event(self, ev: Any) -> None:
+        assert isinstance(ev, _FakeEvent), "通信流只会等计算流记过的那个事件"
+        self.waited_events += 1
+
+
+class _FakeEvent:
+    """模拟 ``torch.cuda.Event``：本用例不校验事件本身，只要求它能被记上、被等待。"""
+
+    def record(self, stream: Any) -> None:
+        """无卡环境下"记事件"无事可做（本用例只关心发送张量的跨流登记）。"""
+
+
+#: ``ev.record(torch.cuda.current_stream())`` 拿到的"计算流"（仅作标识）。
+_COMPUTE_STREAM = "compute_stream"
+
+
 @pytest.fixture
 def fake_dist(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Patch dist.isend/irecv 为记录调用 + 返回 _FakeWork，返回 send/recv 调用列表。"""
@@ -69,6 +95,28 @@ def fake_dist(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], li
     monkeypatch.setattr(pc.dist, "isend", fake_isend)
     monkeypatch.setattr(pc.dist, "irecv", fake_irecv)
     return send_calls, recv_calls
+
+
+@pytest.fixture
+def cuda_send_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[tuple[Any, Any]], _FakeStream, _FakeStream]:
+    """让 ``_post_send`` 的**通信流分支**在无 GPU 的机器上跑得起来，并记录 ``record_stream``。
+
+    只替换 ``torch.cuda`` 的流/事件耗材（本机没有卡）；``dist.isend`` 仍由 ``fake_dist`` 提供。
+    返回 ``(recorded, fwd_stream, bwd_stream)``：被登记跨流使用的 ``(tensor, stream)`` 列表
+    与两条假通信流。
+    """
+    recorded: list[tuple[Any, Any]] = []
+    fwd_stream = _FakeStream()
+    bwd_stream = _FakeStream()
+    monkeypatch.setattr(torch.cuda, "Event", _FakeEvent)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda *args, **kwargs: _COMPUTE_STREAM)
+    monkeypatch.setattr(torch.cuda, "stream", lambda stream: contextlib.nullcontext())
+    monkeypatch.setattr(
+        torch.Tensor, "record_stream", lambda self, stream: recorded.append((self, stream))
+    )
+    return recorded, fwd_stream, bwd_stream
 
 
 def _comm(
@@ -157,6 +205,36 @@ def test_comm_supports_chunk_count_zero_no_validation(fake_dist) -> None:
     # chunk_count=0：跳过 tag 区间校验（兼容旧调用）
     comm.fwd_send(h, dst=1, tag=999)
     assert send_calls[0]["tag"] == 999
+
+
+# ── 发送 buffer 的跨流使用登记（缺陷 B）──────────────────────────────────────
+
+
+def test_send_records_comm_stream_use(fake_dist, cuda_send_path) -> None:
+    """**会先失败的回归测试**：通信流分支上必须把发送张量登记给 ``comm_stream``。
+
+    为什么这条断言就是缺陷 B 的护栏：send 的读在通信流、显存块归计算流管，
+    不登记 ⇒ allocator 提前复用 ⇒ 复用后的写与在途 NCCL 读抢同一块内存。
+    """
+    send_calls, _ = fake_dist
+    recorded, fwd_stream, bwd_stream = cuda_send_path
+    comm = _comm(chunk_count=3)
+    # 模拟 CUDA 设备的通信流（构造时拿不到卡，直接给两个假流）。
+    comm._fwd_stream = fwd_stream
+    comm._bwd_stream = bwd_stream
+
+    comm.fwd_send(torch.randn(1, 4, 8), dst=1, tag=0)
+    comm.bwd_send(torch.randn(1, 4, 8), dst=0, tag=3)
+
+    # 确实走的是通信流分支（通信流等了计算流的事件），否则下面的断言毫无意义。
+    assert fwd_stream.waited_events == 1
+    assert bwd_stream.waited_events == 1
+    # 两个方向的发送张量，各自登记在**该方向自己的**通信流上。
+    assert len(recorded) == 2
+    assert recorded[0][0] is send_calls[0]["tensor"]
+    assert recorded[0][1] is fwd_stream
+    assert recorded[1][0] is send_calls[1]["tensor"]
+    assert recorded[1][1] is bwd_stream
 
 
 # ── 有界等待（缺陷 P6 的 a1）────────────────────────────────────────────────
