@@ -149,7 +149,7 @@ DIAGNOSTIC_PHASES: frozenset[str] = frozenset(
 #:
 #: 本常量 = 上述声明的 native 支路在**可执行代码里的唯一落点**；后端→口径的**唯一映射**
 #: 见 :data:`PEAK_MEMORY_CALIBER_BY_BACKEND`（改口径 = 改那一处 + 同步
-#: `docs/capability-matrix.md` §7 峰值列脚注；两处之外不得再出现第三份口径定义）。
+#: 人读面的口径声明；两处之外不得再出现第三份口径定义）。
 #:
 #: 训练侧落点（allocator 值怎么来的）：
 #:   `src/graspo/flow/backend/native/parallel/tensor_utils.py:_cuda_memory_snapshot`
@@ -391,7 +391,7 @@ A4_MEASURED_BF16_FINAL_LOSS_DRIFT = 1.0302e-3
 #:
 #: ★ **n=5 不是统计意义上的容差上界**：分布无关的单侧 95% 覆盖 / 90% 置信区间需
 #: n = ln(0.10)/ln(0.95) ≈ 45 个样本；`A4_WORST_PAIR_SAFETY_FACTOR = 1.5` 是**工程安全余量**
-#: （人工判断常数），不是从分布推出的分位数。口径说明见 `docs/a4-tolerance-calibration.md`。
+#: （人工判断常数），不是从分布推出的分位数。
 
 #: 全库硬上界（锁一）：AD1 点名的最小真 bug 签名 / 2。任何档族容差都不得越过它。
 A4_TOLERANCE_HARD_UPPER_BOUND = 4.675e-2
