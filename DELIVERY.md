@@ -305,7 +305,8 @@ GREEN (HEAD  修复后)   exit=3  stderr: 整份 checkpoint 的 LoRA 张量 dtyp
    3. 本轮矩阵数据件（按轮副本 `-20261025`，已归档到 `.local/docs-archive-20261231/`）里已出结论的
       **46** 档 = **29 个 `backend="ms-swift"`（10 通过 / 19 不通过）
       + 17 个 `native`（6 通过 / 11 不通过）**。native 这 17 档里 11 档带评测读数
-      （`tp/pp/dp` 至少一维 >1 ⇒ 走过 native 分片导出通道），另 6 档没走到评测
+      （M005 M006 M007 M008 M009 M010 M045 M047 M048 M049 M050；
+      `tp/pp/dp` 至少一维 >1 ⇒ 走过 native 分片导出通道），另 6 档没走到评测
       （训练即崩 / 未产出 checkpoint）。
       ⇒ **两个 bug 的影响面 ⛔ 不能写成「0 档」**（原写"native 档至今无一带结论"已不成立）：
       缺陷①/② 出在**训练侧**，那 11 档的读数就是在"复制张量各 rank 不一致"的 checkpoint 上产出的。
