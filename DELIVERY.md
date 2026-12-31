@@ -302,10 +302,14 @@ GREEN (HEAD  修复后)   exit=3  stderr: 整份 checkpoint 的 LoRA 张量 dtyp
       `grep -rn "convert_native_rank_to_peft\|convert_native_checkpoint_to_peft\|NATIVE_RANK" \
         --include=*.py src/graspo/flow/backend/msswift/ | wc -l` ⇒ `0`。
       ms-swift 的产物由 ms-swift 自己写进 `output_dir/msswift`（标准 HF/PEFT），不经过分片通道。
-   3. `docs/capability-matrix-20261025.data.json` 里已出结论的 **21** 档 =
-      **20 个 `backend="ms-swift"` + 1 个 `native`（M011）**；M011 训练即崩
-      （`ValueError: lora.target_modules is required`，实跑 0 步、未产出 checkpoint）⇒ 没走到导出。
-      ⇒ **两个 bug 的影响面 = 0 档**（它们只作用于 native 分片通道，而 native 档至今无一带结论）。
+   3. 本轮矩阵数据件（按轮副本 `-20261025`，已归档到 `.local/docs-archive-20261231/`）里已出结论的
+      **46** 档 = **29 个 `backend="ms-swift"`（10 通过 / 19 不通过）
+      + 17 个 `native`（6 通过 / 11 不通过）**。native 这 17 档里 11 档带评测读数
+      （`tp/pp/dp` 至少一维 >1 ⇒ 走过 native 分片导出通道），另 6 档没走到评测
+      （训练即崩 / 未产出 checkpoint）。
+      ⇒ **两个 bug 的影响面 ⛔ 不能写成「0 档」**（原写"native 档至今无一带结论"已不成立）：
+      缺陷①/② 出在**训练侧**，那 11 档的读数就是在"复制张量各 rank 不一致"的 checkpoint 上产出的。
+      ⇒ 本轮**不补新结论、不改已入表读数**；是否重跑这些档交主席裁定。
 9. **`gate_content` 的 6 条阻断项已登记、本轮不处理**：5 条来自
    `history:docs/native-lora-targets-fix.md`（已撤出 `docs/` 但仍留在 git 历史里的 blob）、
    1 条来自既有 `docs/licensing-exceptions.md`；本次新增/修改的文件 **0 违规**。
