@@ -163,7 +163,7 @@ bash tools/matrix/new_round.sh --date 20261023
 | **⚠④** | 报告所述替换文字与在盘不符 | 按**在盘真值**订正报告（⛔ 不改数据/HTML 去迎合报告），见 `task-matrix-cleanup/report-r3fix.md` §2 与 `report-r4fix.md` §⚠④ | — |
 
 ★ **`evidence/` 的形态判据**（防"`evidence` 作普通英文词"误报）：必须**带斜杠的目录形态** ＋ 一位路径字符起头 ＋
-  **`.md` 文件后缀或省略号收尾**（`evidence/54-…`）。⇒ `evidence-based`、`docs/capability-matrix.md`、
+  **`.md` 文件后缀或省略号收尾**（`evidence/54-…`）。⇒ `evidence-based`、`docs/architecture.md`、
   `13-base-rerun-variance.md`（无 `evidence/` 前缀）**均不命中**（反面测试见 `evidence/80`）。
 ★ 两个新常量由**生成端定义、扫描端同源引用**：`build_official.EVIDENCE_PATH_PATTERN` / `EVIDENCE_PATH_PLACEHOLDER`。
 
@@ -198,7 +198,7 @@ bash tools/matrix/new_round.sh --date 20261023
 
 **统一口径改列表**：`render_matrix.UNIFORM_VIEW_KEYS`（白名单，渲染端与校验端**同源引用**）
 只渲染复现需要的几项；机读件 `uniform.items`（yaml 生成器输入）**一字不动**。
-`VENUE` 去 GPU / 卡数字样；`docs/capability-matrix.md` 指针同步。
+`VENUE` 去 GPU / 卡数字样。
 
 ### ★ 列瘦身轮（2026-10-21）：第 4 章渲染面 19 → 16 列
 
@@ -520,7 +520,7 @@ bash tools/matrix/new_round.sh --date 20261023
 ★ **其他任何位置 ⛔ 不得复制 sha 值** ⇒ ★ 一律写 **"见「冻结件」节"**；★ 若确需保留历史值 ⇒ ★ **必须显式标注"历史值、已被取代"**。
 ★ **记录自身 sha 不写入文件**（★ 避免自指；★ 由交付回执给出）。
 ★ 实证（2026-10-14）：★ 曾因"顶层冻结件写旧值、修订段写新值、并残留悬空指向" ⇒ 记录自相矛盾、误导校验 ⇒ 本次改为单一真相源 ＋ 逐条自检。
-★ **「冻结件」节由工具生成**：`.venv/bin/python tools/matrix/freeze_table.py [--inject <记录.md>]` ⇒ ★ **值一律来自实物**（`sha256sum` ＋ `wc -c`）⇒ ★ **⛔ 不得手工编辑**；★ 规则：★ **该节【存值】、其他节【只引用】**（写"见「冻结件」节"）；★ **记录自身 sha 不写入文件**。★ 可复现校验：重跑工具 ⇒ 输出须与记录内该节**逐字节一致** ✓
+★ **「冻结件」节已冻结**：生成它的 `tools/matrix/freeze_table.py` 于 2026-12-31 退役（它只喂 10-14 里程碑记录这一件一次性件，且它要算的第三件 `docs/capability-matrix-milestone-20261014-v2.html` 已从 `docs/` 删除）⇒ ★ **该节按在盘原文冻结、⛔ 不得手工编辑**；★ 规则不变：★ **该节【存值】、其他节【只引用】**（写"见「冻结件」节"）；★ **记录自身 sha 不写入文件** ✓
 
 ## ★ 身份字段必须由配置推导（2026-10-14 立，两次真实错位）
 
@@ -536,7 +536,6 @@ bash tools/matrix/new_round.sh --date 20261023
 - `gen_tier_json.py --identity-from-config <该档配置/manifest>` ⇒ **四项与配置不一致即 FAIL-CLOSED**
   （与 `TP×PP×DP == nproc` 组成"身份同源"检查）；两条回归用例见
   `tests/scripts/test_gen_tier_json_no_eval.py`。
-★ **入口登记**：★ `tools/matrix/freeze_table.py` 属**常设冒烟对象**（无参运行 ⇒ rc==0、输出含三件 sha 行）⇒ 已按 `HELP` 模式登记入 `tests/scripts/test_entry_smoke.py` 的 `POLICY`（★ 与"新增入口必须同批登记"纪律一致）✓
 ★ **入口登记**（2026-10-16）：★ `tests/e2e/regen_field_guard.py`（生成链「重生成不得丢在盘字段」的共享守卫库，被 `generate_matrix.py` / `generate_matrix_manifest_source.py` / `generate_matrix_manifest_fsdp.py` 三个生成器 import）⇒ 其**新增时仍是未跟踪文件**、`git ls-files` 发现不到，故 `a1e53b1` 提交后才由本闸门报出**漏登记**；本件**无 `__main__`/无 CLI**（不适合 `HELP` 冒烟）⇒ 按 `COMPILE` 模式登记入 `POLICY`，并保留"未具名登记即失败"的 fail-closed 断言（⛔ 未放宽）✓
 
 ---
