@@ -169,6 +169,19 @@ class Qwen35HybridTextModel(QwenFamilyBase):
             for name, param in self.named_parameters():
                 param.requires_grad = "lora_" in name
 
+    def sp_active(self, use_cache: bool) -> bool:
+        """本次调用是否走 SP（激活沿序列分片）。
+
+        ★ 判据是**按调用**而非按构造：``use_cache=True``（rollout / 自回归生成）
+        整栈退回纯 TP。原因是 KV cache 的每一步都在纯 TP 语义下读写——序列一旦
+        分片，注意力只能看到本 rank 那一片，跨片的因果依赖直接丢掉。
+        ``use_cache=False``（训练 / logprob）与构造期 ``self._use_sp`` 的语义不变。
+
+        PP 侧（``pipeline_forward.py`` 的 P2P 缓冲长度）必须问同一个方法，否则
+        stage 0 不切序列而下游按切片长度收，会立刻形状失配。
+        """
+        return self._use_sp and not use_cache
+
     def forward(
         self,
         input_ids: torch.Tensor,
@@ -229,7 +242,9 @@ class Qwen35HybridTextModel(QwenFamilyBase):
         # SP: embedding 输出完整序列 → scatter 分片给 decoder layers
         # 注意：embedding 在各 rank 上相同，用 scatter（非 reduce_scatter）分片
         _sp_orig_seq_len = hidden_states.shape[1]
-        if self._use_sp:
+        sp = self.sp_active(use_cache)
+        pad_to = _sp_orig_seq_len
+        if sp:
             sp_size = self.tp_size
             # Pad sequence to multiple of sp_size so all ranks get equal chunks
             pad_to = ((_sp_orig_seq_len + sp_size - 1) // sp_size) * sp_size
@@ -252,7 +267,7 @@ class Qwen35HybridTextModel(QwenFamilyBase):
                 device=input_ids.device,
             )
         # SP: pad attention_mask to match padded sequence length (before position_ids)
-        if self._use_sp and pad_to != _sp_orig_seq_len:
+        if sp and pad_to != _sp_orig_seq_len:
             pad_mask = torch.zeros(
                 attention_mask.shape[0],
                 pad_to - _sp_orig_seq_len,
@@ -272,9 +287,7 @@ class Qwen35HybridTextModel(QwenFamilyBase):
             attention_mask=attention_mask,
             multimodal_inputs=multimodal_inputs,
             past_key_values=past_key_values,
-            query_len=pad_to
-            if (self._use_sp and pad_to != _sp_orig_seq_len)
-            else int(input_ids.shape[1]),
+            query_len=pad_to,
         )
         present_key_values: list[Any] = []
         for idx, layer in enumerate(self.layers):
@@ -305,7 +318,7 @@ class Qwen35HybridTextModel(QwenFamilyBase):
         if self.norm is None:
             raise RuntimeError("This Qwen3.5 stage does not own final norm")
         # SP: decoder 输出 SP 分片 → all_gather 恢复完整序列供 norm/lm_head
-        if self._use_sp:
+        if sp:
             hidden_states = _all_gather_sp(hidden_states)
             _log_cuda_mem("after_final_allgather")
             # Truncate padding added before scatter
@@ -587,12 +600,13 @@ class Qwen35HybridTextModel(QwenFamilyBase):
           取行"**逐位相同**（norm/lm_head 逐位置独立）；索引在 SP all-gather 之后使用。
         """
         # ── 确定 SP 相关的原始/补齐序列长度（跨 stage 必须一致） ──
+        sp = self.sp_active(use_cache)
         if hidden_states is None:
             if input_ids is None or self.embed_tokens is None:
                 raise RuntimeError("Pipeline stage requires input_ids on the embedding stage")
             hidden_states = self.embed_inputs(input_ids, multimodal_inputs=multimodal_inputs)
             _sp_orig_seq_len = int(input_ids.shape[1])
-            if self._use_sp:
+            if sp:
                 sp_size = self.tp_size
                 pad_to = ((_sp_orig_seq_len + sp_size - 1) // sp_size) * sp_size
                 if pad_to != _sp_orig_seq_len:
@@ -615,7 +629,7 @@ class Qwen35HybridTextModel(QwenFamilyBase):
                 if position_input_ids is not None
                 else int(hidden_states.shape[1])
             )
-            if self._use_sp:
+            if sp:
                 pad_to = ((_sp_orig_seq_len + self.tp_size - 1) // self.tp_size) * self.tp_size
             else:
                 pad_to = _sp_orig_seq_len
@@ -623,7 +637,7 @@ class Qwen35HybridTextModel(QwenFamilyBase):
             query_len = pad_to
 
         # ── SP：补齐 attention_mask / position_input_ids（跨 stage 一致） ──
-        if self._use_sp and pad_to != _sp_orig_seq_len:
+        if sp and pad_to != _sp_orig_seq_len:
             pad_mask = torch.zeros(
                 attention_mask.shape[0],
                 pad_to - _sp_orig_seq_len,
@@ -676,7 +690,7 @@ class Qwen35HybridTextModel(QwenFamilyBase):
             if self.norm is None or self.lm_head is None:
                 raise RuntimeError("Pipeline final stage requires norm and lm_head")
             # SP：decoder 输出 SP 分片 → all_gather 恢复完整序列供 norm/lm_head
-            if self._use_sp:
+            if sp:
                 hidden_states = _all_gather_sp(hidden_states)
                 if hidden_states.shape[1] != _sp_orig_seq_len:
                     hidden_states = hidden_states[:, :_sp_orig_seq_len, :]
@@ -691,7 +705,7 @@ class Qwen35HybridTextModel(QwenFamilyBase):
         elif all_gather_output:
             # SP：仅 all_gather 恢复完整序列（不做 norm/lm_head），供调用方做 loss。
             # 仅最终 stage（pp_rank == pp_size - 1）使用，其 hidden 输入为 SP 分片。
-            if self._use_sp:
+            if sp:
                 hidden_states = _all_gather_sp(hidden_states)
                 if hidden_states.shape[1] != _sp_orig_seq_len:
                     hidden_states = hidden_states[:, :_sp_orig_seq_len, :]

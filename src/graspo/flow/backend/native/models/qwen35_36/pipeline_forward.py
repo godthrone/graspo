@@ -117,7 +117,8 @@ class _Qwen35PipelineForwardMethods:
             seq_len = int(hidden_states.shape[1])
         else:
             raise RuntimeError("PP forward requires input_ids or hidden_states")
-        if self.model._use_sp:
+        # 缓冲长度必须与 stage 0 的 scatter 同判据：rollout（use_cache=True）整栈纯 TP。
+        if self.model.sp_active(use_cache):
             sp_size = self.model.tp_size
             pad_to = ((seq_len + sp_size - 1) // sp_size) * sp_size
             recv_seq = pad_to // sp_size

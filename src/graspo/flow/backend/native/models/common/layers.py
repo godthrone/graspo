@@ -169,19 +169,28 @@ class TensorParallelQwen35DecoderLayer(nn.Module):
         past_key_value: Any | None = None,
         use_cache: bool = False,
     ) -> torch.Tensor | tuple[torch.Tensor, Any]:
-        """TP-only forward（无 SP）：现有路径，不变。"""
+        """TP-only forward（无 SP）：整栈纯 TP，激活不切序列。
+
+        ★ 归约模式**按本次调用**显式传给 mixer/MLP（``use_sp=False`` ⇒
+        ``_all_reduce_tp``）。rollout（``use_cache=True``）走这里，而构造期
+        ``self._use_sp`` 仍为 True；不下传这一位，mixer 会按 SP 再切一次已经
+        不切的序列（残差 ``(B,S,H)`` vs ``(B,S/tp,H)`` ⇒ 当场崩）。
+        """
         mixer_output = self.token_mixer(
             self.input_layernorm(hidden_states),
             position_ids=position_ids,
             attention_mask=attention_mask,
             past_key_value=past_key_value,
             use_cache=use_cache,
+            use_sp=False,
         )
         present = None
         if use_cache:
             mixer_output, present = mixer_output
         hidden_states = hidden_states + mixer_output
-        hidden_states = hidden_states + self.mlp(self.post_attention_layernorm(hidden_states))
+        hidden_states = hidden_states + self.mlp(
+            self.post_attention_layernorm(hidden_states), use_sp=False
+        )
         if use_cache:
             return hidden_states, present
         return hidden_states
@@ -199,6 +208,8 @@ class TensorParallelQwen35DecoderLayer(nn.Module):
         - all_gather 恢复完整序列供 LayerNorm/Attention/MLP 使用
         - reduce_scatter 替代 all_reduce，输出保持 SP 分片
         - residual 在 SP 分片状态直接相加（零通信）
+
+        归约模式同样按本次调用显式下传（``use_sp=True`` ⇒ ``_reduce_scatter_sp``）。
         """
         _log_cuda_mem("sp_layer_entry")
         # ── Attention sub-layer ──
@@ -211,6 +222,7 @@ class TensorParallelQwen35DecoderLayer(nn.Module):
             attention_mask=attention_mask,
             past_key_value=past_key_value,
             use_cache=False,
+            use_sp=True,
         )
         assert isinstance(mixer_output, torch.Tensor)
         _log_cuda_mem("sp_after_attn")
@@ -222,7 +234,7 @@ class TensorParallelQwen35DecoderLayer(nn.Module):
         # ── MLP sub-layer ──
         full = _all_gather_sp(hidden_states)
         _log_cuda_mem("sp_after_ag2")
-        mlp_output = self.mlp(self.post_attention_layernorm(full))
+        mlp_output = self.mlp(self.post_attention_layernorm(full), use_sp=True)
         _log_cuda_mem("sp_after_mlp")
         # mlp_output: (B, S/tp, H/tp) — reduce_scatter 已在 MLP 内部完成
         result = hidden_states + mlp_output
@@ -392,7 +404,9 @@ class TensorParallelQwen35FullAttention(nn.Module):
         attention_mask: torch.Tensor | None,
         past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
         use_cache: bool = False,
+        use_sp: bool | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        """``use_sp=None`` 用构造期设定；decoder layer 按本次调用显式传入。"""
         batch, query_len, _ = hidden_states.shape
         query, gate = torch.chunk(
             self.q_proj(hidden_states).view(batch, query_len, self.local_heads, self.head_dim * 2),
@@ -448,7 +462,8 @@ class TensorParallelQwen35FullAttention(nn.Module):
             .view(batch, query_len, self.local_heads * self.head_dim)
         )
         output = self.o_proj(attn * torch.sigmoid(gate))
-        output = _reduce_scatter_sp(output) if self._use_sp else _all_reduce_tp(output)
+        sp = self._use_sp if use_sp is None else bool(use_sp)
+        output = _reduce_scatter_sp(output) if sp else _all_reduce_tp(output)
         if use_cache:
             return output, present
         return output
@@ -624,7 +639,9 @@ class TensorParallelQwen35LinearAttention(nn.Module):
         attention_mask: torch.Tensor | None,
         past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
         use_cache: bool = False,
+        use_sp: bool | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        """``use_sp=None`` 用构造期设定；decoder layer 按本次调用显式传入。"""
         del position_ids
         hidden_states = _apply_mask_to_padding_states(hidden_states, attention_mask)
         batch, seq_len, _ = hidden_states.shape
@@ -705,7 +722,8 @@ class TensorParallelQwen35LinearAttention(nn.Module):
         z = z.reshape(-1, self.head_v_dim)
         core_attn_out = self.norm(core_attn_out, z).reshape(batch, seq_len, self.local_value_dim)
         output = self.out_proj(core_attn_out)
-        output = _reduce_scatter_sp(output) if self._use_sp else _all_reduce_tp(output)
+        sp = self._use_sp if use_sp is None else bool(use_sp)
+        output = _reduce_scatter_sp(output) if sp else _all_reduce_tp(output)
         if use_cache:
             assert next_conv_state is not None
             assert next_recurrent_state is not None

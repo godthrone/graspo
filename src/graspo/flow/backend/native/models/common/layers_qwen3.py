@@ -144,7 +144,6 @@ class TensorParallelQwenAttention(nn.Module):
             raise ValueError("Qwen attention heads and kv heads must be divisible by TP size")
         self.local_heads = self.num_heads // tp_size
         self.local_kv_heads = self.num_kv_heads // tp_size
-        self._use_sp = tp_size > 1  # SP: TP>1 时自动启用
         self.hidden_size = int(hf_config.hidden_size)
         self.rope_theta = float(getattr(hf_config, "rope_theta", 1000000.0))
         self.q_proj = LoRALinear.from_hf(
@@ -263,7 +262,9 @@ class TensorParallelQwenAttention(nn.Module):
             .view(batch, query_len, self.local_heads * self.head_dim)
         )
         output = self.o_proj(attn)
-        output = _reduce_scatter_sp(output) if self._use_sp else _all_reduce_tp(output)
+        # Qwen3 全程不切序列（模型侧没有 scatter/all_gather），故归约恒为纯 TP：
+        # reduce_scatter 会把未切分的序列再切一刀，残差立刻形状失配。
+        output = _all_reduce_tp(output)
         if use_cache:
             return output, present
         return output
@@ -334,7 +335,8 @@ class TensorParallelQwenMLP(nn.Module):
             dtype=torch_dtype,
         )
 
-    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    def forward(self, hidden_states: torch.Tensor, *, use_sp: bool | None = None) -> torch.Tensor:
+        """``use_sp=None`` 用构造期设定；调用方按**本次调用**是否 SP 显式传入。"""
         # 分块前向（§2.3 边界校验）：gate/up/silu/乘/down 均为**逐 token** 操作，
         # 故 split → compute → cat 与整块计算**逐位相同**；但峰值从
         # 4×(B,S,intermediate) 降到 4×(B,chunk,intermediate)。
@@ -355,7 +357,8 @@ class TensorParallelQwenMLP(nn.Module):
                     self.down_proj(F.silu(self.gate_proj(chunk)) * self.up_proj(chunk))
                 )
             output = torch.cat(pieces, dim=1)
-        return _reduce_scatter_sp(output) if self._use_sp else _all_reduce_tp(output)
+        sp = self._use_sp if use_sp is None else bool(use_sp)
+        return _reduce_scatter_sp(output) if sp else _all_reduce_tp(output)
 
 
 class QwenRMSNorm(nn.Module):
