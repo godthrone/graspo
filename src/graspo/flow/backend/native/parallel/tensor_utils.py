@@ -40,6 +40,8 @@ class SafetensorIndex:
             for file in files:
                 for key in load_file(str(file), device="cpu").keys():
                     self.weight_map[key] = file.name
+        # ⛔ 不是业务数据结构：这是**外部 safetensors 文件格式**的内存页缓存
+        #   （`load_file()` 原样返回整文件、`get()` 原样按 key 取出）⇒ 不建模（宪法 §9.1 的例外）。
         self._cache: dict[str, dict[str, torch.Tensor]] = {}
 
     def get(self, name: str) -> torch.Tensor:
