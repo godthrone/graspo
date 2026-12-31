@@ -11,7 +11,7 @@
   ③ 生成器常量 ``tests/e2e/make_subsets.py::M68_SOURCE_SHA256``（+ 源实体候选 + 文案）
   ④ 跑次清单 ``tests/e2e/matrix68_manifest{_source}.json``（**由 ③ 的姊妹生成器现算**，本工具重跑它）
   ⑤ 数据件 ``docs/capability-matrix.data.json``（判据锚点文案 1 处 + 逐档 ``data_source`` 68 处）
-  ⑥ 数据件日期镜像 ``docs/capability-matrix-20261022.data.json``（同 ⑤）
+  ⑥ ~~数据件日期镜像~~（★ 已退役：该按轮副本 2026-12-31 已从 ``docs/`` 删除 ⇒ 本工具只改 ⑤ 基准数据件）
   ⑦ 生成端文案 ``tools/matrix/{build_official,enumerate_matrix}.py``、``scripts/measure_elam_seq_len.py``
 
 手工改这七类件是「同一个事实抄了 7 份」的典型事故面：漏一处 ⇒ 闸门红或更糟（静默不一致）。
@@ -98,8 +98,9 @@ M_TIERS: tuple[str, ...] = tuple(f"M{i:03d}" for i in range(1, 69))
 assert len(M_TIERS) == 68
 
 #: 顶层事实件（只读判定用；人读件本工具**不改**）。
+#: ★ 2026-12-31：原日期镜像 ``docs/capability-matrix-20261022.data.json`` 已从 ``docs/`` 删除
+#:   ⇒ 计划里只剩基准数据件这一件（⛔ 不再有 ``dated_mirror`` 组）。
 DATA_JSON = "docs/capability-matrix.data.json"
-DATA_JSON_DATED = "docs/capability-matrix-20261022.data.json"
 HTML_FROZEN = _paths.REL_BASELINE_HTML            # 基准人读件（无空格 · 444 · 结果永不写入）
 HTML_DATED_TMPL = _paths.REL_ROUND_HTML_FMT        # 按轮副本（每轮新建；改名只改 paths.py 一处）
 MANIFEST = "subsets-v2/subsets-v2.manifest.json"
@@ -316,8 +317,8 @@ def build_plan(root: Path, src_bytes: bytes, src_sha: str) -> dict[str, Any]:
                           f"本工具改 {len([f for f in fields if OLD_SOURCE_SHA256 in str(f.get('old'))])} 处 sha、"
                           f"原样保留 {kept} 处（{', '.join(kept_where[:3])}…，T 档与 mini 源不动）")))
 
-    # ④ 数据件 + 日期镜像：判据锚点 1 处 + 逐档 data_source 68 处
-    for relpath, group in ((DATA_JSON, "data"), (DATA_JSON_DATED, "dated_mirror")):
+    # ④ 数据件：判据锚点 1 处 + 逐档 data_source 68 处
+    for relpath, group in ((DATA_JSON, "data"),):
         p = root / relpath
         if not p.is_file():
             raise PlanError(f"{relpath} 不存在（数据件是唯一真相源，⛔ 不跳过）")
@@ -609,7 +610,7 @@ def print_plan(plan: dict[str, Any], src: dict[str, Any], root: Path) -> None:
     group_titles = {
         "subsets": "① 68 份训练子集", "new_entity": "①′ 新语料冻结实体",
         "manifest": "② 子集登记清单", "data": "③ 数据件（chmod 444）",
-        "dated_mirror": "③′ 数据件日期镜像", "runner_manifest": "④ 跑次清单（生成器现算）",
+        "runner_manifest": "④ 跑次清单（生成器现算）",
         "constants": "⑤ 生成器常量/文案", "text": "⑤′ 其余文案",
         "overwrite_log": "⑥ 覆盖审计日志（只追加）",
     }
@@ -630,7 +631,7 @@ def print_plan(plan: dict[str, Any], src: dict[str, Any], root: Path) -> None:
             elif c["field_changes"]:
                 extra = f"   ← {len(c['field_changes'])} 处字段/片段"
             print(f"  {c['path']:<58} {c['action']:<12} {old_s:>22} → {new_s:>22}{extra}")
-            if key in ("manifest", "data", "dated_mirror") and c["field_changes"]:
+            if key in ("manifest", "data") and c["field_changes"]:
                 n_sha = sum(1 for f in c["field_changes"] if "594d41b0" in str(f.get("old")))
                 n_ds = sum(1 for f in c["field_changes"] if f.get("old") == OLD_DATA_SOURCE)
                 print(f"      字段明细：sha 类 {n_sha} 处 / data_source {n_ds} 处 / "
@@ -754,7 +755,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # ── 写：先实体/子集，再清单/数据，再文案，最后日志 ──────────────────
         order = {"new_entity": 0, "subsets": 1, "manifest": 2, "data": 3,
-                 "dated_mirror": 4, "constants": 5, "text": 6, "overwrite_log": 7}
+                 "constants": 4, "text": 5, "overwrite_log": 6}
         for c in sorted(changes, key=lambda x: order.get(x["group"], 9)):
             if c["action"] == "regenerate":
                 continue
