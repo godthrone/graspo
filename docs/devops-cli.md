@@ -14,7 +14,7 @@
 | `graspo gpu-lock-guard` | `scripts/gpu_lock_guard.py` | 见 `graspo gpu-lock-guard --help`（`--visible` / `--quiet` / `--assert-idle`） | 被 `run.sh:114`、`tests/conftest.py:53`（docstring）、`tests/e2e/*` 引用；工作流反复使用 |
 | `graspo gpu-idle-assert` | `scripts/gpu_idle_assert.py` | 见 `graspo gpu-idle-assert --help`（`--visible` / `--quiet`） | 被 `tests/scripts/test_gpu_idle_assert.py` 专门测试固化 |
 | `graspo check-env-versions` | `scripts/check_env_versions.py` | 见 `graspo check-env-versions --help`（`--observed-json` / `--local` / `--from-container` / `--python`） | 被 `tests/e2e/test_check_env_versions.py` 固化 + `pyproject.toml` + `docker/Dockerfile*` 构建门禁引用 |
-| `graspo collect-results` | `scripts/collect_results.py` | 见 `graspo collect-results --help`（`--manifest` / `--run-root` / `--rerun-root` / `--repo-root` / `--out` / `--context-length` / `--date` / `--base-model-root`） | 被 `tests/e2e/test_collect_results.py`、`tests/core/test_result_judge_threshold.py`、`tests/compliance/test_oss_config_boundaries.py` 固化 + `docs/capability-matrix.md` 引用 |
+| `graspo collect-results` | `scripts/collect_results.py` | 见 `graspo collect-results --help`（`--manifest` / `--run-root` / `--rerun-root` / `--repo-root` / `--out` / `--context-length` / `--date` / `--base-model-root`） | 被 `tests/e2e/test_collect_results.py`、`tests/core/test_result_judge_threshold.py`、`tests/compliance/test_oss_config_boundaries.py` 固化 |
 
 登记实现在 `src/graspo/cli/devops.py`（`DEVOPS_ENTRIES` 是子命令名 → 脚本名的唯一映射点）。
 
