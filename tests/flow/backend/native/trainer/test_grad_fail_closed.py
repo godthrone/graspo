@@ -854,9 +854,7 @@ class TestPipelineCommDiagHook:
 
         comm = _FakeComm()
         tensor = torch.ones(3)
-        handle = _RecvHandle(
-            _FakeWork(), None, None, comm, info={"direction": "bwd_recv"}, tensor=tensor
-        )
+        handle = _RecvHandle(_FakeWork(), comm, info={"direction": "bwd_recv"}, tensor=tensor)
         assert handle._tensor is tensor
         handle.wait()
         assert comm.sampled == [("bwd_recv", tensor)]
@@ -880,8 +878,9 @@ class TestSamplingSitesAreTheRealBuffers:
     def test_recv_samples_after_wait(self) -> None:
         text = self._source()
         assert text.count('self._comm.diag_sample(str(self._info.get("direction") or "recv")') == 2
-        # 两处都必须在 wait 之后
-        first = text.index("torch.cuda.current_stream().wait_event(self._ev)")
+        # 两处都必须在各自的 wait 之后。"数据就绪"自 5d1948f 起由 `work.wait()` 担保
+        # （不再在通信流上自录事件）⇒ 锚点是两处 `self._work.wait(...)`，不是 `wait_event`。
+        first = text.index("self._work.wait(timeout)")
         second = text.index("self._work.wait()", first)
         assert first < text.index("diag_sample", first)
         assert second < text.index("diag_sample", second)
