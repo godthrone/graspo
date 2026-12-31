@@ -384,8 +384,8 @@ def test_architecture_report():
         parts = [f"{k}={v}" for k, v in counts.items()]
         print(f"  {layer}: {', '.join(parts)}")
 
-    # 至少验证 ripples 不导入 flow（已在其他测试中验证，此处仅信息性）
-    assert True
+    # 本用例只打印拓扑（信息性）；ripple 不导入 flow 的真断言在
+    # :func:`test_ripple_does_not_import_flow`。
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
