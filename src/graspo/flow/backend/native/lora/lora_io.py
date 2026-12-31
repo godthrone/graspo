@@ -10,10 +10,20 @@ native 模型"（warm-start / 续训初始化）。
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import torch
+from pydantic import BaseModel, ConfigDict
 from safetensors.torch import load_file
+
+
+class PeftLoraPair(BaseModel):
+    """一个目标模块的 LoRA A/B 两个张量（PEFT adapter 里成对落盘，缺一即残缺）。"""
+
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+
+    a: torch.Tensor | None = None
+    b: torch.Tensor | None = None
 
 
 def load_peft_adapter_into_native_model(
@@ -63,11 +73,11 @@ def load_peft_adapter_into_native_model(
                 f"{adapter_alpha} does not match native LoRA alpha={record['alpha']}"
             )
         pair = grouped.get(hf_module)
-        if pair is None:
+        if pair is None or pair.a is None or pair.b is None:
             raise ValueError(f"PEFT adapter is missing LoRA tensors for {hf_module}")
         module = modules[str(record["module_name"])]
-        lora_a = _slice_lora_a(pair["A"], record)
-        lora_b = _slice_lora_b(pair["B"], record)
+        lora_a = _slice_lora_a(pair.a, record)
+        lora_b = _slice_lora_b(pair.b, record)
         _copy_parameter(module, "lora_a", lora_a, hf_module)
         _copy_parameter(module, "lora_b", lora_b, hf_module)
         consumed.add(hf_module)
@@ -108,26 +118,32 @@ def _load_peft_adapter(
 
 def _group_peft_tensors(
     tensors: dict[str, torch.Tensor],
-) -> dict[str, dict[str, torch.Tensor]]:
-    grouped: dict[str, dict[str, torch.Tensor]] = {}
+) -> dict[str, PeftLoraPair]:
+    grouped: dict[str, PeftLoraPair] = {}
     for key, tensor in tensors.items():
         module_path, which = _parse_peft_lora_key(key)
-        grouped.setdefault(module_path, {})[which] = tensor
-    incomplete = [name for name, pair in grouped.items() if set(pair) != {"A", "B"}]
+        pair = grouped.setdefault(module_path, PeftLoraPair())
+        if which == "a":
+            pair.a = tensor
+        else:
+            pair.b = tensor
+    incomplete = [
+        name for name, pair in grouped.items() if pair.a is None or pair.b is None
+    ]
     if incomplete:
         raise ValueError("PEFT adapter has incomplete LoRA A/B pairs: " + ", ".join(incomplete))
     return grouped
 
 
-def _parse_peft_lora_key(key: str) -> tuple[str, str]:
+def _parse_peft_lora_key(key: str) -> tuple[str, Literal["a", "b"]]:
     value = key
     if value.startswith("base_model.model."):
         value = value[len("base_model.model.") :]
     for marker, which in (
-        (".lora_A.default.weight", "A"),
-        (".lora_B.default.weight", "B"),
-        (".lora_A.weight", "A"),
-        (".lora_B.weight", "B"),
+        (".lora_A.default.weight", "a"),
+        (".lora_B.default.weight", "b"),
+        (".lora_A.weight", "a"),
+        (".lora_B.weight", "b"),
     ):
         if value.endswith(marker):
             return value[: -len(marker)], which
@@ -190,7 +206,7 @@ def _slice_lora_b(tensor: torch.Tensor, record: dict[str, Any]) -> torch.Tensor:
 
 
 def _slice_graspo_peft_tensor(
-    grouped: dict[str, dict[str, torch.Tensor]],
+    grouped: dict[str, PeftLoraPair],
     graspo_metadata: dict[str, Any],
     record: dict[str, Any],
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -215,13 +231,13 @@ def _slice_graspo_peft_tensor(
             f"{record['target_name']} in {hf_module}"
         )
     pair = grouped.get(hf_module)
-    if pair is None:
+    if pair is None or pair.a is None or pair.b is None:
         raise ValueError(f"PEFT adapter is missing LoRA tensors for {hf_module}")
     item = matched[0]
     rank_start = int(item["rank_start"])
     rank_stop = int(item["rank_stop"])
-    lora_a = pair["A"][rank_start:rank_stop].contiguous()
-    lora_b = pair["B"][:, rank_start:rank_stop].contiguous()
+    lora_a = pair.a[rank_start:rank_stop].contiguous()
+    lora_b = pair.b[:, rank_start:rank_stop].contiguous()
     adapter_b_scale = float(item.get("adapter_b_scale") or 1.0)
     if adapter_b_scale == 0.0:
         raise ValueError(f"Invalid zero adapter_b_scale for {hf_module}")
