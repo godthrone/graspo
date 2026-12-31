@@ -21,8 +21,6 @@ AI 助手本地文件）+ §16.1（本地与临时文件唯一归宿是 `.local/
 退出码：0 通过 / 1 发现阻断级违规 / 2 用法或环境错误 / 3 内部错误。
 """
 
-from __future__ import annotations
-
 import re
 import sys
 from pathlib import Path
