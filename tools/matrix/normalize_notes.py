@@ -21,8 +21,8 @@
 ## 用法
 
 ```bash
-GRASPO_ROUND_DATE=20261025 python tools/matrix/normalize_notes.py            # dry-run（默认）
-GRASPO_ROUND_DATE=20261025 python tools/matrix/normalize_notes.py --write    # 落盘
+GRASPO_ROUND_DATE=<YYYYMMDD> python tools/matrix/normalize_notes.py            # dry-run（默认）
+GRASPO_ROUND_DATE=<YYYYMMDD> python tools/matrix/normalize_notes.py --write    # 落盘
 ```
 
 退出码：0 = 成功（含「本来就规范」）；2 = 用法/路径错；3 = 语义守卫拦下（**不写任何文件**）；

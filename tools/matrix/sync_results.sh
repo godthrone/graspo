@@ -5,8 +5,8 @@
 #
 # 用法：
 #   bash tools/matrix/sync_results.sh                    # 当轮 = 今天（paths.py 缺省）
-#   bash tools/matrix/sync_results.sh --date 20261025    # 指定轮次
-#   GRASPO_ROUND_DATE=20261025 bash tools/matrix/sync_results.sh
+#   bash tools/matrix/sync_results.sh --date <YYYYMMDD>  # 指定轮次
+#   GRASPO_ROUND_DATE=<YYYYMMDD> bash tools/matrix/sync_results.sh
 #
 # 拉什么（<date> = 轮次日期 YYYYMMDD；落点 = 本仓 docs/ 同名文件，即「按轮副本」）：
 #   远端机:<远端 docs>/GRASPO训练框架功能测试报告-<date>.html   -> docs/GRASPO训练框架功能测试报告-<date>.html

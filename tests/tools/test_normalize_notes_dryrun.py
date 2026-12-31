@@ -17,8 +17,10 @@ sys.path.insert(0, str(ROOT / "tools" / "matrix"))
 import note_style as ns  # noqa: E402
 import normalize_notes as nn  # noqa: E402
 
-DATA = ROOT / "docs" / "capability-matrix-20261025.data.json"
-HTML = ROOT / "docs" / "GRASPO训练框架功能测试报告-20261025.html"
+#: ★ 2026-12-31：按轮副本（`-20261025` 那对）已归档出 `docs/`（`.local/docs-archive-20261231/`）
+#:   ⇒ 夹具改指**基准两件**（常驻在盘的那一对；`tools/matrix/paths.py` 是文件名的唯一真相源）。
+DATA = ROOT / "docs" / "capability-matrix.data.json"
+HTML = ROOT / "docs" / "GRASPO训练框架功能测试报告.html"
 TEMPLATE = ROOT / "tools" / "matrix" / "template.html"
 
 

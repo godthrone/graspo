@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import note_style as ns  # noqa: E402
 import scan_matrix_leaks as sm  # noqa: E402
 
-#: 旧口径（E1 之前**真实落盘**的 M011 备注，取自 `docs/capability-matrix-20261025.data.json`）
+#: 旧口径（E1 之前**真实落盘**的 M011 备注，取自按轮副本 `-20261025` 的数据件；
+#: 该副本 2026-12-31 已归档到 `.local/docs-archive-20261231/`，下面逐字内联）
 LEGACY_M011_NOTE = (
     "训练崩溃，未产生有效训练：exit_code=1，ValueError: lora.target_modules is required "
     "(a single real HF module-name regex; the regex form is the default because the cost is "
