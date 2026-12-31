@@ -51,7 +51,7 @@
 | `tp=2 dp=2 pp=1` | ✅ | 同上 | 同上（DP 副本**逐位相同**✅，卡在视觉塔） |
 | **`tp=1 pp=2`（LoRA）** | ✅ | ✅ | ★ **真件端到端跑通**：2 分片 → 310 模块 / 620 键，两 stage `placement_cross_check=ok`、复制张量 `max=0 ulp`；`transformers` + `peft` 加载后 **620 个 LoRA 模块全部挂上**（= 620 键，无静默丢键），前向 `logits[1,12,248320]` 正常、无 NaN；并写出可发布的完整 HF 目录（18 GB） |
 | `tp=2 pp=2`（LoRA） | ✅ | 结构✅ / **放行❌** | 真件 4 分片：层归属与本契约全过，最后卡在视觉塔复制漂移（`max\|Δ\|=4.029e-05`、78687/110592 元素超限）⇒ fail-closed（缺陷①） |
-| `pp>1`（全参） | ✅ 有真件 | ❌ **显式拒绝** | 全参分片**不带** `lora_tensor_metadata`，拼回需第二套布局推断 → 天然违反"不许推断" |
+| `pp>1`（全参） | ✅ 有真件 | LoRA 通道 ❌ **显式拒绝**；导出通道 ✅ **已实现** | 全参分片**不带** `lora_tensor_metadata` ⇒ 不走本文件的 PEFT 通道；`pp>1` 的拼装在**导出**通道（`export/exporters/native_full_param.py`），层号与归属取自每个分片 payload 自带的 `placement`（`core/placement_plan`）⇒ **不需要第二套布局推断**；`dp>1` / `tp>1` 仍 fail-closed |
 
 ---
 
@@ -282,8 +282,11 @@ GREEN (HEAD  修复后)   exit=3  stderr: 整份 checkpoint 的 LoRA 张量 dtyp
    按 `placement_plan` 重切分只做了**结构测试**（单测
    `test_pp_stage_layers_concatenated` / `test_tp_and_pp_combined_restored_exactly`），
    ⛔ 不当作等价证明。
-4. **未支持：全参（`native-full-param`）分片合并**——分片不带 LoRA 元数据，拼回需要第二套
-   布局推断，与「唯一真相源」冲突，故显式拒绝（不是漏做）。
+4. **LoRA 通道仍不支持全参（`native-full-param`）分片**——分片不带 LoRA 元数据，本文件的
+   PEFT 合并通道显式拒绝（不是漏做）。★ 但 `pp>1` 的**全参**拼装已在**导出通道**实现
+   （`7dc2959`；层号与归属取自每个分片 payload 自带的 `placement`，见
+   `docs/n3c-sharded-checkpoint-merge.md` §7），`dp>1` / `tp>1` 仍 fail-closed。
+   ⚠ 原写「拼回需要第二套布局推断」已被证伪——`placement` 就写在每个分片 payload 里。
 5. **`alpha` 口径**：native `scaling = alpha / r`（真件实测 `r=32、alpha=64` ⇒ 2）。旧通道
    在无元数据时 `alpha=r` 只是兜底；新通道**取元数据真值**。若旧 checkpoint 无 alpha 字段，
    仍退回 `alpha=r`（并在 `adapter_config._note` 里注明为推导值）。
