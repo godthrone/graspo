@@ -12,10 +12,20 @@ backward-grad（tag=chunk_count+chunk_idx）按不同速率、不同方向出现
 GPipe 各方向"一整段递增"所以能对齐。拆成独立进程组 → 各得一条独立 NCCL P2P channel，
 从机制上隔离（§2.1 契约即防呆）。
 
-为什么用专用 CUDA stream + 事件：让通信与计算**重叠**——recv 在通信流上完成、计算流
-显式等待其事件；send 通信流等待计算流事件后再投递。重叠是 1F1B 气泡收益的前提。
-事件同步**必须显式**（record_event / wait_event），绝不依赖默认流上的隐式顺序，
-否则会重演 v0.27.4 "PP=4 卡死"（§5 先正确后优化）。
+为什么用专用 CUDA stream：让通信与计算**重叠**——recv 的 nccl 调用在通信流上入队、
+send 通信流等计算流的事件后再投递。重叠是 1F1B 气泡收益的前提。
+
+**两侧的"数据就绪"各由谁担保（2026-12-31 定案，别再自录完成事件）**：
+
+- send 侧：通信流等计算流的事件（本模块自己 ``record`` / ``wait_event``）——要防的是
+  "发没算完的数据"。这类同步**必须显式**，绝不依赖默认流上的隐式顺序，否则会重演
+  v0.27.4 "PP=4 卡死"（§5 先正确后优化）。
+- recv 侧：**不要**在通信流上自录"完成事件"再让计算流等它。NCCL 把 P2P 的 nccl 调用
+  入队在 PG 内部的 ncclStream 上，完成事件 ``ncclEndEvent_`` 也记在那条流 ⇒ 自录在
+  comm_stream 上的事件**盖不到**它，等了等于没等，调用方读到的是未初始化 buffer
+  （PP>1 第 2 步 loss 非有限 / 梯度 1e8 就是这个）。正确做法是 ``Work.wait()``：
+  ``synchronizeStream()`` → ``ncclEndEvent_->block(currentStream)``，让**当前流**等
+  NCCL 自己的完成事件——流序同步，不阻塞 CPU 线程。
 
 背压：有界在途 send work（``max_inflight``），防止未消费的中间激活/梯度撑爆显存，
 也防止 1F1B 交错下超窗死锁。``max_inflight<=0`` 表示无界（单测/调试用），>0 为窗口上限。
@@ -280,12 +290,15 @@ class PipelineComm:
     def _post_recv(self, tensor: torch.Tensor, src: int, *, tag: int, direction: str) -> Any:
         """异步接收 → ``_RecvHandle``。
 
+        recv 的 nccl 调用在通信流上入队（重叠），但"数据就绪"由 ``Work.wait()`` 担保
+        ——**不**在通信流上自录事件（原因见模块 docstring 的"两侧的'数据就绪'各由谁担保"）。
+
         **为什么接收 buffer 不做 send 那样的 ``record_stream``**：通信流写它，但
         1) 句柄自己持有这个 buffer（``_RecvHandle._tensor``），在途期间不可能被回收；
-        2) ``_RecvHandle.wait()`` 让**计算流等**通信流完成事件，此后再在计算流上复用
-        同一块显存，天然排在 recv 写之后。send 侧这两条在入队时都不成立：``_post_send``
-        不持有引用，而"计算流等通信流"的事件要等调用方 ``wait()`` 才挂上（引用可能早丢），
-        所以登记只能落在 :meth:`_post_send` 的通信流分支。
+        2) ``_RecvHandle.wait()`` 的 ``work.wait()`` 让**当前流等** NCCL 自己的完成事件，
+        此后再在当前流上复用同一块显存，天然排在 recv 写之后。send 侧这两条在入队时都
+        不成立：``_post_send`` 不持有引用，而"当前流等通信完成"要等调用方 ``wait()``
+        才挂上（引用可能早丢），所以登记只能落在 :meth:`_post_send` 的通信流分支。
         前提是接收 buffer 的分配流与调用 ``wait()`` 的当前流是同一条（本仓训练/生成
         路径都是同一条计算流）；换流使用不在本契约范围内。
         """
@@ -298,14 +311,11 @@ class PipelineComm:
             "shape": tuple(tensor.shape),
         }
         if comm_stream is not None:
-            ev = torch.cuda.Event()
             with torch.cuda.stream(comm_stream):
                 work = dist.irecv(tensor, src=src, group=group, tag=tag)
-                ev.record(comm_stream)
-            # 先返回一个"待同步"句柄；wait() 会让当前计算流等待该事件。
-            return _RecvHandle(work, comm_stream, ev, self, info=info, tensor=tensor)
-        work = dist.irecv(tensor, src=src, group=group, tag=tag)
-        return _RecvHandle(work, None, None, self, info=info, tensor=tensor)
+        else:
+            work = dist.irecv(tensor, src=src, group=group, tag=tag)
+        return _RecvHandle(work, self, info=info, tensor=tensor)
 
     def fwd_send(self, tensor: torch.Tensor, dst: int, *, tag: int = 0) -> Any:
         """异步发送 hidden 到下游 stage（forward 通道）。返回 work handle，需 wait()。"""
@@ -423,31 +433,28 @@ class PipelineComm:
 
 
 class _RecvHandle:
-    """异步 recv 的句柄：封装底层 ``irecv`` work + 通信流事件同步。
+    """异步 recv 的句柄：封装底层 ``irecv`` work 的等待与取样。
 
-    ``wait()`` 让当前（计算）流等待通信流上 recv 完成的事件，从而后续读 tensor
-    是安全的；若在 CPU/gloo（无 CUDA stream），则退化为底层 ``work.wait()``。
+    ``wait()`` 一律走底层 ``work.wait()``（CUDA/gloo 同一形状），也就是 PyTorch 的
+    ``synchronizeStream()`` → ``ncclEndEvent_->block(currentStream)``：让**当前流**等
+    NCCL 自己的完成事件，后续读 tensor 才安全（为什么不能自录事件，见模块 docstring）。
 
-    配置了有界超时时（``timeout`` 非 ``None``），改用 torch 原生的有界
-    ``work.wait(timedelta)``（**它同时覆盖"数据就绪"语义**，因此不再额外挂事件），
-    超时抛 :class:`PipelineP2PTimeoutError`。
+    配置了有界超时时（``timeout`` 非 ``None``），用 torch 原生的有界
+    ``work.wait(timedelta)``（语义同上，只多一个时限），超时抛
+    :class:`PipelineP2PTimeoutError`。
     """
 
-    __slots__ = ("_work", "_stream", "_ev", "_comm", "_info", "_tensor")
+    __slots__ = ("_work", "_comm", "_info", "_tensor")
 
     def __init__(
         self,
         work: Any,
-        stream: torch.cuda.Stream | None,
-        ev: torch.cuda.Event | None,
         comm: PipelineComm,
         *,
         info: dict[str, Any] | None = None,
         tensor: torch.Tensor | None = None,
     ) -> None:
         self._work = work
-        self._stream = stream
-        self._ev = ev
         self._comm = comm
         self._info = dict(info or {})
         #: 诊断专用：本次 recv 写入的那个 buffer（`wait()` 完成后才安全读）
@@ -477,11 +484,12 @@ class _RecvHandle:
             # #1a：recv 完成（数据就绪）后，在**这个 buffer** 上就地取样
             self._comm.diag_sample(str(self._info.get("direction") or "recv"), self._tensor)
             return
-        if self._stream is not None and self._ev is not None:
-            # 计算流等待 recv 完成事件，再读 tensor（事件 = 数据就绪）
-            torch.cuda.current_stream().wait_event(self._ev)
-        else:
-            self._work.wait()
+        # 为什么走 work.wait() 而不是"通信流自录事件 + 计算流等它"：NCCL 把 P2P 的完成
+        # 事件（ncclEndEvent_）记在 PG 内部的 ncclStream 上，本模块自录在 comm_stream 上的
+        # 事件盖不到它（等了等于没等 ⇒ 读到未初始化 buffer）。work.wait() 的语义是
+        # synchronizeStream() → ncclEndEvent_->block(currentStream)：让当前流等 NCCL
+        # 自己的完成事件，流序同步、不阻塞 CPU 线程。
+        self._work.wait()
         self._comm._forget(self._work)  # noqa: SLF001 — 同一模块内的私有协作
         # #1a：recv 完成（数据就绪）后，在**这个 buffer** 上就地取样
         self._comm.diag_sample(str(self._info.get("direction") or "recv"), self._tensor)

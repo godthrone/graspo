@@ -16,6 +16,9 @@
    必须被设施层**真实引用**（不依赖 allocator 语义）；``wait()`` 之后必须放掉，
    不许拖到步末。释放点有两个：``comm.wait``/``comm.wait_all``，以及训练热路径
    真正走的**模块级** ``wait_all``。
+8. **recv 的"数据就绪"（缺陷 B，第三包）**：``_RecvHandle.wait()`` 的非超时分支必须
+   走底层 ``work.wait()``（= 让当前流等 NCCL 自己的完成事件）；**不许**再在通信流上
+   自录事件让计算流等它——那个事件盖不到 ncclStream 上的完成事件。
 """
 
 from __future__ import annotations
@@ -61,13 +64,13 @@ class _FakeGroup:
 
 
 class _FakeStream:
-    """模拟通信流：``_post_send`` 在通信流分支上只用它 ``wait_event``。"""
+    """模拟 CUDA 流（计算流或通信流）：只记下它等过几个事件。"""
 
     def __init__(self) -> None:
         self.waited_events = 0
 
     def wait_event(self, ev: Any) -> None:
-        assert isinstance(ev, _FakeEvent), "通信流只会等计算流记过的那个事件"
+        assert isinstance(ev, _FakeEvent), "等的事件必须是本用例的假事件"
         self.waited_events += 1
 
 
@@ -76,10 +79,6 @@ class _FakeEvent:
 
     def record(self, stream: Any) -> None:
         """无卡环境下"记事件"无事可做（本用例只关心发送张量的跨流登记）。"""
-
-
-#: ``ev.record(torch.cuda.current_stream())`` 拿到的"计算流"（仅作标识）。
-_COMPUTE_STREAM = "compute_stream"
 
 
 @pytest.fixture
@@ -104,25 +103,27 @@ def fake_dist(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], li
 
 
 @pytest.fixture
-def cuda_send_path(
+def cuda_comm_path(
     monkeypatch: pytest.MonkeyPatch,
-) -> tuple[list[tuple[Any, Any]], _FakeStream, _FakeStream]:
-    """让 ``_post_send`` 的**通信流分支**在无 GPU 的机器上跑得起来，并记录 ``record_stream``。
+) -> tuple[list[tuple[Any, Any]], _FakeStream, _FakeStream, _FakeStream]:
+    """让 ``_post_send`` / ``_post_recv`` 的**通信流分支**在无 GPU 的机器上跑得起来。
 
-    只替换 ``torch.cuda`` 的流/事件耗材（本机没有卡）；``dist.isend`` 仍由 ``fake_dist`` 提供。
-    返回 ``(recorded, fwd_stream, bwd_stream)``：被登记跨流使用的 ``(tensor, stream)`` 列表
-    与两条假通信流。
+    只替换 ``torch.cuda`` 的流/事件耗材（本机没有卡），并记录 ``record_stream``；
+    ``dist.isend`` / ``dist.irecv`` 仍由 ``fake_dist`` 提供。
+    返回 ``(recorded, compute_stream, fwd_stream, bwd_stream)``：被登记跨流使用的
+    ``(tensor, stream)`` 列表 + 一条假计算流 + 两条假通信流。
     """
     recorded: list[tuple[Any, Any]] = []
+    compute_stream = _FakeStream()
     fwd_stream = _FakeStream()
     bwd_stream = _FakeStream()
     monkeypatch.setattr(torch.cuda, "Event", _FakeEvent)
-    monkeypatch.setattr(torch.cuda, "current_stream", lambda *args, **kwargs: _COMPUTE_STREAM)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda *args, **kwargs: compute_stream)
     monkeypatch.setattr(torch.cuda, "stream", lambda stream: contextlib.nullcontext())
     monkeypatch.setattr(
         torch.Tensor, "record_stream", lambda self, stream: recorded.append((self, stream))
     )
-    return recorded, fwd_stream, bwd_stream
+    return recorded, compute_stream, fwd_stream, bwd_stream
 
 
 def _comm(
@@ -216,14 +217,14 @@ def test_comm_supports_chunk_count_zero_no_validation(fake_dist) -> None:
 # ── 发送 buffer 的跨流使用登记（缺陷 B）──────────────────────────────────────
 
 
-def test_send_records_comm_stream_use(fake_dist, cuda_send_path) -> None:
+def test_send_records_comm_stream_use(fake_dist, cuda_comm_path) -> None:
     """**会先失败的回归测试**：通信流分支上必须把发送张量登记给 ``comm_stream``。
 
     为什么这条断言就是缺陷 B 的护栏：send 的读在通信流、显存块归计算流管，
     不登记 ⇒ allocator 提前复用 ⇒ 复用后的写与在途 NCCL 读抢同一块内存。
     """
     send_calls, _ = fake_dist
-    recorded, fwd_stream, bwd_stream = cuda_send_path
+    recorded, _compute_stream, fwd_stream, bwd_stream = cuda_comm_path
     comm = _comm(chunk_count=3)
     # 模拟 CUDA 设备的通信流（构造时拿不到卡，直接给两个假流）。
     comm._fwd_stream = fwd_stream
@@ -241,6 +242,28 @@ def test_send_records_comm_stream_use(fake_dist, cuda_send_path) -> None:
     assert recorded[0][1] is fwd_stream
     assert recorded[1][0] is send_calls[1]["tensor"]
     assert recorded[1][1] is bwd_stream
+
+
+# ── recv 侧"数据就绪"由 Work.wait() 担保（缺陷 B 第三包）──────────────────────
+
+
+def test_recv_wait_waits_the_underlying_work(fake_dist, cuda_comm_path) -> None:
+    """**会先失败的回归测试**：通信流分支上的 recv，``wait()`` 必须让底层 ``work.wait()`` 发话。
+
+    为什么：NCCL 把 P2P 的完成事件记在 PG 内部的 ncclStream 上，自录在本类 comm_stream 上
+    的事件盖不到它 ⇒ 让计算流等那个自录事件等于没等，读到的是未初始化 buffer
+    （PP>1 第 2 步 loss 非有限 / 梯度 1e8）。所以断言两件事：真调了 ``work.wait()``，
+    且**没有任何**自录事件被等过。
+    """
+    _recorded, compute_stream, fwd_stream, _bwd_stream = cuda_comm_path
+    comm = _comm(chunk_count=1)
+    comm._fwd_stream = fwd_stream  # 走通信流分支（CUDA 路径）
+    handle = comm.fwd_recv(torch.empty(2, 3), src=0, tag=0)
+
+    comm.wait(handle)
+
+    assert handle._work.wait_calls == 1, "数据就绪必须由 work.wait() 担保"
+    assert compute_stream.waited_events == 0, "不许再让计算流等自录事件"
 
 
 # ── 发送张量的保活（缺陷 B，第二包）──────────────────────────────────────────
