@@ -58,7 +58,7 @@ placement.local_layer_indices = [17 … 31]
 | `tp=dp=pp=1` | ✅ | ✅ | 旧通道，产物**逐字节不变**（回归锁） |
 | `tp=1 pp=2` | ✅ | ✅ | **判据④ 的「可行性」已在该形状上验证**（逐位口径）：310 模块/620 键、两 stage 归属核对 ok、复制张量 `max=0 ulp`；`peft` 挂上 620/620 模块（零静默丢键）；vLLM 起服 + 温度 0 推理有真实输出。⚠️ 该产物来自**冒烟 run**（1 epoch），**不构成任何档位的判定结论** |
 | `tp>1`（含 `tp=2`/`tp=4`/`tp=2 dp=2`/`tp=2 pp=2`） | ✅ | ❌ fail-closed | 视觉塔 LoRA（`shard_kind="none"`）**无跨 rank 梯度同步**，从第 1 步起各 rank 就不同 ⇒ checkpoint 不编码唯一模型 |
-| 全参分片（`native-full-param`） | ✅ | ❌ 显式拒绝 | 分片不带 LoRA 元数据，拼回需要第二套布局推断 |
+| 全参分片（`native-full-param`） | ✅ | ❌ 显式拒绝 | 本文件只做 LoRA（PEFT）通道；全参分片不走 PEFT，由**导出**通道拼成 `merged-hf` —— `pp>1` 那边已实现（见 §7） |
 
 ## 5. 未做与已知限制
 
@@ -66,7 +66,7 @@ placement.local_layer_indices = [17 … 31]
    本身就差 `max|Δ| = 1.125`（`mean 0.023`，仅 10% 元素相同）。模型级等价须用**同运行时配对**
    口径（§3 表即为该口径）。
 2. `pp>1` 的**模型级**等价尚未测（需驱动 PP 流水线前向）；该档参数级已证（`max=0 ulp`）。
-3. 全参分片的合并未实现（见 §4 理由，不是漏做）。
+3. 全参分片在**本文件**（LoRA 通道）仍显式拒绝；它的 `pp>1` 拼装在导出通道，已实现（见 §7）。
 4. 复制张量跨 rank 逐位一致依赖训练侧修复：`shard_kind="none"` 的梯度同步缺失、
    TP 归约末位不一致。修复前 `tp>1` 档一律 fail-closed 是**正确行为**，不是能力缺口。
 
@@ -117,3 +117,19 @@ TP 侧复制类梯度用 `all_reduce(SUM)`（与同函数内 `out/rows→lora_a`
 结构依据：`parallel/tensor_utils.py` `_scatter_sp` 前向按序列切片、反向只回填本段 ⇒ 各 rank 只持部分梯度）。
 **该约定未由"tp=2 归约后 ≡ tp=1"实测证明**——因为 6.2 的④使两者梯度本来就不同源。
 可用的证据只有三条：结构证据、同函数既有约定、跨 rank 逐位一致（`tp_post` 64/64）。
+
+## 7. 全参分片的 `pp>1` 拼装（导出通道）
+
+全参（`native-full-param`）分片**不走**本文件的 PEFT 通道：它由
+`export/exporters/native_full_param.py` 拼成 `merged-hf`，`pp>1` 已实现。
+
+| 环节 | 判据 | 位置 |
+|---|---|---|
+| 层号 | 分片 payload 的 `placement.local_layer_indices` 记**全局**层号、权重键用**本 stage 局部**层号（§2 的同一契约）⇒ 逐 stage 重映射 | `core/placement_plan.stage_local_to_global_layer` |
+| 归属 | 各 stage 的层必须铺满 `0..N-1`、零重叠；同一个全局键只能出现在一个 stage | `core/placement_plan.assert_layer_ownership` + `native_full_param.merge_stage_states` |
+| 分片齐备 | 实际 `(dp,tp,pp)` 三元组集合 == 笛卡尔积（V5，各形态共用） | `export/base.py::_assert_shards_are_sound` |
+| 仍拒绝 | `dp>1` / `tp>1`（DP 副本对账、TP 行重组未实现） | `native_full_param._assert_plan_is_sound` |
+
+⚠ 两条**不许**的取巧：读 `manifest.json` 的 placement（只记 `rank 0`）、按裸键名聚合
+（`pp_rank>0` 的 `layers.0.*` 是模型第 9 层，会被静默并成同名键）。
+判据与夹具：`tests/export/exporters/test_native_full_param.py`（pp=2 / pp=4 的产物逐位等于 ckpt）。

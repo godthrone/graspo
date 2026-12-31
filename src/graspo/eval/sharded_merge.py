@@ -46,6 +46,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from graspo.core.placement_plan import NativeShardError, assert_layer_ownership
+
 #: native 分片的文件命名（``transformer_model_adapter.save_checkpoint`` 是唯一产出者）。
 SHARD_GLOB = "rank_*_tp_*_pp_*.pt"
 
@@ -72,8 +74,11 @@ _MATRIX_SUFFIX = {"a": ".lora_a", "b": ".lora_b"}
 _PEFT_SUFFIX = {"a": ".lora_A.weight", "b": ".lora_B.weight"}
 
 
-class ShardMergeError(Exception):
-    """分片不可合并（fail-closed）。消息里必须说清**缺什么 / 哪一类不一致**。"""
+#: 分片不可合并（fail-closed）。消息里必须说清**缺什么 / 哪一类不一致**。
+#: ★ **类型本身**在 :mod:`graspo.core.placement_plan`：层归属判据
+#: （:func:`assert_layer_ownership`）是全参 PP 拼装（``export``）与 LoRA 合并**共用**的，
+#: 故一并下沉。这里保留既有名字（本模块的 raise 与全部单测都按它断言）。
+ShardMergeError = NativeShardError
 
 
 # ── 纯文件系统 / 纯字符串层（不 import torch，可无 GPU 单测）────────────────────
@@ -406,43 +411,6 @@ def resolve_module_identity(
         # 无层号的模块（视觉塔等）：用路径当身份、层号留空
         return identity, None
     return f"{offset}:{module_name}", (offset + local if local is not None else None)
-
-
-def assert_layer_ownership(
-    stage_layers: dict[int, tuple[int, ...]],
-    module_layers: dict[int, tuple[int | None, ...]],
-) -> None:
-    """PP 各 stage 的层归属必须①铺满 ②无重叠 ③模块落在本 stage 的层里。
-
-    ``stage_layers``: ``pp_rank -> local_layer_indices``（分片自带 placement 记录）。
-    ``module_layers``: ``pp_rank -> 该 stage 实际出现模块的**全局**层号``（见
-    :func:`resolve_module_identity`；``None`` = 无层号模块如视觉塔）。
-    """
-    if not stage_layers:
-        raise ShardMergeError("没有任何 pp stage 的 placement 记录 ⇒ 无法判定层归属")
-    seen: dict[int, int] = {}
-    for pp_rank, layers in sorted(stage_layers.items()):
-        if not layers:
-            raise ShardMergeError(f"pp stage {pp_rank} 的 local_layer_indices 为空")
-        for idx in layers:
-            if idx in seen:
-                raise ShardMergeError(
-                    f"层 {idx} 同时出现在 pp stage {seen[idx]} 与 {pp_rank} ⇒ 层归属重叠"
-                )
-            seen[idx] = pp_rank
-    n_layers = len(seen)
-    missing = sorted(set(range(n_layers)) - set(seen))
-    if missing:
-        raise ShardMergeError(f"层归属有空洞：缺层 {missing[:8]}（共 {n_layers} 层）")
-    for pp_rank, layers_present in sorted(module_layers.items()):
-        allowed = set(stage_layers.get(pp_rank, ()))
-        stray = sorted(idx for idx in layers_present if idx is not None and idx not in allowed)
-        if stray:
-            raise ShardMergeError(
-                f"pp stage {pp_rank} 带着不属于它的层 {stray[:8]} 的模块"
-                f"（该 stage 声明持有层 {sorted(allowed)[:8]}…，共 {len(allowed)} 层）"
-                f" ⇒ 分片与 placement 不符"
-            )
 
 
 # ── 张量层（需要 torch）──────────────────────────────────────────────────────

@@ -364,6 +364,60 @@ def full_param_states(
     return native, base
 
 
+#: 承载在 ``include_embeddings`` 的 stage 上的非层键前缀，与 ``include_lm_head`` 的键。
+_EMBEDDING_KEY_PREFIXES = ("embed_tokens.", "visual.")
+_LM_HEAD_KEYS = ("norm.weight", "lm_head.weight")
+
+
+def _stage_layer_chunks(
+    layer_indices: tuple[int, ...], pp_size: int
+) -> tuple[tuple[int, ...], ...]:
+    """把全局层号按 pp stage 切成**连续**块（每 stage 至少 1 层，尽量均分）。"""
+    if len(layer_indices) < pp_size:
+        raise ValueError(
+            f"layer_indices={layer_indices} 不够分给 pp_size={pp_size} 个 stage"
+            "（每 stage 至少 1 层）"
+        )
+    base, extra = divmod(len(layer_indices), pp_size)
+    chunks: list[tuple[int, ...]] = []
+    start = 0
+    for pp_rank in range(pp_size):
+        size = base + (1 if pp_rank < extra else 0)
+        chunks.append(tuple(layer_indices[start : start + size]))
+        start += size
+    return tuple(chunks)
+
+
+def _split_native_state_across_pp_stages(
+    native_state: dict, stage_layers: tuple[tuple[int, ...], ...]
+) -> list[dict]:
+    """把整模型的全参键分给各 stage，并改写成**本 stage 的局部**层号（与产出一致）。
+
+    ⚠ 产出方（``flow/.../models/qwen35_36/model.py``）按 ``local_layer_indices`` 的顺序建
+    ``nn.ModuleList`` ⇒ 每个 stage 的键都从 ``layers.0.`` 起，而 placement 记的是**全局**层号。
+    """
+    stages: list[dict] = [{} for _ in stage_layers]
+    for key, tensor in native_state.items():
+        parts = key.split(".")
+        if len(parts) >= 3 and parts[0] == "layers" and parts[1].isdigit():
+            global_index = int(parts[1])
+            owner = next(
+                (rank for rank, layers in enumerate(stage_layers) if global_index in layers), None
+            )
+            if owner is None:
+                raise ValueError(f"层 {global_index} 不属任何 pp stage：{stage_layers}")
+            local_index = stage_layers[owner].index(global_index)
+            key = f"layers.{local_index}." + ".".join(parts[2:])
+        elif key.startswith(_EMBEDDING_KEY_PREFIXES):
+            owner = 0
+        elif key in _LM_HEAD_KEYS:
+            owner = len(stage_layers) - 1
+        else:
+            raise ValueError(f"未分类的全参键 {key!r}：夹具不知道该放哪个 stage")
+        stages[owner][key] = tensor
+    return stages
+
+
 def write_native_full_param_checkpoint(
     root: Path,
     native_state: dict | None = None,
@@ -374,31 +428,45 @@ def write_native_full_param_checkpoint(
     layer_indices: tuple[int, ...] = (0, 1),
     **_state_kwargs,
 ) -> Path:
-    """写一个合成 native **全参** checkpoint（``manifest.json`` + 单个 ``rank_*.pt``）。"""
+    """写一个合成 native **全参** checkpoint（``manifest.json`` ＋每个 pp stage 一个分片）。
+
+    ``pp_size>1`` 时按 :func:`_split_native_state_across_pp_stages` 拆成分片：``embed_tokens`` /
+    ``visual.*`` 归 ``pp_rank=0``，``norm`` / ``lm_head`` 归末 stage，各 stage 的层键用**局部**
+    层号；``manifest.json`` 只记 ``pp_rank=0`` 的 placement（与产出方一致）。
+    ⚠ 只有 ``dp_rank=0`` / ``tp_rank=0`` 的分片 —— 本夹具不造 DP 副本与 TP 行切片。
+    """
     import torch
 
     if native_state is None:
         native_state, _ = full_param_states(**_state_kwargs)
 
     root.mkdir(parents=True, exist_ok=True)
+    stage_layers = _stage_layer_chunks(tuple(layer_indices), pp_size)
+    stage_states = _split_native_state_across_pp_stages(native_state, stage_layers)
+    placements = [
+        {
+            "placement_strategy": "test_pp",
+            "model_family": "qwen3_5_text",
+            "tp_size": tp_size,
+            "tp_rank": 0,
+            "pp_size": pp_size,
+            "pp_rank": pp_rank,
+            "local_layer_indices": list(stage_layers[pp_rank]),
+            "include_embeddings": pp_rank == 0,
+            "include_lm_head": pp_rank == pp_size - 1,
+        }
+        for pp_rank in range(pp_size)
+    ]
+    signature = {"resolved": [], "parameter_count": 0}
     manifest = {
         "format": "native-full-param",
         "tuner_type": "full",
         "tp_size": tp_size,
         "dp_size": dp_size,
         "pp_size": pp_size,
-        "placement": {
-            "placement_strategy": "test_tp",
-            "model_family": "qwen3_5_text",
-            "tp_size": tp_size,
-            "tp_rank": 0,
-            "pp_size": pp_size,
-            "pp_rank": 0,
-            "local_layer_indices": list(layer_indices),
-            "include_embeddings": True,
-            "include_lm_head": True,
-        },
-        "lora_target_signature": {"resolved": [], "parameter_count": 0},
+        # ⚠ 与产出方一致：manifest 只记 rank 0 的 placement（逐 stage 的只能读分片 payload）。
+        "placement": placements[0],
+        "lora_target_signature": signature,
         "world_size": dp_size * tp_size * pp_size,
         "checkpoint_type": "recoverable_full_param_training_state",
         "has_trainer_state": True,
@@ -406,25 +474,27 @@ def write_native_full_param_checkpoint(
     (root / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    payload = {
-        "adapter": "native",
-        "tuner_type": "full",
-        "rank": 0,
-        "dp_rank": 0,
-        "dp_size": dp_size,
-        "tp_rank": 0,
-        "tp_size": tp_size,
-        "pp_rank": 0,
-        "pp_size": pp_size,
-        "placement": manifest["placement"],
-        "lora_target_signature": manifest["lora_target_signature"],
-        "lora_tensor_metadata": [],
-        "lora_state_dict": {},
-        "full_param_state_dict": native_state,
-        "optimizer_state_dict": None,
-        "config": {"model": {"model_path": "models/test-base"}, "lora": {}},
-    }
-    torch.save(payload, root / "rank_00000_tp_00_pp_00.pt")
+    for pp_rank in range(pp_size):
+        rank = pp_rank * tp_size  # tp 最快变化（dp_rank=0）
+        payload = {
+            "adapter": "native",
+            "tuner_type": "full",
+            "rank": rank,
+            "dp_rank": 0,
+            "dp_size": dp_size,
+            "tp_rank": 0,
+            "tp_size": tp_size,
+            "pp_rank": pp_rank,
+            "pp_size": pp_size,
+            "placement": placements[pp_rank],
+            "lora_target_signature": signature,
+            "lora_tensor_metadata": [],
+            "lora_state_dict": {},
+            "full_param_state_dict": stage_states[pp_rank],
+            "optimizer_state_dict": None,
+            "config": {"model": {"model_path": "models/test-base"}, "lora": {}},
+        }
+        torch.save(payload, root / f"rank_{rank:05d}_tp_00_pp_{pp_rank:02d}.pt")
     return root
 
 

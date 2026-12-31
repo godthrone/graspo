@@ -1,9 +1,15 @@
 """native **全参** rank 分片（``manifest.json`` + ``rank_*.pt``）→ ``merged-hf``（F7，P5）。
 
-**形态**：``format=native-full-param`` 的 native checkpoint。本阶段的**实现范围**是
-**单卡单分片自足**（``dp=1 ∧ tp=1 ∧ pp=1``，``local_layer_indices`` 覆盖全层、
-``include_embeddings``/``include_lm_head`` 均为真）；``dp/tp/pp > 1`` 继续 **fail-closed**
-（PP 拼装属阶段 2，⛔ 不在此提前实现）。
+**形态**：``format=native-full-param`` 的 native checkpoint。**实现范围**是 ``dp=1 ∧ tp=1``
+（单一 DP 副本、无 TP 行切片），**``pp`` 可以是任意值**：``pp>1`` 时按**各分片自己**的
+``placement.local_layer_indices`` 把 stage 局部层号重映射成全局层号，拼成整模型后再走同一条
+命名映射/自校验路径（见 :func:`merge_stage_states`）。``dp>1`` / ``tp>1`` 继续 **fail-closed**
+（DP 副本对账、TP 行重组都未实现，⛔ 不许静默取一个副本或一片行）。
+
+⚠ **``pp>1`` 的层号契约**（真件实测，见 :mod:`graspo.core.placement_plan`）：分片 payload 的
+``placement.local_layer_indices`` 记**全局**层号，而 ``full_param_state_dict`` 的键用**本 stage
+局部**层号（每个 stage 都从 ``layers.0.`` 起）⇒ 两个 stage 有**同名不同层**的键，按裸键名聚合
+会把它们静默并成一个。⛔ 也不许读 ``manifest.json`` 的 placement：它只记 ``rank 0`` 那一份。
 
 **它防的是什么**：全参 checkpoint 的 ``lora_state_dict`` 是**空字典**（全参模式不建 LoRA
 矩阵），权重在 ``full_param_state_dict`` 里。若把它塞进 LoRA 通道，会算出零个 delta、
@@ -37,7 +43,7 @@ sidecar 文件（复用 ``native_lora._copy_hf_sidecar_files``，⛔ 不写第�
 ``A_log`` / ``linear_attn.norm.weight``（基座 F32、ckpt bf16）；回落项逐项记入清单。
 其余 native dtype 与基座不一致（或非"F32←BF16"的已知回落）⇒ fail-closed。
 
-**不负责**：不碰 PEFT 目录；不做 PP/TP/DP 拼装（>1 一律拒绝）；不读 LoRA 语义。
+**不负责**：不碰 PEFT 目录；不做 TP 行重组与 DP 副本对账（>1 一律拒绝）；不读 LoRA 语义。
 
 ⚠ **已登记的元数据缺口**（H9 结构说明 §5.2 建议①）：native 侧 ``LoRALinear`` 运行时带
 ``hf_module_path`` / ``base_weight_name`` / ``shard_kind`` 等自描述元数据，但它们
@@ -57,6 +63,11 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from graspo.core.placement_plan import (
+    NativeShardError,
+    assert_layer_ownership,
+    stage_local_to_global_layer,
+)
 from graspo.export.base import Exporter, LoadedShards
 from graspo.export.errors import ExportError
 from graspo.export.exporters.native_lora import _copy_hf_sidecar_files
@@ -335,6 +346,16 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _load_payload(path: Path) -> Any:
+    """读一个分片 payload（``torch.load`` 的唯一调用点；本模块唯一 import torch 的地方之一）。"""
+    import torch
+
+    try:
+        return torch.load(path, map_location="cpu", mmap=True, weights_only=False)
+    except TypeError:  # 旧版 torch 不支持 mmap/weights_only
+        return torch.load(path, map_location="cpu")
+
+
 def _read_base_layout(
     base: Path,
 ) -> tuple[dict[str, str], list[str], dict[str, Any] | None, dict[str, Any]]:
@@ -387,10 +408,91 @@ def _read_base_layout(
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+@dataclass(frozen=True, slots=True)
+class StageState:
+    """一个 pp stage 的全参分片：``placement`` 声明的层（**全局**层号）＋ stage 局部权重。"""
+
+    pp_rank: int
+    local_layer_indices: tuple[int, ...]
+    state: dict[str, Any]
+
+
+def _remap_stage_key(
+    key: str, stage: StageState, *, checkpoint_name: str
+) -> tuple[str, int | None]:
+    """``layers.<stage 局部层号>.<rest>`` → ``layers.<全局层号>.<rest>``；非层键原样返回。
+
+    返回 ``(全局键, 全局层号)``，非层键的层号为 ``None``。
+    """
+    if not key.startswith("layers."):
+        return key, None
+    parts = key.split(".", 2)
+    if len(parts) < 3 or not parts[1].isdigit():
+        raise ExportError(
+            f"native full-param checkpoint {checkpoint_name}: parameter {key!r} has an unparsable "
+            "layer prefix; its global layer number cannot be derived — refusing to guess"
+        )
+    try:
+        global_layer = stage_local_to_global_layer(
+            stage.local_layer_indices,
+            int(parts[1]),
+            where=f"{checkpoint_name} pp stage {stage.pp_rank}",
+        )
+    except NativeShardError as exc:
+        raise ExportError(str(exc)) from None
+    return f"layers.{global_layer}.{parts[2]}", global_layer
+
+
+def merge_stage_states(stages: list[StageState], *, checkpoint_name: str) -> dict[str, Any]:
+    """PP 各 stage 的**stage 局部**键 → 全局键，并断言层归属铺满／零重叠。
+
+    ⛔ 不能按裸键名聚合：``pp_rank>0`` 的分片里 ``layers.0.*`` 是**本 stage 的第 0 层**
+    （真件 ``pp=4``：``pp_rank=1`` 的 ``layers.0`` 是模型第 9 层），裸名聚合会把两个 stage 的
+    ``layers.0.mlp.down_proj`` 静默并成一个。层号一律经
+    :func:`graspo.core.placement_plan.stage_local_to_global_layer` 用**分片自带的**
+    ``placement.local_layer_indices`` 重映射（⚠ ``manifest.json`` 只记 rank 0 的 placement）。
+
+    归属由两条保证：① 同一个全局键只能出现在一个 stage（重复 ⇒ fail-closed）；
+    ② 各 stage 声明的层必须恰好铺满 ``0..N-1`` 且互不重叠
+    （:func:`graspo.core.placement_plan.assert_layer_ownership`）。
+    非层键（``embed_tokens`` / ``visual.*`` / ``norm`` / ``lm_head``）原样保留，只受 ① 约束。
+    """
+    stage_layers = {stage.pp_rank: tuple(stage.local_layer_indices) for stage in stages}
+    state: dict[str, Any] = {}
+    owners: dict[str, int] = {}
+    module_layers: dict[int, tuple[int, ...]] = {}
+    for stage in stages:
+        present: set[int] = set()
+        for key, tensor in stage.state.items():
+            global_key, global_layer = _remap_stage_key(
+                key, stage, checkpoint_name=checkpoint_name
+            )
+            if global_key in owners:
+                raise ExportError(
+                    f"native full-param checkpoint {checkpoint_name}: parameter {global_key!r} is "
+                    f"present in pp stage {owners[global_key]} and pp stage {stage.pp_rank} — each "
+                    "parameter must live in exactly one stage (refusing to pick one)"
+                )
+            owners[global_key] = stage.pp_rank
+            state[global_key] = tensor
+            if global_layer is not None:
+                present.add(global_layer)
+        module_layers[stage.pp_rank] = tuple(sorted(present))
+    try:
+        assert_layer_ownership(stage_layers, module_layers)
+    except NativeShardError as exc:
+        raise ExportError(
+            f"native full-param checkpoint {checkpoint_name}: {exc}"
+        ) from None
+    return state
+
+
 @dataclass(slots=True)
 class FullParamLoaded(LoadedShards):
     """:class:`LoadedShards` + 基座布局（键→分片/dtype/shape），供 ``_assemble`` 用。"""
 
+    #: 各 pp stage（按 pp_rank 升序）：placement 声明的层 + stage 局部权重。
+    stages: list[StageState] = field(default_factory=list)
     base_weight_map: dict[str, str] = field(default_factory=dict)
     base_files: list[str] = field(default_factory=list)
     base_index: dict[str, Any] | None = None
@@ -459,64 +561,116 @@ class NativeFullParamRankExporter(Exporter):
             )
         topology = plan.topology
         assert topology is not None  # native 形态必有拓扑
-        if topology.dp_size > 1 or topology.tp_size > 1 or topology.pp_size > 1:
+        # ``pp>1`` **已实现**（见 :func:`merge_stage_states`）；DP 副本对账与 TP 行重组没有
+        # —— 它们必须继续 fail-closed（⛔ 不许静默取一个副本或一片行）。
+        if topology.dp_size > 1 or topology.tp_size > 1:
             raise ExportError(
                 f"native full-param checkpoint {plan.checkpoint_name} declares "
                 f"dp={topology.dp_size}, tp={topology.tp_size}, pp={topology.pp_size}; this "
-                "exporter supports only a single self-contained shard (dp=1 ∧ tp=1 ∧ pp=1). "
-                "DP replica reconciliation / TP row reassembly / PP layer assembly are NOT "
-                "implemented here and MUST stay fail-closed (no silent replica or partial-shard "
-                "export) — they are a separate stage. Refusing to export."
+                "exporter handles dp=1 ∧ tp=1 only (pp may be >1: stage shards are merged by "
+                "their own placement). DP replica reconciliation and TP row reassembly are NOT "
+                "implemented and MUST stay fail-closed (no silent replica or partial-row "
+                "export). Refusing to export."
             )
 
     # ── 加载（唯一允许 import torch 的钩子之一）──────────────────────────
     def _load(self, plan: ShardPlan) -> FullParamLoaded:
-        import torch
-
         root = Path(plan.source_dir)
+        topology = plan.topology
+        assert topology is not None  # native 形态必有拓扑
         shard_paths = sorted(root.glob("rank_*.pt"))
-        if len(shard_paths) != 1:
+        if not shard_paths:
             raise ExportError(
-                f"native full-param exporter expects exactly one self-contained shard "
-                f"(dp=tp=pp=1), found {len(shard_paths)} in {root} — refusing to guess which "
-                "shard to read"
+                f"native full-param exporter found no rank_*.pt shard in {root} — refusing to "
+                "export an empty checkpoint"
             )
 
-        path = shard_paths[0]
-        try:
-            payload = torch.load(path, map_location="cpu", mmap=True, weights_only=False)
-        except TypeError:  # 旧版 torch 不支持 mmap/weights_only
-            payload = torch.load(path, map_location="cpu")
-        if not isinstance(payload, dict):
-            raise ExportError(f"Checkpoint shard {path} did not load into a mapping")
+        payloads: list[dict[str, Any]] = []
+        refs: list[ShardRef] = []
+        paths: list[Path] = []
+        stages: list[StageState] = []
+        for path in shard_paths:
+            payload = _load_payload(path)
+            if not isinstance(payload, dict):
+                raise ExportError(f"Checkpoint shard {path} did not load into a mapping")
 
-        state = payload.get("full_param_state_dict")
-        if not isinstance(state, dict) or not state:
-            raise ExportError(
-                f"Checkpoint shard {path} has no non-empty full_param_state_dict; this exporter "
-                "handles native full-parameter checkpoints only (LoRA checkpoints have an empty "
-                "full_param_state_dict and must go through the native LoRA exporter)"
-            )
-        for name in ("dp_rank", "tp_rank", "pp_rank"):
-            value = int(payload.get(name, -1))
-            if value != 0:
+            state = payload.get("full_param_state_dict")
+            if not isinstance(state, dict) or not state:
                 raise ExportError(
-                    f"Checkpoint shard {path} declares {name}={value}; the full-param exporter "
-                    "requires a single shard at rank 0 (topology truth source = payload fields)"
+                    f"Checkpoint shard {path} has no non-empty full_param_state_dict; this "
+                    "exporter handles native full-parameter checkpoints only (LoRA checkpoints "
+                    "have an empty full_param_state_dict and must go through the native LoRA "
+                    "exporter)"
                 )
-        if str(payload.get("tuner_type") or "") != "full":
-            raise ExportError(
-                f"Checkpoint shard {path} declares tuner_type="
-                f"{payload.get('tuner_type')!r}; expected 'full' (V4 format/semantics gate)"
-            )
+            if str(payload.get("tuner_type") or "") != "full":
+                raise ExportError(
+                    f"Checkpoint shard {path} declares tuner_type="
+                    f"{payload.get('tuner_type')!r}; expected 'full' (V4 format/semantics gate)"
+                )
+            dp_rank = int(payload.get("dp_rank", -1))
+            tp_rank = int(payload.get("tp_rank", -1))
+            pp_rank = int(payload.get("pp_rank", -1))
+            if dp_rank != 0 or tp_rank != 0:
+                raise ExportError(
+                    f"Checkpoint shard {path} declares dp_rank={dp_rank}, tp_rank={tp_rank}; this "
+                    "exporter merges pipeline-parallel stage shards only (dp=1 ∧ tp=1; topology "
+                    "truth source = payload fields). Refusing to read a replica/row slice"
+                )
+            if not 0 <= pp_rank < topology.pp_size:
+                raise ExportError(
+                    f"Checkpoint shard {path} declares pp_rank={pp_rank}, outside the manifest "
+                    f"pp_size={topology.pp_size} (topology truth source = manifest.json)"
+                )
+            placement = _parse_placement(payload.get("placement"), where=f"{path} placement")
+            if placement is None:
+                raise ExportError(
+                    f"Checkpoint shard {path} carries no placement record; the PP layer mapping "
+                    "(stage-local layer number → global layer number) is not inferable from "
+                    "filenames or key names — refusing to guess. ⚠ manifest.json records rank 0's "
+                    "placement only, so each shard must carry its own"
+                )
+            if (
+                placement.pp_rank != pp_rank
+                or placement.pp_size != topology.pp_size
+                or placement.tp_rank != 0
+                or placement.tp_size != 1
+            ):
+                raise ExportError(
+                    f"Checkpoint shard {path} placement declares "
+                    f"pp_size={placement.pp_size}, pp_rank={placement.pp_rank}, "
+                    f"tp_size={placement.tp_size}, tp_rank={placement.tp_rank}; the payload says "
+                    f"pp_rank={pp_rank} and the manifest says pp_size={topology.pp_size} "
+                    "(dp=1 ∧ tp=1) — refusing to derive layer numbers from a self-contradicting "
+                    "placement"
+                )
+            if not placement.local_layer_indices:
+                raise ExportError(
+                    f"Checkpoint shard {path} (pp_rank={pp_rank}) declares an empty "
+                    "placement.local_layer_indices: a stage that owns no decoder layers (the "
+                    "lm_head-only final stage of the 'qwen36_pp8_lm_head_only_final' strategy) "
+                    "is not assembled here — refusing rather than guessing its layer ownership"
+                )
 
-        ref = ShardRef(
-            name=path.name,
-            dp_rank=int(payload.get("dp_rank", 0)),
-            tp_rank=int(payload.get("tp_rank", 0)),
-            pp_rank=int(payload.get("pp_rank", 0)),
-            sha256=_file_sha256(path),
-        )
+            payloads.append(payload)
+            paths.append(path)
+            stages.append(
+                StageState(
+                    pp_rank=pp_rank,
+                    local_layer_indices=tuple(
+                        int(index) for index in placement.local_layer_indices
+                    ),
+                    state=state,
+                )
+            )
+            refs.append(
+                ShardRef(
+                    name=path.name,
+                    dp_rank=dp_rank,
+                    tp_rank=tp_rank,
+                    pp_rank=pp_rank,
+                    sha256=_file_sha256(path),
+                )
+            )
 
         base = Path(str(plan.base_model_path))
         weight_map, files, index, meta = _read_base_layout(base)
@@ -531,9 +685,10 @@ class NativeFullParamRankExporter(Exporter):
                 with safe_open(str(base / base_info["file"]), framework="pt") as handle:
                     fused_base_rows[hf_key] = handle.get_tensor(hf_key)
         return FullParamLoaded(
-            payloads=[payload],
-            shard_refs=[ref],
-            paths=[path],
+            payloads=payloads,
+            shard_refs=refs,
+            paths=paths,
+            stages=sorted(stages, key=lambda stage: stage.pp_rank),
             base_weight_map=weight_map,
             base_files=files,
             base_index=index,
@@ -543,7 +698,7 @@ class NativeFullParamRankExporter(Exporter):
 
     # ── 组装（纯张量变换 + 名称映射校验）──────────────────────────────
     def _assemble(self, loaded: FullParamLoaded, plan: ShardPlan) -> MergedHfAssembly:
-        native_state = dict(loaded.payloads[0]["full_param_state_dict"])
+        native_state = merge_stage_states(loaded.stages, checkpoint_name=plan.checkpoint_name)
         sources: dict[str, SourcePlan] = {}
         fusions: dict[str, list[str]] = {}
         copied_from_base: list[str] = []
@@ -861,9 +1016,11 @@ __all__ = [
     "MergedHfAssembly",
     "NativeFullParamRankExporter",
     "SourcePlan",
+    "StageState",
     "fused_block_assignment",
     "fused_permutation_deviations",
     "hf_source_plan",
     "match_native_full_param",
+    "merge_stage_states",
     "relative_l1",
 ]

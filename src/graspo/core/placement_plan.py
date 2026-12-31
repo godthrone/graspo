@@ -2,8 +2,33 @@
 
 纯计算件（宪法 §1.3 计算与设施分离），现位于 ``graspo.core``：flow 训练栈与
 eval 评测链路共用这一份真相源，且都不反向依赖对方。
+
+本文件同时是**分片层归属判据**的唯一真相源（``assert_layer_ownership`` /
+``stage_local_to_global_layer`` / ``NativeShardError``）：同一判据有三个消费者 ——
+``flow``（分片产出方）、``eval.sharded_merge``（LoRA 分片 → 唯一 adapter）与
+``export.exporters.native_full_param``（全参分片 → merged-hf），三者互不 import。
+
+## ``pp>1`` 的层号契约（唯一容易踩的一条）
+
+分片 payload 的 ``placement.local_layer_indices`` 记的是**全局**层号，而权重/模块的键用
+**本 stage 的局部**层号（每个 stage 都从 ``layers.0.`` 起）：
+
+=======================  =========================================  =============================
+字段                      ``pp_rank=1``（真件，pp=4）               含义
+=======================  =========================================  =============================
+``local_layer_indices``   ``[9 … 17]``                              持有哪些**全局**层
+``layers.0.*``（键名）    对应全局第 9 层                          本 stage 的第 0 个 decoder 层
+``hf_module_path``        ``…layers.9.…``                          全局路径（仅 LoRA 元数据里有）
+=======================  =========================================  =============================
+
+⇒ 两个 stage 会出现**同名不同层**的 ``layers.0.mlp.down_proj``，按下标名聚合会把它们并成
+一个（静默拼错）。层号必须经 :func:`stage_local_to_global_layer` 重映射。
+⚠ ``manifest.json`` 只记 ``rank 0`` 的 placement（``transformer_model_adapter.save_checkpoint``
+里 ``if self.rank == 0 and self.dp_rank == 0``）⇒ 逐 stage 的 placement 只能从**分片自己**的
+payload 读。
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -239,3 +264,72 @@ def placement_summary(plan: NativePlacementPlan) -> dict[str, Any]:
         "include_embeddings": plan.include_embeddings,
         "include_lm_head": plan.include_lm_head,
     }
+
+
+# ── 分片层归属判据（flow / eval / export 共用；⛔ 不各写一份）───────────────────
+
+
+class NativeShardError(Exception):
+    """native 分片拓扑/层归属不一致（fail-closed）。消息必须说清**哪一类不一致**。
+
+    ``eval.sharded_merge.ShardMergeError`` 与它是**同一个类**（那侧只是保留既有名字）。
+    """
+
+
+def assert_layer_ownership(
+    stage_layers: dict[int, tuple[int, ...]],
+    module_layers: dict[int, tuple[int | None, ...]],
+) -> None:
+    """PP 各 stage 的层归属必须①铺满 ②无重叠 ③模块落在本 stage 的层里。
+
+    ``stage_layers``: ``pp_rank -> local_layer_indices``（分片自带 placement 记录）。
+    ``module_layers``: ``pp_rank -> 该 stage 实际出现模块的**全局**层号``（见
+    :func:`stage_local_to_global_layer`；``None`` = 无层号模块如视觉塔）。
+    """
+    if not stage_layers:
+        raise NativeShardError("没有任何 pp stage 的 placement 记录 ⇒ 无法判定层归属")
+    seen: dict[int, int] = {}
+    for pp_rank, layers in sorted(stage_layers.items()):
+        if not layers:
+            raise NativeShardError(f"pp stage {pp_rank} 的 local_layer_indices 为空")
+        for idx in layers:
+            if idx in seen:
+                raise NativeShardError(
+                    f"层 {idx} 同时出现在 pp stage {seen[idx]} 与 {pp_rank} ⇒ 层归属重叠"
+                )
+            seen[idx] = pp_rank
+    n_layers = len(seen)
+    missing = sorted(set(range(n_layers)) - set(seen))
+    if missing:
+        raise NativeShardError(f"层归属有空洞：缺层 {missing[:8]}（共 {n_layers} 层）")
+    for pp_rank, layers_present in sorted(module_layers.items()):
+        allowed = set(stage_layers.get(pp_rank, ()))
+        stray = sorted(idx for idx in layers_present if idx is not None and idx not in allowed)
+        if stray:
+            raise NativeShardError(
+                f"pp stage {pp_rank} 带着不属于它的层 {stray[:8]} 的模块"
+                f"（该 stage 声明持有层 {sorted(allowed)[:8]}…，共 {len(allowed)} 层）"
+                f" ⇒ 分片与 placement 不符"
+            )
+
+
+def stage_local_to_global_layer(
+    local_layer_indices: Sequence[int], local_index: int, *, where: str
+) -> int:
+    """stage 局部层号 → **全局**层号（``layers.<local>`` ↔ ``local_layer_indices[local]``）。
+
+    依据是产出方：native 文本塔按 ``placement.local_layer_indices`` 的**顺序**建
+    ``nn.ModuleList``（``flow/backend/native/models/qwen35_36/model.py``），故该列表的第 i 项
+    就是 ``layers.i`` 的全局层号。连续区间下它与 ``min(列表) + 局部号`` 同值
+    （``eval.sharded_merge.resolve_module_identity`` 用后者对照 ``hf_module_path``）。
+
+    局部层号落在声明的范围之外 ⇒ 分片与 placement 不符 ⇒ fail-closed。
+    """
+    index = int(local_index)
+    if not 0 <= index < len(local_layer_indices):
+        raise NativeShardError(
+            f"{where}: 分片带 layers.{index}，但 placement 只声明了 "
+            f"{len(local_layer_indices)} 层（{list(local_layer_indices)[:8]}）"
+            "⇒ 分片与 placement 不符"
+        )
+    return int(local_layer_indices[index])
