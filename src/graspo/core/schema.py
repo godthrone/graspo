@@ -889,6 +889,29 @@ class GraspoFlowConfig(BaseModel):
     # `_nonfinite_skip_preauthorized()`（单一真相源，§1.4）。旧环境变量
     # `GRASPO_ALLOW_NONFINITE_GRAD_SKIP` 已按 §18.1 删除，不存在第二个来源。
     allow_nonfinite_grad_skip: bool = False
+    # ── PP 数值探针的"明细步"梯度范数阈值（缺陷 B 的诊断缺口；**默认 1000.0**）────
+    # 语义：本 rank 可训参数梯度的 L2 范数 ≥ 该阈值 ⇒ **那一步**也按"诊断步"处理：
+    #   ``pp_numeric_probe`` 行（含 ``grad_max_abs`` / argmax 张量名 / 非有限名单 /
+    #   逐层直方图 / PP 交换张量读数）除首步与失败步外**再多发一行**。
+    # 为什么需要（实测，不是算式）：PP>1 的 SFT 发散在**第 2 步**就爆（M005
+    #   ``3.72→59.25→1.21e6``；M006 ``0.57→6.64e5→2.44e6``），而明细此前只在首步
+    #   与失败步开 ⇒ 爆点那一步没有张量级明细。
+    # 为什么默认 1000.0（逐 rank ``grad_norm_mean`` 实测）：健康 0.2–4.3（M005 rank3
+    #   ``0.24–2.38``、M007 ``1.0–4.3``、M048 ``0.2–1.3``）；发散 run 里**爆点之前**的
+    #   中间读数最大 ``306``（M006 rank2，其相邻步即 ``6.64e5`` / ``2.44e6``）；爆点
+    #   O(1e5)–O(1e7) ⇒ 1000 高于全部非爆点读数（最大 306）约 3 倍、低于爆点约 100 倍。
+    # **0 或负数 = 关闭该条件**（只剩首步/失败步，逐字旧行为，且连范数都不算）。
+    # ⛔ 只多打日志：不改任何判据 / 阈值语义 / loss / 梯度 / optimizer 行为；
+    #   范数是本地只读归约，**无集合通信**（不扰动被测对象，裁定 5(B)）。
+    # ⚠ **成本登记（必须知道）**：判定本身要读回一个标量 ——
+    #   `_trainable_grad_norm()` 末尾 `float(total.sqrt().cpu())` = **每步一次阻塞 D2H**
+    #   （发生在 `wait_all(send_works)` 之后、`_sync_grads_and_step` 之前，不在取样窗口内）。
+    #   它可能与缺陷 B 的"同步点掩体"同源 ⇒ 若读数本身可疑，把本阈值设 0 关掉该条件
+    #   （关闭档连范数都不算 ⇒ 零新增同步）。这是"要多打日志"与"不扰动被测对象"的取舍，
+    #   由使用者在跑实验时按需决定，不在这里默认关掉（默认关 = 爆点步永远没有明细）。
+    # 消费点唯一：`flow/backend/native/models/qwen35_36/training_sft.py` 的 PP 路径
+    # （``grad_norm_marks_detail_step``，§1.4 单一真相源）。
+    pp_numeric_probe_detail_grad_norm_threshold: float = 1000.0
     raw_log_enabled: bool = True
     readable_log_enabled: bool = True
     synchronize_cuda_timing: bool = False

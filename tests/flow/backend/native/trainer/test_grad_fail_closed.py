@@ -45,6 +45,7 @@ from graspo.flow.backend.native.models.common.grad_probe import (  # noqa: E402
     grad_fail_reason_text,
     grad_finiteness_report,
     grad_gate_verdict,
+    grad_norm_marks_detail_step,
     reduced_grad_flags,
     step_index_one_based,
     tensor_is_finite,
@@ -450,6 +451,76 @@ class TestFirstStepProbeAddsNoCollective:
             encoding="utf-8"
         )
         assert "rank_grad_reports = [item for item in gathered_reports" in source
+
+
+class TestGradNormGatedDetailStep:
+    """★ 缺陷 B 的诊断缺口：明细步从「首步 / 失败步」扩到「**本 rank 梯度范数超阈值**」。
+
+    背景（实测读数，不是算式）：PP>1 的 SFT 发散在**第 2 步**就爆 —— M005 rank0/rank2
+    ``grad_norm_mean`` ``3.72 → 59.25 → 1.21e6``、M006 rank2 ``0.57 → 6.64e5 → 2.44e6``；
+    而 ``want_detail`` 此前只在首步/失败步开 ⇒ **爆点那一步没有** ``grad_max_abs`` /
+    argmax 张量名 / 逐层直方图。判据（fail-closed / 跳过 / loss）一字不改，只多打日志。
+    """
+
+    # 路径取模块级 `_TRAINING_MODULES` 的第一项（= training_sft.py），不抄第三份字面量。
+    _TRAINING_SFT = _TRAINING_MODULES[0]
+
+    def test_the_step_that_blows_up_becomes_a_detail_step(self) -> None:
+        """超阈值 ⇒ 触发（1e6 量级的爆点必须被覆盖）。"""
+        assert grad_norm_marks_detail_step(
+            local_grad_norm=1.21e6, detail_grad_norm_threshold=1000.0
+        )
+
+    def test_a_healthy_step_stays_a_plain_step(self) -> None:
+        """未超阈值且非首步 ⇒ 不触发（健康读数 O(0.1)–O(60) 不新增行、不新增键）。"""
+        for healthy in (0.24, 2.38, 4.34, 59.25):
+            assert not grad_norm_marks_detail_step(
+                local_grad_norm=healthy, detail_grad_norm_threshold=1000.0
+            ), healthy
+
+    def test_the_threshold_is_inclusive(self) -> None:
+        """边界：``>=``（恰好等于阈值也算诊断步）。"""
+        assert grad_norm_marks_detail_step(
+            local_grad_norm=1000.0, detail_grad_norm_threshold=1000.0
+        )
+        assert not grad_norm_marks_detail_step(
+            local_grad_norm=999.0, detail_grad_norm_threshold=1000.0
+        )
+
+    def test_knob_off_or_uncounted_norm_never_triggers(self) -> None:
+        """阈值 <= 0（关闭）或调用方未算范数（None）⇒ 第三条不成立（逐字旧行为）。"""
+        assert not grad_norm_marks_detail_step(
+            local_grad_norm=1.21e6, detail_grad_norm_threshold=0.0
+        )
+        assert not grad_norm_marks_detail_step(
+            local_grad_norm=1.21e6, detail_grad_norm_threshold=-1.0
+        )
+        assert not grad_norm_marks_detail_step(
+            local_grad_norm=None, detail_grad_norm_threshold=1000.0
+        )
+
+    def test_a_nan_norm_does_not_trigger_this_condition(self) -> None:
+        """NaN 范数不触发本条件：非有限那一步由 fail-closed 条件 ``not step_ok`` 兜住。"""
+        assert not grad_norm_marks_detail_step(
+            local_grad_norm=float("nan"), detail_grad_norm_threshold=1000.0
+        )
+
+    def test_wiring_keeps_the_first_step_and_the_blocked_step_open(self) -> None:
+        """接线钉子：首步/失败步的旧行为不得改坏；爆点步必须**落盘**（不只是内存里的读）。"""
+        source = self._TRAINING_SFT.read_text(encoding="utf-8")
+        assert (
+            "want_detail = (not step_ok) or is_first_train_batch or grad_norm_marks_detail"
+            in source
+        )
+        assert "if is_first_train_batch or grad_norm_marks_detail:" in source
+        # 阈值字段必须真被读（§7.4 不许假配置）
+        assert "self.config.native.pp_numeric_probe_detail_grad_norm_threshold" in source
+
+    def test_threshold_field_is_declared_with_the_documented_default(self) -> None:
+        """默认值 1000.0 住在 schema（单一真相源），并由 config 模板覆盖。"""
+        from graspo.core.schema import GraspoFlowConfig
+
+        assert GraspoFlowConfig().pp_numeric_probe_detail_grad_norm_threshold == 1000.0
 
 
 # ── 7) 机制探针 #4：按层/按种类的直方图 + 首/末局部层命中（纯本地，无集合通信）──

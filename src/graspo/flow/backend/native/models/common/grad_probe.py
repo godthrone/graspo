@@ -37,7 +37,8 @@ GRAD_FINITE_CHUNK_ELEMENTS = 8 << 20
 #: 诊断行里最多列出几个非有限梯度的张量名。
 #: ★ 2026-09-23（机制探针 #4 裁定）：由 5 提到 **64** —— 裁决"PP 边界先坏 vs 某层先坏"需要
 #: 看到**成片的**非有限张量（实测 pp=4 时某一 rank 75/134 个张量非有限），5 个样本看不到形状。
-#: 成本可控：该名单只进 **诊断步**（首步探针 / 失败步）的 rank_metrics 行，不进逐步序列。
+#: 成本可控：该名单只进 **诊断步**（首步探针 / 失败步 / 梯度范数超阈值的步）的
+#: rank_metrics 行，不进逐步序列（诊断步的判定见 :func:`grad_norm_marks_detail_step`）。
 MAX_NONFINITE_GRAD_NAMES = 64
 
 #: 判据原因码（写进诊断行；人读映射见 :func:`grad_fail_reason_text`）。
@@ -229,8 +230,8 @@ def pp_exchange_readings(
 ) -> list[dict[str, Any]]:
     """``(direction, name, tensor)`` 列表 → 读数列表（``None`` 张量跳过；条数有上限）。
 
-    **零集合通信**：只做本地归约；调用方把它塞进既有的诊断行（首步探针 / 失败步），
-    健康步**不新增任何行、不新增任何键**。
+    **零集合通信**：只做本地归约；调用方把它塞进既有的诊断行（首步探针 / 失败步 /
+    梯度范数超阈值的步），健康步**不新增任何行、不新增任何键**。
     """
     out: list[dict[str, Any]] = []
     for direction, name, tensor in items:
@@ -336,7 +337,8 @@ def grad_finiteness_report(
     :param named_parameters: ``model.named_parameters()``（``(name, param)`` 可迭代）
     :param with_max_abs: 是否额外计算全局 ``grad_max_abs`` 与 argmax 张量名。
         **默认 False**：那需要对每个梯度再做一遍 ``max|·|`` 归约；每步都算会显著加开销，
-        而"是否被单个元素支配"只在**诊断步**（首步探针 / 失败步）才需要。
+        而"是否被单个元素支配"只在**诊断步**（首步探针 / 失败步 / 梯度范数超阈值的步，
+        见 :func:`grad_norm_marks_detail_step`）才需要。
     :param max_nonfinite_names: 最多记录几个非有限梯度的张量名（前 N 个）。
     :returns: 只读报告 dict（键名即落盘字段名）：``trainable_tensor_count`` /
         ``grad_populated_count`` / ``grad_missing_count`` / ``grad_nonfinite_count`` /
@@ -525,3 +527,40 @@ def step_index_one_based(call_index: int) -> int:
     :returns: 1-based 的批序号（与 ``global_step`` 同口径）
     """
     return int(call_index) + 1
+
+
+def grad_norm_marks_detail_step(
+    *,
+    local_grad_norm: float | None,
+    detail_grad_norm_threshold: float,
+) -> bool:
+    """本 rank 的梯度 L2 范数是否把本步升级为**诊断步**（只多打日志，不改任何判据）。
+
+    **为什么需要它（缺陷 B 的诊断缺口）**：``pp_numeric_probe`` 行的张量级明细
+    （``grad_max_abs`` / argmax 张量名 / 非有限名单 / 逐层直方图）此前只在**首步**
+    与**失败步**开，而 PP>1 的 SFT 发散实测在**第 2 步**就爆 —— 逐 rank
+    ``grad_norm_mean`` 读数：M005 rank0/rank2 ``3.72 → 59.25 → 1.21e6``；
+    M006 rank2 ``0.57 → 6.64e5 → 306 → 2.44e6`` ⇒ **爆点那一步恰好没有张量级明细**。
+    判据（fail-closed / 跳过 / loss）一字不改，只是让"爆点步"也算诊断步。
+
+    阈值（``native.pp_numeric_probe_detail_grad_norm_threshold``）为什么默认 ``1000.0``：
+    实测（逐 rank ``grad_norm_mean``）健康 0.2–4.3（M005 rank3 ``0.24–2.38``、M007
+    ``1.0–4.3``、M048 ``0.2–1.3``）；发散 run 里**爆点之前**的中间读数最大 ``306``
+    （M006 rank2，相邻步即 ``6.64e5`` / ``2.44e6``）；爆点 O(1e5)–O(1e7)
+    ⇒ 1000 高于全部非爆点读数约 3 倍（不天天触发）、低于爆点约 100 倍（覆盖 1e6 量级）。
+    ``<= 0`` ⇒ 本条件关闭（只剩首步/失败步，逐字旧行为）。
+
+    :param local_grad_norm: 本 rank 可训参数梯度的 L2 范数（不含 clip，NaN 原样透出）。
+        ``None`` = 调用方**未算**范数（阈值关闭时不调用 ``_trainable_grad_norm``，
+        保证关闭档零新增开销）⇒ 本条件不成立。NaN 时 ``NaN >= 阈值`` 为 ``False``：
+        非有限梯度那一步由 fail-closed 条件（``not step_ok``）兜住，不依赖本条件。
+        ⚠ **成本登记**：算这个范数要一次标量回读（``_trainable_grad_norm`` 末尾的
+        ``.cpu()``）⇒ 每步一次阻塞 D2H。它落在 ``wait_all(send_works)`` 之后、
+        ``_sync_grads_and_step`` 之前（**不在**交换张量取样窗口内），但仍是一个新的
+        每步同步点 ⇒ 若读数可疑，把阈值设 0 关闭该条件（关闭档连范数都不算）。
+    :param detail_grad_norm_threshold: 阈值（语义见上）
+    :returns: 本步是否因梯度范数超阈值而成为诊断步
+    """
+    if local_grad_norm is None or detail_grad_norm_threshold <= 0.0:
+        return False
+    return local_grad_norm >= detail_grad_norm_threshold

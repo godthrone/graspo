@@ -103,6 +103,13 @@ native:
   # 旧环境变量 GRASPO_ALLOW_NONFINITE_GRAD_SKIP 已删除（§7.1/§18.1）：它是产物相关
   # 的预授权开关，必须随 config 备份（§8.5）才能复现"为什么这次允许继续"。
   allow_nonfinite_grad_skip: false
+  # PP 数值探针的"明细步"梯度范数阈值（诊断，**默认 1000.0**；0 或负数 = 关闭）。
+  # 语义：本 rank 可训梯度的 L2 范数 ≥ 阈值 ⇒ 那一步也按诊断步处理（多发一行
+  # pp_numeric_probe，含 grad_max_abs / argmax 张量名 / 逐层直方图 / 交换张量读数）。
+  # 为什么：PP>1 的 SFT 发散实测在第 2 步就爆（M005 3.72→59.25→1.21e6），而明细
+  # 此前只在首步/失败步开 ⇒ 爆点那一步没有张量级明细。健康读数 O(0.1)–O(60)，
+  # 爆点 O(1e5)–O(1e7) ⇒ 1000 不天天触发又能覆盖 1e6 量级。只多打日志，不改判据。
+  pp_numeric_probe_detail_grad_norm_threshold: 1000.0
   raw_log_enabled: true
   readable_log_enabled: true
   synchronize_cuda_timing: false

@@ -19,6 +19,7 @@ from graspo.flow.backend.native.models.common.grad_probe import (
     PP_NUMERIC_PROBE_PHASE,
     grad_fail_reason_text,
     grad_gate_verdict,
+    grad_norm_marks_detail_step,
     pp_exchange_readings,
     read_diag_variant,
     reduced_grad_flags,
@@ -646,8 +647,9 @@ class _Qwen35SFTTrainingMethods:
         # 为什么必须**在交换点就地取数**：`stage_input`/`grad_output` 在 backward 结束后即被
         # 释放（`records[chunk_idx] = None`），**事后取不到**。
         # 成本与纪律：每 chunk ≤4 个张量 × (isfinite + max|·|) 两次本地归约；**不改张量、
-        # 不改数值、无任何集合通信**；读数**只进诊断行**（首步探针 / 失败步）⇒ 健康步
-        # 不新增行、不新增键（见 tests/flow/backend/native/trainer/test_grad_fail_closed.py 的钉子）。
+        # 不改数值、无任何集合通信**；读数**只进诊断行**（首步探针 / 失败步 /
+        # 梯度范数超阈值的步，见 ``want_detail``）⇒ 健康步不新增行、不新增键
+        # （见 tests/flow/backend/native/trainer/test_grad_fail_closed.py 的钉子）。
         exchange_readings: list[dict[str, Any]] = []
         # #1b（2026-09-23 裁定）：**发送完成后**再读一次同一 buffer，用于分离
         # "我们的读数时刻不对（仪器问题甲）" 与 "通信真不保真（乙）"。
@@ -847,10 +849,25 @@ class _Qwen35SFTTrainingMethods:
         # 转 1-based —— P16 统一口径（2026-09-23 裁定）
         batch_index_0based = int(self._train_batch_call_index)
         is_first_train_batch = batch_index_0based == 0
-        # 诊断步（首步 / 本步要拦）才做第二遍 `max|·|` 归约：让落盘行带上
-        # ``grad_max_abs`` 与 argmax 张量名（"范数是否被单个元素支配"的区分钥匙）。
-        # 条件由 WORLD 归约后的标志决定 ⇒ 各 rank 一致，不会造成集合错配。
-        want_detail = (not step_ok) or is_first_train_batch
+        # 诊断步（首步 / 本步要拦 / **本 rank 梯度范数超阈值**）才做第二遍 `max|·|` 归约：
+        # 让落盘行带上 ``grad_max_abs`` 与 argmax 张量名（"范数是否被单个元素支配"的
+        # 区分钥匙）。前两条由 WORLD 归约后的标志决定 ⇒ 各 rank 一致，不会造成集合错配。
+        # ★ 第三条（缺陷 B 的诊断缺口）：明细此前只在首步/失败步开，而 PP>1 的 SFT
+        #   发散实测在**第 2 步**就爆（M005: 3.7→59→1.2e6；M006: 0.57→6.6e5）⇒ 爆点
+        #   那一步没有张量级明细。阈值 = ``native.pp_numeric_probe_detail_grad_norm_threshold``
+        #   （默认 1000.0；<=0 关闭 ⇒ 连范数都不算，零新增开销）。
+        #   范数是**本地只读**归约（与失败路径的读数同源），**无集合通信** ⇒ 不扰动被测对象。
+        #   ⛔ 只多打日志：判据 / 阈值语义 / loss / 梯度 / optimizer 一字不改。
+        detail_grad_norm_threshold = float(
+            self.config.native.pp_numeric_probe_detail_grad_norm_threshold
+        )
+        grad_norm_marks_detail = grad_norm_marks_detail_step(
+            local_grad_norm=(
+                self._trainable_grad_norm() if detail_grad_norm_threshold > 0.0 else None
+            ),
+            detail_grad_norm_threshold=detail_grad_norm_threshold,
+        )
+        want_detail = (not step_ok) or is_first_train_batch or grad_norm_marks_detail
         local_grad_detail = (
             self.model.gradient_finiteness_report(with_max_abs=True) if want_detail else local_grad
         )
@@ -892,7 +909,9 @@ class _Qwen35SFTTrainingMethods:
             skipped_nonfinite = chunk_count
 
         self._train_batch_call_index += 1
-        if is_first_train_batch:
+        # ★ 缺陷 B：除首步外，**本 rank 梯度范数超阈值的那一步（爆点步）**也发这一行
+        #   ——payload 与首步逐字同构（不新增键），否则爆点步只有逐步指标、没有张量级明细。
+        if is_first_train_batch or grad_norm_marks_detail:
             # R3（2026-09-23）：首步逐 rank 数值探针——**只增行、不新增集合通信、
             # 不参与判据**。明细（``grad_max_abs`` / argmax 张量名）由本 rank 另算一次
             # （只发生在首步/诊断步），用于回答"范数是否被单个元素支配"。
