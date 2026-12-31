@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """GRASPO 本期 54 档测试矩阵生成器（重写版，替代旧的全排列生成器）。
 
-职责：把 `docs/capability-matrix.md` §7 的 54 档实测台账（T001–T054）逐档
+职责：把 54 档实测台账（T001–T054；原 `docs/capability-matrix.md` §7，该 md 已退役）逐档
 翻译成「配置骨架 + 运行清单」，供后续 GPU 实验按档执行。生成物：
 
   - `samples/configs/matrix54/T###.yaml` —— 每档一个配置骨架
@@ -599,7 +599,7 @@ NATIVE_REPLAY_BUFFER_OPTIMIZE_THRESHOLD = NATIVE_ROLLOUT_QUEUE_BATCH_SIZE * ROLL
 #: 配置层对这两个算法**接受**、对 `cpt|opd + native` **fail-closed 拒绝**；路由表
 #: （`core/discovery._REGISTRY_BY_TRAIN_METHOD`）把它们分别落到 `graspo.cpt_backends` /
 #: `graspo.opd_backends`。⇒ 本生成器**不再**把这两类档判为 `blocked`。
-#: 依据：`docs/capability-matrix.md` §4（CPT · ms-swift = ⚠️ 未验证；OPD · ms-swift = ⚠️ 未验证；
+#: 依据：能力矩阵（CPT · ms-swift = ⚠️ 未验证；OPD · ms-swift = ⚠️ 未验证；
 #: 两者 native 侧 = ⛔ 不支持）。
 CPT_OPD_UNBLOCKED_NOTE = (
     "CPT/OPD 的**配置通道**已由 WP-X3 落地（train_method 枚举 + 专用注册表 + ms-swift "
@@ -1152,8 +1152,7 @@ STEP_GATE_APPLICABLE = "applicable"
 STEP_GATE_NOT_APPLICABLE_STRUCTURAL = "not_applicable_structural"
 STEP_GATE_REVIEW_REQUIRED = "review_required"
 
-#: **正式记录门槛的 optimizer step 下限**（``docs/capability-matrix.md`` §6「正式记录门槛」：
-#: 每档 ≥1 完整 epoch 且 ≥5 optimizer step）。
+#: **正式记录门槛的 optimizer step 下限**（每档 ≥1 完整 epoch 且 ≥5 optimizer step）。
 #: ★ **AF1/指挥官裁定：这个值一个都不动**（2026-09-21）。它不是"按档折算"的软门槛——
 #: 它要拦的是"压根没训练"这个实质问题；结构上跑不到它的档走**显式的第三态**
 #: （``step_gate_applicability == not_applicable_structural``），**不是**把门槛降下来。
@@ -2102,7 +2101,7 @@ def build_manifest(
 
     manifest: dict[str, Any] = {
         "schema_version": 1,
-        "source": "docs/capability-matrix.md §6/§7",
+        "source": "54 档档位定义（v1 快照；原 docs/capability-matrix.md §6/§7 已退役）",
         "counts": {
             "total": len(entries),
             "by_algorithm": _count_by(entries, "algorithm"),
@@ -2394,7 +2393,10 @@ def _step_gate_audit(entries: list[dict[str, Any]]) -> dict[str, Any]:
                 )
     return {
         "threshold": FORMAL_GATE_MIN_OPTIMIZER_STEPS,
-        "threshold_source": "docs/capability-matrix.md §6「正式记录门槛」（AF1/指挥官裁定：不放宽）",
+        "threshold_source": (
+            "正式记录门槛 = src/graspo/core/result_judge.py::MIN_OPTIMIZER_STEPS"
+            "（AF1/指挥官裁定：不放宽）"
+        ),
         "rule": (
             "reachable >= threshold ⇒ 门槛照常判；reachable < threshold ⇒ 判「⚠ 口径不可测」"
             "（不是 ❌ 失败，也不是 ✅ 通过）"

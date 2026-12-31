@@ -649,7 +649,7 @@ def strip_sanctioned(text: str) -> str:
 #:   形态判据（防"`evidence` 作普通英文词"误报）：
 #:     ① 必须有 `evidence/` **目录形态**（带斜杠）；② 其后必须是**一位路径字符**起头；
 #:     ③ 必须以 `.md` **文件后缀**或**省略号**（`evidence/54-…`）收尾。
-#:   ⇒ 裸英文词 `evidence-based`、仓内公开文件 `docs/capability-matrix.md`、历史底稿名
+#:   ⇒ 裸英文词 `evidence-based`、仓内公开文件 `docs/architecture.md`、历史底稿名
 #:     `13-base-rerun-variance.md`（无 `evidence/` 前缀、已归档）**均不命中**。
 EVIDENCE_PATH_PATTERN = r"evidence/[^\s，。；、）)」』\"']*?(?:\.md\b|…)"
 

@@ -83,7 +83,7 @@ PATTERNS = [
 ) + [
     # ★ 内部证据路径形态（同源常量 `build_official.EVIDENCE_PATH_PATTERN`）
     #   形态判据：必须 `evidence/` 目录形态 ＋ 一位路径字符起头 ＋ `.md` 后缀或省略号收尾
-    #   ⇒ ⛔ 不误伤普通英文词 `evidence-based`、仓内公开文件 `docs/capability-matrix.md`。
+    #   ⇒ ⛔ 不误伤普通英文词 `evidence-based`、仓内公开文件 `docs/architecture.md`。
     (_bo.EVIDENCE_PATH_PATTERN, "内部证据路径（发布件不得出现）"),
 ] + [
     # ★ 内部开发过程词（同源常量 `build_official.DEV_CHURN_TERMS`，⛔ 不另抄）

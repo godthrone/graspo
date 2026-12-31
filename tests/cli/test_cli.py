@@ -136,7 +136,7 @@ def test_readmes_document_single_yaml_entry_and_exports():
 #:
 #: **为什么不枚举文件、也不断言个数**（2026-09-19 由指挥官裁定改成本质不脆的形式）：
 #: 旧版断言 ``tracked_markdown == {5 个具体文件名}``。那条断言**在 HEAD 上就是红的**
-#: ——实际有 21 个 tracked ``.md``（``docs/capability-matrix.md`` + 16 个
+#: ——实际有 21 个 tracked ``.md``（含 16 个
 #: ``samples/configs/matrix54/T###.blocked.md``），只是因为 ``tests/cli/`` 在无 torch
 #: 的机器上收集期就报错而没人看见。它同时犯两个错：
 #:   ① **枚举式**：每新增一个合法文档就要改一次测试（脆弱）；

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source": "docs/capability-matrix.md §6/§7",
+  "source": "54 档档位定义（v1 快照；原 docs/capability-matrix.md §6/§7 已退役）",
   "counts": {
     "total": 54,
     "by_algorithm": {
@@ -327,7 +327,7 @@
   },
   "step_gate_audit": {
     "threshold": 5,
-    "threshold_source": "docs/capability-matrix.md §6「正式记录门槛」（AF1/指挥官裁定：不放宽）",
+    "threshold_source": "正式记录门槛 = src/graspo/core/result_judge.py::MIN_OPTIMIZER_STEPS（AF1/指挥官裁定：不放宽）",
     "rule": "reachable >= threshold ⇒ 门槛照常判；reachable < threshold ⇒ 判「⚠ 口径不可测」（不是 ❌ 失败，也不是 ✅ 通过）",
     "structural_limited_tiers": [
       {

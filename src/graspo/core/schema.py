@@ -16,14 +16,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 TunerType = Literal["lora", "full"]
 
 #: 训练方法（算法）枚举 —— **全项目唯一真相源**（宪法 §1.4）。
-#: 与能力矩阵 `docs/capability-matrix.md` §4「算法」行一一对应：
+#: 与能力矩阵 `docs/capability-matrix.data.json` 的「算法」列一一对应：
 #: ``graspo`` = GRASPO(RL)、``sft`` = 监督微调、``cpt`` = 继续预训练、
 #: ``opd`` = on-policy 蒸馏。新增算法 = 此字面量加一个取值（§1.2 对扩展开放），
 #: 具体实现由 ``core/discovery.py`` 的注册表路由解析。
 TrainMethod = Literal["graspo", "sft", "cpt", "opd"]
 
 #: ``train_method`` → **支持它的后端**（单一真相源，宪法 §1.4）。
-#: 依据 `docs/capability-matrix.md` §4：CPT / OPD 在 **native 侧就是 `⛔ 不支持`**
+#: 依据 `docs/capability-matrix.data.json`：CPT / OPD 档**只有 ms-swift**（native 侧 `⛔ 不支持`）
 #: ⇒ 这里 fail-closed，而不是把它们静默路由到 SFT/RL 训练器（那等于拿着
 #: 另一种算法去训练，属宪法 §3.4 的"坏退路"）。
 TRAIN_METHOD_BACKENDS: dict[str, tuple[str, ...]] = {
@@ -1074,7 +1074,7 @@ class MsSwiftConfig(BaseModel):
     # （上游 4.5.3：`arguments/tuner_args.py:122-124` + `_init_multimodal_full`；
     # Megatron 通道 `megatron/arguments/megatron_args.py:451` 同为 True），即
     # "只训语言主干"。而 graspo 的「全量（全参）」承诺"训练全部权重"
-    # （`docs/capability-matrix.md` §4），native 侧也确实放开了全部参数。
+    # （`docs/capability-matrix.data.json` 里 `tuner_type: full` 的档），native 侧也确实放开了全部参数。
     # ⇒ 为消除**两后端语义分叉**，full 模式下这两个开关默认解析为 `false` 并显式
     # 透传（LoRA 模式完全不透传——逐字保持原行为）。
     # None = 用上述模式默认值；显式 true/false = 用户覆盖（唯一真相源，只有这一处开关）。
