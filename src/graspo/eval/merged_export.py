@@ -57,7 +57,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
 
 # ★ 导出失败类型与"输出目录防呆"实现的**唯一真相源**已升格为 ``graspo.export``：
 #   · ``ExportError``（§2.4 公开错误契约）；
@@ -333,6 +335,15 @@ def _assert_loader_class_matches_base(base: Any, shape: BaseModelShape) -> None:
         )
 
 
+class FormChannelEntry(BaseModel):
+    """一个形态的可用评测通道（``status`` 只允许 ``available`` / ``missing`` 两态）。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    channel: str
+    status: Literal["available", "missing"]
+
+
 class CheckpointKind(StrEnum):
     """checkpoint 形态。"""
 
@@ -363,10 +374,10 @@ class CheckpointClassification:
 #: ★★ 单一真源：`form → 可用评测通道`（守卫与导出器**都读它**，§1.4）。
 #: ★ 背景（2026-10-13 实测缺口）：`run_guards form` 认 `manifest.json`/`rank_*.pt` ⇒ 报 `native_rank`，
 #:   但导出器**没有**该通道 ⇒ "形态探测通过、通道却不存在" ⇒ 起跑前必须 fail-closed。
-FORM_CHANNELS: dict[str, dict[str, str]] = {
-    "base_model": {"channel": "direct-serve", "status": "available"},
-    "adapter": {"channel": "merge-adapter", "status": "available"},
-    "native_graspo": {"channel": "merge-native-safetensors", "status": "available"},
+FORM_CHANNELS: dict[str, FormChannelEntry] = {
+    "base_model": FormChannelEntry(channel="direct-serve", status="available"),
+    "adapter": FormChannelEntry(channel="merge-adapter", status="available"),
+    "native_graspo": FormChannelEntry(channel="merge-native-safetensors", status="available"),
     # ★★ native `final`（`manifest.json` + `rank_*_tp_*_pp_*.pt`）：★★ **当前未实现** ——
     #    `classify_checkpoint` **不认**该形态（拒绝路径见本文件 `:395`），⇒ `graspo export` 会抛
     #    `ExportError: cannot classify checkpoint … (entries: ['manifest.json','rank_*.pt'])`。
@@ -387,23 +398,24 @@ FORM_CHANNELS: dict[str, dict[str, str]] = {
     #    ★ 与今日"虚标"事故的区别：★ 那次只有 T024 的历史叙述（来源未查明、git 无实现）⇒ 标 `missing`；
     #      ★ 本次是**实现＋行为＋端到端三齐** ⇒ 可翻。
     #    ★ 前置条件：★ **评测须在能跑通转换的环境/部署树下执行**（★ 镜像内**烘入的是旧代码**、评测靠 `-v $T:…` 覆盖）。
-    "native_rank": {"channel": "graspo-export-merged-hf", "status": "available"},
+    "native_rank": FormChannelEntry(channel="graspo-export-merged-hf", status="available"),
 }
 
 
 def form_channel_status(form: str) -> str:
     """返回该形态的通道状态；未登记 = ``"unregistered"``。"""
     e = FORM_CHANNELS.get(str(form))
-    return e["status"] if e else "unregistered"
+    return e.status if e is not None else "unregistered"
 
 
 def assert_form_has_channel(form: str) -> None:
     """★ 起跑前断言：该 `form` 必须有**可用评测通道**，否则 fail-closed（⛔ 不允许跑到评测才发现没通道）。"""
     st = form_channel_status(form)
     if st != "available":
+        entry = FORM_CHANNELS.get(str(form))
         raise ExportError(
             f"form={form!r} 无可用评测通道（status={st}）："
-            f"通道={FORM_CHANNELS.get(str(form), {}).get('channel', '未登记')} ⇒ fail-closed（⛔ 不得静默起跑）")
+            f"通道={entry.channel if entry is not None else '未登记'} ⇒ fail-closed（⛔ 不得静默起跑）")
 
 
 def classify_checkpoint(path: str | Path) -> CheckpointClassification:

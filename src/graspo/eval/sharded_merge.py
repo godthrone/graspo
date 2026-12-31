@@ -46,6 +46,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from graspo.core.placement_plan import NativeShardError, assert_layer_ownership
 
 #: native 分片的文件命名（``transformer_model_adapter.save_checkpoint`` 是唯一产出者）。
@@ -79,6 +81,44 @@ _PEFT_SUFFIX = {"a": ".lora_A.weight", "b": ".lora_B.weight"}
 #: （:func:`assert_layer_ownership`）是全参 PP 拼装（``export``）与 LoRA 合并**共用**的，
 #: 故一并下沉。这里保留既有名字（本模块的 raise 与全部单测都按它断言）。
 ShardMergeError = NativeShardError
+
+
+class ShardLoraPiece(BaseModel):
+    """某个 ``(pp_rank, tp_rank)`` 上一个 LoRA 矩阵的分片：张量 + 它的元数据记录。"""
+
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+
+    pp_rank: int
+    tp_rank: int
+    tensor: Any
+    metadata: dict[str, Any]
+
+
+class ModuleLoraPieces(BaseModel):
+    """一个模块的 A/B 两张矩阵在各 stage/tp 上的分片表（**累加器 ⇒ mutable**）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    a: list[ShardLoraPiece] = Field(default_factory=list)
+    b: list[ShardLoraPiece] = Field(default_factory=list)
+
+
+class DriftBucket(BaseModel):
+    """按 ``(shard_kind, matrix)`` 归类的复制漂移汇总（**累加器 ⇒ mutable**）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    shard_kind: str
+    matrix: str
+    n_tensors: int = 0
+    n_not_bitwise: int = 0
+    max_abs: float = 0.0
+    max_ulp: float = 0.0
+    ulp_p50_max: float = 0.0
+    ulp_p90_max: float = 0.0
+    ulp_p99_max: float = 0.0
+    n_beyond_ulp: int = 0
+    n_elements: int = 0
 
 
 # ── 纯文件系统 / 纯字符串层（不 import torch，可无 GPU 单测）────────────────────
@@ -666,16 +706,16 @@ def _full_dim_of(
     module: str,
     role: str,
     kind: str,
-    pieces: list[tuple[int, Any, dict[str, Any]]],
+    pieces: list[ShardLoraPiece],
 ) -> int:
     """由元数据推出完整维度：不猜、不取基座权重、只读分片声明的坐标。"""
     if role == "a":
-        stops = [int(m.get("col_stop") or 0) for _, _, _, m in pieces]
+        stops = [int(piece.metadata.get("col_stop") or 0) for piece in pieces]
         if kind != "in" or not stops or max(stops) <= 0:
             raise ShardMergeError(f"{module}.lora_a: shard_kind={kind} 无有效 col_stop")
         return max(stops)
-    row_stops = [int(m.get("row_stop") or 0) for _, _, _, m in pieces]
-    indices = [i for _, _, _, m in pieces for i in (m.get("row_indices") or [])]
+    row_stops = [int(piece.metadata.get("row_stop") or 0) for piece in pieces]
+    indices = [i for piece in pieces for i in (piece.metadata.get("row_indices") or [])]
     if indices:
         return max(max(indices) + 1, max(row_stops, default=0))
     if kind == "rows":
@@ -683,6 +723,15 @@ def _full_dim_of(
     if max(row_stops, default=0) <= 0:
         raise ShardMergeError(f"{module}.lora_b: shard_kind={kind} 无有效 row_stop")
     return max(row_stops)
+
+
+def _role_pieces(pieces: ModuleLoraPieces, role: str) -> list[ShardLoraPiece]:
+    """取该模块某一矩阵角色的分片表（``role`` 只允许 ``"a"`` / ``"b"``）。"""
+    if role == "a":
+        return pieces.a
+    if role == "b":
+        return pieces.b
+    raise ShardMergeError(f"未知的 LoRA 矩阵角色：{role!r} ⇒ fail-closed")
 
 
 # ── 主入口 ──────────────────────────────────────────────────────────────────
@@ -867,7 +916,7 @@ def merge_lora_shards(
 
     # ── ④ 逐模块拼回（顺序 = canonical 分片里 lora_state_dict 的落盘顺序，pp 按 stage 串起来）──
     merged: dict[str, Any] = {}
-    per_module: dict[str, dict[str, list[tuple[int, Any, dict[str, Any]]]]] = {}
+    per_module: dict[str, ModuleLoraPieces] = {}
     kinds: dict[str, str] = {}
     hf_paths: dict[str, str | None] = {}
     native_names: dict[str, str] = {}
@@ -929,7 +978,7 @@ def merge_lora_shards(
 
     checkpoint_dtypes: dict[str, str] = {}
     for module, kind in kinds.items():
-        per_module[module] = {"a": [], "b": []}
+        per_module[module] = ModuleLoraPieces()
         hf_path = hf_paths.get(module)
         layer_match = re.search(r"(?:^|\.)layers\.(\d+)\.", hf_path or "")
         layer = int(layer_match.group(1)) if layer_match else None
@@ -969,21 +1018,25 @@ def merge_lora_shards(
                         raise ShardMergeError(f"pp{pp_rank}/tp{tp_rank} 缺张量 {key}（{module}）")
                     tensor = state[key]
                     checkpoint_dtypes.setdefault(str(tensor.dtype), f"{module}.lora_{role}")
-                    per_module[module][role].append((pp_rank, tp_rank, tensor, meta))
+                    _role_pieces(per_module[module], role).append(
+                        ShardLoraPiece(
+                            pp_rank=pp_rank, tp_rank=tp_rank, tensor=tensor, metadata=meta
+                        )
+                    )
         for role in ("a", "b"):
-            pieces = per_module[module][role]
+            pieces = _role_pieces(per_module[module], role)
             if not pieces:
                 raise ShardMergeError(
                     f"{module}.lora_{role} 在没有任何 stage/tp 上出现 ⇒ fail-closed"
                 )
-            tp_ranks = {tp for _, tp, _, _ in pieces}
-            stages_present = {pp for pp, _, _, _ in pieces}
+            tp_ranks = {piece.tp_rank for piece in pieces}
+            stages_present = {piece.pp_rank for piece in pieces}
             if tp_ranks != set(range(layout.tp_size)):
                 raise ShardMergeError(
                     f"{module}.lora_{role} 只在 tp rank {sorted(tp_ranks)} 上出现"
                     f"（应覆盖 0..{layout.tp_size - 1}）⇒ 分片缺失"
                 )
-            dtypes = {t.dtype for _, _, t, _ in pieces}
+            dtypes = {piece.tensor.dtype for piece in pieces}
             if len(dtypes) > 1:
                 # ★ 同一逻辑矩阵的各分片必须同一 dtype：混 dtype 会被静默提升/降级，
                 #   一旦输入是"看起来像 bf16 的 fp32"就会悄悄改值而不报错。
@@ -992,7 +1045,7 @@ def merge_lora_shards(
                     f" ⇒ fail-closed（分片契约要求同一存储精度）"
                 )
             if len(tp_ranks) > 1:
-                dtypes_seen = {str(t.dtype) for _, _, t, _ in pieces}
+                dtypes_seen = {str(piece.tensor.dtype) for piece in pieces}
                 if len(dtypes_seen) > 1:
                     raise ShardMergeError(
                         f"{module}.lora_{role} 跨 tp rank 的 dtype 不一致：{sorted(dtypes_seen)}"
@@ -1008,13 +1061,13 @@ def merge_lora_shards(
         kind = kinds[module]
         tensors: dict[str, Any] = {}
         for role in ("a", "b"):
-            pieces = per_module[module][role]
+            pieces = _role_pieces(per_module[module], role)
             if role in REPLICATED_MATRIX[kind]:
                 tensors[role] = _replicated(
                     module,
                     role,
                     kind,
-                    [((pp, tp), tensor) for pp, tp, tensor, _ in pieces],
+                    [((piece.pp_rank, piece.tp_rank), piece.tensor) for piece in pieces],
                     policy,
                     receipt.replica_drift,
                 )
@@ -1024,7 +1077,7 @@ def merge_lora_shards(
                     module,
                     role,
                     kind,
-                    [(tp, tensor, meta) for _, tp, tensor, meta in pieces],
+                    [(piece.tp_rank, piece.tensor, piece.metadata) for piece in pieces],
                     full,
                     receipt.replica_drift,
                     policy,
@@ -1063,36 +1116,24 @@ def merge_receipt_summary(receipt: MergeReceipt) -> str:
     )
 
 
-def _drift_by_class(receipt: MergeReceipt) -> dict[str, dict[str, Any]]:
+def _drift_by_class(receipt: MergeReceipt) -> dict[str, DriftBucket]:
     """把复制张量漂移按 ``(shard_kind, matrix)`` 归类汇总（支持矩阵与定性报告用）。"""
-    buckets: dict[str, dict[str, Any]] = {}
+    buckets: dict[str, DriftBucket] = {}
     for drift in receipt.replica_drift:
         key = f"{drift.shard_kind}.lora_{drift.matrix}"
         bucket = buckets.setdefault(
             key,
-            {
-                "shard_kind": drift.shard_kind,
-                "matrix": drift.matrix,
-                "n_tensors": 0,
-                "n_not_bitwise": 0,
-                "max_abs": 0.0,
-                "max_ulp": 0.0,
-                "ulp_p50_max": 0.0,
-                "ulp_p90_max": 0.0,
-                "ulp_p99_max": 0.0,
-                "n_beyond_ulp": 0,
-                "n_elements": 0,
-            },
+            DriftBucket(shard_kind=drift.shard_kind, matrix=drift.matrix),
         )
-        bucket["n_tensors"] += 1
-        bucket["n_not_bitwise"] += 0 if drift.bitwise_equal else 1
-        bucket["max_abs"] = max(bucket["max_abs"], drift.max_abs)
-        bucket["max_ulp"] = max(bucket["max_ulp"], drift.max_ulp)
-        bucket["ulp_p50_max"] = max(bucket["ulp_p50_max"], drift.ulp_p50)
-        bucket["ulp_p90_max"] = max(bucket["ulp_p90_max"], drift.ulp_p90)
-        bucket["ulp_p99_max"] = max(bucket["ulp_p99_max"], drift.ulp_p99)
-        bucket["n_beyond_ulp"] += drift.n_beyond_ulp
-        bucket["n_elements"] += drift.n_elements
+        bucket.n_tensors += 1
+        bucket.n_not_bitwise += 0 if drift.bitwise_equal else 1
+        bucket.max_abs = max(bucket.max_abs, drift.max_abs)
+        bucket.max_ulp = max(bucket.max_ulp, drift.max_ulp)
+        bucket.ulp_p50_max = max(bucket.ulp_p50_max, drift.ulp_p50)
+        bucket.ulp_p90_max = max(bucket.ulp_p90_max, drift.ulp_p90)
+        bucket.ulp_p99_max = max(bucket.ulp_p99_max, drift.ulp_p99)
+        bucket.n_beyond_ulp += drift.n_beyond_ulp
+        bucket.n_elements += drift.n_elements
     return dict(sorted(buckets.items()))
 
 
@@ -1146,7 +1187,10 @@ def audit_shards(
             keys=receipt.keys,
             dp_replicas_bitwise_equal=receipt.dp_replicas_bitwise_equal,
             policy=receipt.policy.describe(),
-            drift_by_class=_drift_by_class(receipt),
+            # 报告是 JSON 载荷：归桶模型在这条边界上转回 plain dict（键序＝字段声明序）。
+            drift_by_class={
+                key: bucket.model_dump() for key, bucket in _drift_by_class(receipt).items()
+            },
             drift_summary=receipt.as_dict()["replica_drift_summary"],
         )
     del merged, torch

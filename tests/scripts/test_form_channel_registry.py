@@ -13,6 +13,7 @@ import pytest
 from graspo.eval.merged_export import (
     FORM_CHANNELS,
     ExportError,
+    FormChannelEntry,
     assert_form_has_channel,
     form_channel_status,
 )
@@ -27,20 +28,28 @@ def test_all_four_forms_are_available():
 
 def test_native_rank_channel_is_the_export_conversion():
     """★ native_rank 的通道 = `graspo-export-merged-hf`（⛔ 不是训练期 `final_formats`）。"""
-    assert FORM_CHANNELS["native_rank"]["channel"] == "graspo-export-merged-hf"
+    assert FORM_CHANNELS["native_rank"].channel == "graspo-export-merged-hf"
 
 
 def test_native_rank_merge_guards_are_in_place():
     """★ 守卫在同文件内（`dp==1 ∧ pp==1 ∧ tp==1` 才允许合并）。"""
-    src = (FORM_CHANNELS["native_rank"].get("evidence") or "")
     from pathlib import Path
     text = Path("src/graspo/eval/merged_export.py").read_text(encoding="utf-8")
     assert "def assert_native_rank_mergeable" in text
     assert "def convert_native_rank_to_peft" in text
-    assert src == "" or True
 
 
 def test_unregistered_form_fails():
     assert form_channel_status("nope") == "unregistered"
     with pytest.raises(ExportError):
         assert_form_has_channel("nope")
+
+
+def test_missing_status_entry_fails_closed(monkeypatch):
+    """★ 登记了通道但状态为 `missing` ⇒ 同样 fail-closed（⛔ 不得静默起跑）。"""
+    monkeypatch.setitem(
+        FORM_CHANNELS, "probe", FormChannelEntry(channel="probe-channel", status="missing")
+    )
+    assert form_channel_status("probe") == "missing"
+    with pytest.raises(ExportError, match="无可用评测通道"):
+        assert_form_has_channel("probe")
