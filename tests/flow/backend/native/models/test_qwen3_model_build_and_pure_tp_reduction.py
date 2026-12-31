@@ -1,6 +1,6 @@
-"""Qwen3 native 模型：**建得起来** + 注意力归约**恒为纯 TP**（CPU 可跑，零进程组）。
+"""Qwen3 native 模型：**建得起来** + 归约**恒为纯 TP** + 不静默吃掉 SP 开关（CPU，零进程组）。
 
-两条断言各钉住一个已确诊缺陷：
+三条断言各钉住一个已确诊缺陷：
 
 1. ``build_native_qwen_model(family="qwen3", …)`` 曾把 ``use_sp`` 转发给
    ``Qwen3DenseModel``，而它的构造器没有这个形参 ⇒ qwen3 native 模型**一律建不起来**
@@ -9,6 +9,8 @@
 2. Qwen3 模型侧**从不切序列**（没有 scatter / all_gather），注意力却曾硬编码
    ``self._use_sp = tp_size > 1`` ⇒ ``tp>1`` 时调 ``_reduce_scatter_sp``，把完整序列
    再切一刀，残差 ``(B,S,H) + (B,S/tp,H)`` 当场崩。现改为恒 ``_all_reduce_tp``。
+3. 不转发 ``use_sp`` 之后，``use_sp=True`` 会**静默建出纯 TP 模型**（配置写了却被忽略
+   = 假配置）。现改为当场 ``ValueError``：要么关掉开关，要么先补 qwen3 模型侧的 SP。
 
 ★ 第二条用**调用计数**（计数探针）断言，不用形状：没有进程组时两个原语都是恒等映射，
 光看形状分辨不出走的是哪一条 —— 计数才分得开。
@@ -19,6 +21,7 @@ from __future__ import annotations
 import zlib
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from graspo.flow.backend.native.models.common import layers_qwen3
@@ -78,13 +81,14 @@ class _Loader:
         return None
 
 
-def _build(*, tp_size: int) -> Qwen3DenseModel:
+def _build(*, tp_size: int, use_sp: bool = False) -> Qwen3DenseModel:
     """走共享入口建模型（与 ``qwen3/model_adapter.py`` 同一条路）。"""
     model = build_native_qwen_model(
         hf_config=_CFG,
         loader=_Loader(),
         tp_rank=0,
         tp_size=tp_size,
+        use_sp=use_sp,
         lora_r=0,
         lora_alpha=1,
         lora_dropout=0.0,
@@ -127,3 +131,9 @@ def test_qwen3_attention_reduces_with_all_reduce_only(monkeypatch) -> None:
     assert logits.shape == (1, 5, _CFG.vocab_size), "序列必须仍是完整的 5 个位置"
     assert calls["reduce_scatter"] == 0, "Qwen3 不切序列 ⇒ 一次 reduce_scatter 都不许发"
     assert calls["all_reduce"] == 2, "1 层 × (注意力 + MLP) 各一次纯 TP 归约"
+
+
+def test_qwen3_rejects_sequence_parallel_instead_of_ignoring_it() -> None:
+    """③ ``use_sp=True`` 必须当场报错，不许静默建出纯 TP 模型。"""
+    with pytest.raises(ValueError, match="qwen3 模型侧没有 sequence_parallel 实现"):
+        _build(tp_size=2, use_sp=True)

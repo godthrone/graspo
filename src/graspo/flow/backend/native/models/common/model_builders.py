@@ -70,7 +70,13 @@ def build_native_qwen_model(
         # 整栈纯 TP（注意力与 MLP 归约恒为 `_all_reduce_tp`）。转发给一个不接收它的
         # 构造器曾是硬伤：`TypeError: Qwen3DenseModel.__init__() got an unexpected
         # keyword argument 'use_sp'` ⇒ qwen3 native 模型一律建不起来。
-        # 若将来给 qwen3 档位开 sequence_parallel，需要先补模型侧的 SP，不是改这一行。
+        # ⛔ 也不许静默丢掉这个开关（配置写了却被忽略 = 假配置）：qwen3 没有 SP 实现
+        # 就当场报错，由人决定是关掉开关还是先补模型侧的 SP。
+        if use_sp:
+            raise ValueError(
+                "qwen3 模型侧没有 sequence_parallel 实现（不切序列，整栈纯 TP）："
+                "要么关掉 native.sequence_parallel，要么先给 qwen3 模型侧补 SP"
+            )
         return Qwen3DenseModel(
             hf_config=hf_config,
             loader=loader,
