@@ -1,55 +1,4 @@
-"""每 rank 首步探针：只读旁路，落「首步 local loss + 首批 input_ids 指纹」。
-
-**为什么需要它（判别实验的"天然分水岭"）**
-
-`task-x1-sft-repro/report.md` §⑤ E1 与 `task-a3-determinism/report.md` 的结论：
-多卡 SFT 同批首步 loss 差 `3.2389e-3`（1 个 bf16 ulp 量级）时，静态分析**分不出**
-"输入侧"与"数值侧"。判读规则只有一条：
-
-- 两跑的同 rank ``input_ids_sha256`` **不同** ⇒ 首批内容不同 ⇒ 根因在数据/种子链
-  （**可修**，不是宪法 §6 的排除项）；
-- 两跑的 sha **逐位相同**而 local loss 不同 ⇒ 同输入不同结果 ⇒ 数值/内核侧，
-  转到确定性开关（``determinism.enabled``）做 A/B。
-
-**边界（一事一责，§1.1 / §1.3）**
-
-- **本模块**：指纹算法、旁路落盘（写 ``rank_metrics.rank_XXXXX.jsonl``，
-  与 native 侧既有 per-rank 旁路**同一个文件、同一种行格式**）、ms-swift 回调的
-  注册与安装（**不改 ms-swift 源码**，§1.2 对扩展开放）。
-- **不负责**：判据（A4/A6 一字不改）、训练语义、采集层解析（采集层按
-  ``phase`` 与 ``metrics`` 字段判定，本模块的行**不带 metrics** ⇒ 被显式跳过，
-  不会污染逐步指标；见 ``scripts/collect_results.py::_read_step_metrics``）。
-
-**旁路承诺（不侵入既有训练逻辑）**
-
-安装点只有一处：**包装** ``trainer.compute_loss`` —— 读它的返回值与原 batch，
-仅在本 rank 的**第一次**调用时写一行 JSON 并置位"已记录"，之后立即直通。
-无集合通信、无全局状态、不改变张量、不改变返回值、不改变任何超参。
-
-**GRPO / OPD 的落点为什么与 SFT 不同（真机事故，必读）**
-
-第一版只查**顶层** ``inputs["input_ids"]``，于是：SFT（扁平 batch，``input_ids`` 与
-``labels`` 同层）有产出；**GRPO/OPD 零产出**——因为 ms-swift 的 RLHF ``compute_loss``
-收到的是 ``{"model_inputs": {"input_ids": ...}, "grpo_batch": ...}``（构造点
-``rlhf_trainers/grpo_trainer.py:767``，消费点 ``:862-876``），顶层没有 ``input_ids``。
-包装**确实被调用**，但 ``batch is None`` ⇒ 静默不落盘。
-
-修法是把"从 batch 里取 ``input_ids``"收进**唯一真相源** :func:`input_ids_from_batch`
-（两套形状都在同一处判断），而不是在每个通道里各写一份。
-
-**三条并列通道（口径不许分叉，§1.4）**
-
-1. ``input_ids_sha256``：训练 micro-batch 的输入指纹（SFT 与 GRPO 共用取键函数）。
-2. ``generation_input_sha256``：**生成输入**的指纹（rollout 首次 ``infer`` 的
-   ``infer_requests`` 内容规范化后 sha256；由 :func:`capture_generation_inputs`
-   在生成侧抓取、:func:`generation_input_fingerprint` 取回）。只有它 + 通道 3 的
-   sha 并列，才能把"prompt 变了（输入侧）"与"prompt 没变、补全变了（采样/数值侧）"分开。
-3. 两条**并列落盘**的 loss 行：局部行（``loss_caliber="per_rank_local"``，字段
-   ``local_loss``）与全局行（``loss_caliber="cross_rank_mean"``，字段 ``global_loss``，
-   来自 ``trainer.log()`` 的 ``logs['loss']`` = ms-swift ``nested_gather(tr_loss).mean()``）。
-   **为什么必须并列**：接入探针后，若台账只看到 per-rank 局部值就把它当首步 loss，
-   口径会从"跨 rank 均值"悄悄变成"局部"（同一档两批读数不可比）。
-"""
+"""每 rank 首步探针：只读旁路，落「首步 local loss + 首批 input_ids 指纹」。"""
 
 from __future__ import annotations
 
@@ -63,13 +12,13 @@ from pathlib import Path
 from typing import Any
 
 #: 旁路行的 ``phase`` 名（**唯一真相源**；已登记进
-#: ``graspo.core.result_judge.DIAGNOSTIC_PHASES``，采集侧据此判"无指标可丢"）。
+#:，采集侧据此判"无指标可丢"）。
 PROBE_PHASE = "first_step_probe"
 
-#: ms-swift ``--callbacks`` 里使用的回调名（注册进 ``swift.callbacks.callbacks_map``）。
+#: ms-swift ``--callbacks`` 里使用的回调名（注册进）。
 PROBE_CALLBACK_NAME = "graspo_first_step_probe"
 
-#: ``input_ids`` 指纹的算法标识：写进产物，事后核对时知道这串 sha 是怎么来的（§2.2）。
+#: ``input_ids`` 指纹的算法标识：写进产物，事后核对时知道这串 sha 是怎么来的。
 FINGERPRINT_ALGORITHM = "sha256(dtype|shape|raw_uint8_le_bytes_of_contiguous_cpu_tensor)"
 
 #: 生成输入指纹的算法标识（**与张量指纹不同**：生成输入是一批请求对象，不是张量）。
@@ -81,10 +30,10 @@ GENERATION_INPUT_ALGORITHM = (
 #: 局部口径标识：``local_loss`` = 本 rank **未归约**的 loss（唯一真相源）。
 LOCAL_LOSS_CALIBER = "per_rank_local"
 
-#: 全局口径标识：``global_loss`` = 跨 rank 均值（与 ``logging.jsonl`` 的 ``loss`` 同口径）。
+#: 全局口径标识：``global_loss`` = 跨 rank 均值（``loss`` 同口径）。
 GLOBAL_LOSS_CALIBER = "cross_rank_mean"
 
-#: 全局口径的取数来源说明（写进产物，事后知道这串数从哪来，§2.2 显式）。
+#: 全局口径的取数来源说明（写进产物，事后知道这串数从哪来，显式）。
 GLOBAL_LOSS_SOURCE = (
     "trainer.log(logs['loss']) @first on_log "
     "(ms-swift '__maybe_log_save_evaluate' 的 nested_gather(tr_loss).mean(); "
@@ -93,20 +42,18 @@ GLOBAL_LOSS_SOURCE = (
 
 
 def fingerprint_input_ids(input_ids: Any) -> tuple[str, list[int], str]:
-    """计算 ``input_ids`` 张量的**内容指纹**（跨进程/跨机器可比的确定性算法）。
-
-    算法（唯一真相源 :data:`FINGERPRINT_ALGORITHM`）：把张量搬成 **CPU 上连续的**
+    """
+    计算 ``input_ids`` 张量的**内容指纹**（跨进程/跨机器可比的确定性算法）。
+    算法（唯一真相源）：把张量搬成 **CPU 上连续的**
     张量，按 dtype 的原始字节序取 ``view(uint8)`` 的字节流，再对
     ``"<dtype>|<shape>|" + bytes`` 做 sha256 —— **形状与 dtype 也进入哈希**，
-    因此"同内容不同形状"不会被误判为同一次输入（§2.2 显式）。
-
+    因此"同内容不同形状"不会被误判为同一次输入（显式）。
     Args:
-        input_ids: 任意 torch 张量（或已经是 CPU numpy 数组的等价物）。
-
+    input_ids: 任意 torch 张量（或已经是 CPU numpy 数组的等价物）。
     Returns:
-        ``(sha256_hexdigest, shape_list, dtype_name)``。
+    ``(sha256_hexdigest, shape_list, dtype_name)``。
     """
-    import torch  # 延迟导入：本模块在无 torch 环境仍可导入（§1.3）
+    import torch  # 延迟导入：本模块在无 torch 环境仍可导入
 
     tensor = input_ids
     if not torch.is_tensor(tensor):
@@ -128,23 +75,20 @@ def fingerprint_input_ids(input_ids: Any) -> tuple[str, list[int], str]:
 
 
 def input_ids_from_batch(inputs: Any) -> Any | None:
-    """从 ``compute_loss`` 收到的 batch 里取训练 micro-batch 的 ``input_ids``（唯一真相源）。
-
-    两套 batch 形状只在**本函数**里判断，SFT / GRPO / OPD 三条通道共用，不各写一份
-    （§1.4）：
-
-    - **SFT（扁平）**：``{"input_ids": Tensor, "labels": Tensor, ...}``
-      —— ``swift/trainers/trainer.py:66-75`` 的 ``compute_loss`` 就是读 ``inputs['labels']``；
-    - **GRPO / OPD（嵌套）**：``{"model_inputs": {"input_ids": Tensor, ...},
-      "grpo_batch": ...}`` —— 构造点 ``rlhf_trainers/grpo_trainer.py:767``，消费点
-      ``:862-876``（``model_inputs = inputs['model_inputs']``）。
-
-    非 tensor / 两个位置都没有 ⇒ ``None``（调用方据此**不落盘**，而不是落一行空记录）。
-
-    ★ 这是"探针在 GRPO 路径零产出"的修复点：旧实现只查顶层 ``inputs["input_ids"]``，
-      GRPO 的顶层没有该键 ⇒ 静默不落盘。
     """
-    import torch  # 延迟导入：本模块在无 torch 环境仍可导入（§1.3）
+    从 ``compute_loss`` 收到的 batch 里取训练 micro-batch 的 ``input_ids``（唯一真相源）。
+    两套 batch 形状只在**本函数**里判断，SFT / GRPO / OPD 三条通道共用，不各写一份
+    ：
+    - **SFT（扁平）**：``{"input_ids": Tensor, "labels": Tensor, ...}``
+    ——的 ``compute_loss`` 就是读 ``inputs['labels']``；
+    - **GRPO / OPD（嵌套）**：``{"model_inputs": {"input_ids": Tensor, ...},
+    "grpo_batch": ...}`` —— 构造点，消费点
+    ``:862-876``（``model_inputs = inputs['model_inputs']``）。
+    非 tensor / 两个位置都没有 ⇒ ``None``（调用方据此**不落盘**，而不是落一行空记录）。
+    ★ 这是"探针在 GRPO 路径零产出"的修复点：旧实现只查顶层 ``inputs["input_ids"]``，
+    GRPO 的顶层没有该键 ⇒ 静默不落盘。
+    """
+    import torch  # 延迟导入：本模块在无 torch 环境仍可导入
 
     if not isinstance(inputs, dict):
         return None
@@ -174,15 +118,14 @@ def _canonical_generation_value(value: Any) -> Any:
 
 
 def fingerprint_generation_inputs(infer_requests: Any) -> tuple[str, int, str]:
-    """计算 rollout **生成输入**的内容指纹（算法见 :data:`GENERATION_INPUT_ALGORITHM`）。
-
+    """
+    计算 rollout **生成输入**的内容指纹（算法见）。
     Args:
-        infer_requests: ms-swift ``TransformersEngine.infer`` 收到的请求（可迭代或单个）；
-            本函数只读它们的 ``messages`` 属性（``InferRequest.messages``，
-            见 ``swift/infer_engine/protocol.py:45-95``）。
-
+    infer_requests: ms-swift ``TransformersEngine.infer`` 收到的请求（可迭代或单个）；
+    本函数只读它们的 ``messages`` 属性（``InferRequest.messages``，
+    ）。
     Returns:
-        ``(sha256_hexdigest, request_count, algorithm)``。
+    ``(sha256_hexdigest, request_count, algorithm)``。
     """
     if isinstance(infer_requests, (list, tuple)):
         requests = list(infer_requests)
@@ -197,7 +140,7 @@ def fingerprint_generation_inputs(infer_requests: Any) -> tuple[str, int, str]:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class GenerationInputFingerprint:
-    """本 rank **首次** rollout 的生成输入指纹（生成侧抓取 → 首步记录器取回，§1.4）。"""
+    """本 rank **首次** rollout 的生成输入指纹（生成侧抓取 → 首步记录器取回）。"""
 
     sha256: str
     request_count: int
@@ -264,24 +207,24 @@ def _loss_value_and_dtype(loss: Any) -> tuple[float, str] | None:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class FirstStepProbeRecord:
-    """一行探针记录的**字段契约**（单一真相源；下游按这些字段名读）。
-
+    """
+    一行探针记录的**字段契约**（单一真相源；下游按这些字段名读）。
     Attributes:
-        rank: 该记录的 rank 序号（``RANK`` 语义，来自 ms-swift ``args.process_index``）。
-        step: ``global_step``（首步为 1）。
-        local_loss: 该 rank **未归约**的首步局部 loss（float，CPU 化后的 python float）。
-        loss_dtype: loss 张量的 dtype 名（记录精度口径，便于解释 ulp 量级）。
-        input_ids_sha256: 首批 ``input_ids`` 的内容指纹（算法见
-            :data:`FINGERPRINT_ALGORITHM`）。
-        input_ids_shape / input_ids_dtype: 指纹的两个入参，缺失时 sha 不可复现。
-        epoch: 该步所处的 epoch（ms-swift ``state.epoch``）。
-        global_loss: 跨 rank 均值的首步 loss（全局口径行专用；局部行留 ``None``）。
-        global_loss_source: 全局口径的取数来源说明（§2.2 显式）。
-        loss_caliber: 本行 loss 的口径标识（防"局部当全局"的读数分叉，§1.4）。
-        generation_input_sha256 / generation_input_algorithm /
-        generation_input_request_count / generation_input_call_index /
-        generation_input_call_seed: 生成输入通道（算法见
-            :data:`GENERATION_INPUT_ALGORITHM`；SFT 无生成 ⇒ 全 ``None``）。
+    rank: 该记录的 rank 序号（``RANK`` 语义，来自 ms-swift ``args.process_index``）。
+    step: ``global_step``（首步为 1）。
+    local_loss: 该 rank **未归约**的首步局部 loss（float，CPU 化后的 python float）。
+    loss_dtype: loss 张量的 dtype 名（记录精度口径，便于解释 ulp 量级）。
+    input_ids_sha256: 首批 ``input_ids`` 的内容指纹（算法见
+    ）。
+    input_ids_shape / input_ids_dtype: 指纹的两个入参，缺失时 sha 不可复现。
+    epoch: 该步所处的 epoch（ms-swift ``state.epoch``）。
+    global_loss: 跨 rank 均值的首步 loss（全局口径行专用；局部行留 ``None``）。
+    global_loss_source: 全局口径的取数来源说明（显式）。
+    loss_caliber: 本行 loss 的口径标识（防"局部当全局"的读数分叉）。
+    generation_input_sha256 / generation_input_algorithm /
+    generation_input_request_count / generation_input_call_index /
+    generation_input_call_seed: 生成输入通道（算法见
+    ；SFT 无生成 ⇒ 全 ``None``）。
     """
 
     rank: int
@@ -292,10 +235,10 @@ class FirstStepProbeRecord:
     input_ids_shape: list[int] | None = None
     input_ids_dtype: str | None = None
     epoch: float | None = None
-    #: 全局口径首步 loss（跨 rank 均值；与 ``logging.jsonl`` 的 ``loss`` 同口径）。
-    #: 与 ``local_loss`` **并列落盘**，由 :data:`GLOBAL_LOSS_CALIBER` 标注口径（§1.4）。
+    #: 全局口径首步 loss（跨 rank 均值；``loss`` 同口径）。
+    #: 与 ``local_loss`` **并列落盘**，标注口径。
     global_loss: float | None = None
-    #: 全局口径的取数来源说明（事后可核，见 :data:`GLOBAL_LOSS_SOURCE`）。
+    #: 全局口径的取数来源说明（事后可核）。
     global_loss_source: str | None = None
     #: 本行 loss 的口径标识（``per_rank_local`` / ``cross_rank_mean``）——**防口径分叉**。
     loss_caliber: str = LOCAL_LOSS_CALIBER
@@ -308,10 +251,10 @@ class FirstStepProbeRecord:
 
 
 def probe_payload(record: FirstStepProbeRecord) -> dict[str, Any]:
-    """把 :class:`FirstStepProbeRecord` 渲染成旁路 JSONL 的 payload（唯一渲染点）。
-
+    """
+    渲染成旁路 JSONL 的 payload（唯一渲染点）。
     ★ **不得**出现 ``metrics`` 键：采集侧按该键把记录分流为逐步指标
-    （``scripts/collect_results.py::_rank_metric_steps``）；诊断行带了它就会污染台账。
+    ；诊断行带了它就会污染台账。
     """
     return {
         "event": PROBE_PHASE,
@@ -352,11 +295,11 @@ def record_global_first_step_probe(
     source: str = GLOBAL_LOSS_SOURCE,
     filename: str | None = None,
 ) -> Path:
-    """落**全局口径**首步 loss 的并列行（跨 rank 均值；局部行由记录器在 ``compute_loss`` 落）。
-
+    """
+    落**全局口径**首步 loss 的并列行（跨 rank 均值；局部行由记录器在 ``compute_loss`` 落）。
     两行**同一文件、同一 phase、同一字段契约**，靠 ``loss_caliber`` 区分 ——
-    这样台账既拿得到"哪个 rank 变了"的局部证据，也拿得到与 ``logging.jsonl``
-    可比的首步值，不会因为接入探针而让首步 loss 口径悄悄从均值变局部（§1.4）。
+    这样台账既拿得到"哪个 rank 变了"的局部证据，也拿得到与
+    可比的首步值，不会因为接入探针而让首步 loss 口径悄悄从均值变局部。
     """
     return record_first_step_probe(
         output_dir,
@@ -378,16 +321,15 @@ def record_first_step_probe(
     *,
     filename: str | None = None,
 ) -> Path:
-    """把一个 rank 的首步探针记录追加到该 rank 的 ``rank_metrics`` 旁路文件。
-
+    """
+    把一个 rank 的首步探针记录追加到该 rank 的 ``rank_metrics`` 旁路文件。
     Args:
-        output_dir: 运行输出目录（与 native 侧 ``_emit_rank_memory_event`` 同一处）。
-        record: 记录。
-        filename: 覆盖文件名（测试用）；``None`` ⇒ 用
-            :func:`graspo.flow.logging.rank_metrics_filename`（单一真相源）。
-
+    output_dir: 运行输出目录（与 native 侧 ``_emit_rank_memory_event`` 同一处）。
+    record: 记录。
+    filename: 覆盖文件名（测试用）；``None`` ⇒ 用
+    :func:（单一真相源）。
     Returns:
-        实际写入的文件路径。
+    实际写入的文件路径。
     """
     from graspo.flow.logging import append_jsonl_segment, rank_metrics_filename, run_log_dir
 
@@ -435,7 +377,7 @@ def install_first_step_recorder(
         if not state["recorded"]:
             # ``return_outputs=True`` 时 HF 的契约是 ``(loss, outputs)``；但 ms-swift 的
             # GRPO ``compute_loss`` 在两条分支上都只返回 loss 张量
-            # （``rlhf_trainers/grpo_trainer.py:862-891``）⇒ 不能盲目 ``result[0]``
+            # ⇒ 不能盲目 ``result[0]``
             # （0 维张量取下标会 ``IndexError``）。按"是不是二元组"判断，不按声明判断。
             is_pair = isinstance(result, (tuple, list))
             loss_source = result[0] if (return_outputs and is_pair) else result
@@ -476,21 +418,19 @@ def install_first_step_recorder(
 
 
 def install_probe_callback() -> Any:
-    """把探针回调注册进 ms-swift 的 ``callbacks_map``，返回该回调类（幂等）。
-
+    """
+    把探针回调注册进 ms-swift 的 ``callbacks_map``，返回该回调类（幂等）。
     **为什么用回调而不是改 ms-swift**：ms-swift 的扩展点是
-    ``TrainerArguments.callbacks`` + ``swift.callbacks.callbacks_map``（上游
-    ``trainers/mixin.py`` 在 Trainer 构造时按名字查表）。graspo 侧注册一个新名字
-    属于**对扩展开放**（§1.2），ms-swift 源码一行不改、也不 fork（§14.4 单向流动；
+    ``TrainerArguments.callbacks`` +（上游
+    Trainer 构造时按名字查表）。graspo 侧注册一个新名字
+    属于**对扩展开放**，ms-swift 源码一行不改、也不 fork（单向流动；
     第三方包不是我们的真相源）。
-
     注册必须发生在 ``sft_main(argv)`` 之前——ms-swift 解析参数时**不校验**
     ``--callbacks`` 的名字（只在 Trainer 构造时查表），因此只要注册在训练器构造前
     完成即可。
-
     Raises:
-        ImportError: ms-swift 未安装（由调用方的 ``_require_ms_swift()`` 先行给出
-            可操作提示；此处不吞异常，避免"探针静默没装"）。
+    ImportError: ms-swift 未安装（由调用方的 _require_ms_swift 先行给出
+    可操作提示；此处不吞异常，避免"探针静默没装"）。
     """
     import swift.callbacks as swift_callbacks
     from swift.callbacks import TrainerCallback
@@ -500,12 +440,12 @@ def install_probe_callback() -> Any:
         return existing
 
     class _GraspoFirstStepProbeCallback(TrainerCallback):
-        """只读首步探针回调。
-
+        """
+        只读首步探针回调。
         - ``on_train_begin``：把记录器装到 trainer 上（包装 ``compute_loss``，落**局部**行）。
         - ``on_log``：首步日志落盘时，把**全局口径**（``logs['loss']`` = 跨 rank 均值）
-          追加成**并列的第二行**——这样接入探针不会让首步 loss 口径从"全局均值"悄悄
-          变成"局部"（§1.4 单一真相源；口径由 ``loss_caliber`` 字段自证）。
+        追加成**并列的第二行**——这样接入探针不会让首步 loss 口径从"全局均值"悄悄
+        变成"局部"（单一真相源；口径由 ``loss_caliber`` 字段自证）。
         """
 
         def __init__(self, args: Any, trainer: Any) -> None:
@@ -513,13 +453,13 @@ def install_probe_callback() -> Any:
             self._global_recorded = False
 
         def on_train_begin(self, _args: Any, state: Any, control: Any, **kwargs: Any) -> None:
-            """训练开始时把首步记录器装到 trainer 上（§2.2）。
-
+            """
+            训练开始时把首步记录器装到 trainer 上。
             Args:
-                _args: TrainerCallback 约定参数，本回调不使用。
-                state: TrainerState；只读 ``epoch``。
-                control: TrainerControl；本回调不修改。
-                **kwargs: 回调框架透传的额外参数，本回调不使用。
+            _args: TrainerCallback 约定参数，本回调不使用。
+            state: TrainerState；只读 ``epoch``。
+            control: TrainerControl；本回调不修改。
+            **kwargs: 回调框架透传的额外参数，本回调不使用。
             """
             output_dir = getattr(self.args, "output_dir", None)
             if output_dir is None:
@@ -558,19 +498,17 @@ def install_probe_callback() -> Any:
 
 
 def probe_extra_argv(enabled: bool) -> list[str]:
-    """探针开启时**应当追加**的 ms-swift 命令行参数（关闭 ⇒ **空列表**，逐字零变化）。
-
-    这是三条训练通道（SFT / GRPO / OPD）**共用的唯一接线点**（§1.4 单一真相源）：
+    """
+    探针开启时**应当追加**的 ms-swift 命令行参数（关闭 ⇒ **空列表**，逐字零变化）。
+    这是三条训练通道（SFT / GRPO / OPD）**共用的唯一接线点**（单一真相源）：
     回调的注册与 ``--callbacks`` 的拼写只在这里出现一次，各通道只传自己的开关状态。
     调用方必须在拼 argv **之前**调用它——它同时完成 ``callbacks_map`` 的注册。
-
     Args:
-        enabled: 该通道本次是否开启探针（判据 = `core.determinism.active_switch()`，
-            见 :func:`probe_active_extra_argv`）。
-
+    enabled: 该通道本次是否开启探针（判据 = core.determinism.active_switch，
+    ）。
     Returns:
-        形如 ``["--callbacks", PROBE_CALLBACK_NAME, "--logging_steps", "1"]``
-        （后者 = 逐步日志密度，2026-09-23 裁定）；``enabled=False`` ⇒ ``[]``。
+    形如 ``["--callbacks", PROBE_CALLBACK_NAME, "--logging_steps", "1"]``
+    （后者 = 逐步日志密度，2026-09-23 裁定）；``enabled=False`` ⇒ ``[]``。
     """
     if not enabled:
         return []
@@ -599,10 +537,10 @@ def probe_extra_argv(enabled: bool) -> list[str]:
 
 
 def probe_active_extra_argv() -> list[str]:
-    """按**进程内已绑定的确定性开关**判断探针开关，返回应追加的 argv（关闭 ⇒ 空）。
-
-    ``probe_first_step`` 的判据只有一处（``core.determinism.active_switch()``，
-    §1.4）——本函数把"判据 + 接线"合成一个调用，三条训练通道因此不可能各自判错。
+    """
+    按**进程内已绑定的确定性开关**判断探针开关，返回应追加的 argv（关闭 ⇒ 空）。
+    ``probe_first_step`` 的判据只有一处（core.determinism.active_switch，
+    ）——本函数把"判据 + 接线"合成一个调用，三条训练通道因此不可能各自判错。
     """
     from graspo.core.determinism import active_switch
 

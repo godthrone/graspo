@@ -1,36 +1,4 @@
-"""每题梯度单位范数 —— 设施层（msswift）：**取组**与**取 π**。
-
-算法（``|G_RL|`` 怎么算、w 怎么定）在同名算法层模块
-:mod:`graspo.ripple.per_prompt_norm`；本模块只做算法层拿不到的两件事：
-
-1. **取组**：一行的「这是哪一题」+「这题答案位置在完成区第几列」。这两样在
-   ``_postprocess_batch`` 里现成（那里有 samples / tokenizer / 标注），把它们挂到
-   **同一个 ``grpo_batch`` 对象**上 —— 上游 ``compute_loss`` 收到的
-   ``inputs['grpo_batch']`` 就是它（ms-swift 4.5.3 ``grpo_trainer.py:868``）⇒ 不依赖
-   任何调用顺序、不另立行序契约。
-2. **取 π**：**必须单独算**。上游 ``_get_logps_via_local_forward``（``grpo_trainer.py:
-   1554-1598``）在 ``:1568`` 拿 ``model(**model_inputs).logits``，``:1572`` 之后只把
-   **per-token logps** 交回 graspo（graspo 侧 ``trainer.py:254-256``），整词表 logits 在
-   上游内部消费掉、不返回。所以这里用 ``torch.no_grad()`` 再跑一次
-   ``model(**model_inputs).logits``：
-   - ``model_inputs`` 是**干净入参白名单**（上游 ``utils.py:2144-2152``「``model(**model_inputs)``
-     needs no key filtering」）⇒ 可以直接喂模型；
-   - 上游已把它 ``model_inputs['logits_to_keep']`` 就地改成 ``L+1``（``:1564-1565``）⇒
-     这次前向只回 ``(B, L+1, V)``（**完成区窗口**，不是整条序列），且上游那份 logits 在
-     这之前已经释放 ⇒ **峰值不翻倍**；
-   - 我们只在答案位置的 ≤2B 行上取 π（16 × 151936 × 4B ≈ 10 MB）。
-   ⚠ 更省的做法是"在上游那一次前向里 hook 输出头、省掉这次前向"，本次**不做**
-   （要多一套钩子状态与模块发现，收益只是省一次前向）。
-
-**⛔ 只认 HF 完成区帧**：GRPO 的 collate 硬写 ``use_logits_to_keep=True``
-（``grpo_trainer.py:759``）⇒ ``completion_mask`` / ``logps`` 都是 ``[B, L]``（``L =
-logits_to_keep``，``utils.py:1933-1936``）。``padding_free`` 一开，帧会变成「打包后的
-``[1, total_nnz]`` + ``seq_lengths``」⇒ 行↔列不再是我们这套映射，**显式拒绝**
-（不猜、不近似）。
-
-**边界（宪法 §1.1/§1.3）**：本模块不判口径、不算 |G|、不改任何 ``a_t``；口径与算式全部
-在算法层。取不到就 fail-closed（``AlignmentError``），⛔ 不静默退化成"权重恒 1"。
-"""
+"""每题梯度单位范数 —— 设施层（msswift）：**取组**与**取 π**。"""
 
 from __future__ import annotations
 
@@ -87,7 +55,7 @@ class AnswerPosition:
       （< 1 就是「我在张量里选中的位置不是文本里那个答案 token」）。
     """
 
-    # §8.4 / §12.2 数据容器：**只按字段访问**，⛔ 不需要元组语义（下标 / 解包 / 当 dict 键）。
+    # 数据容器：**只按字段访问**，⛔ 不需要元组语义（下标 / 解包 / 当 dict 键）。
     label_index: int
     column: int
     advantage: float
@@ -287,7 +255,7 @@ def prompt_unit_norm_row_weights(
         frame_rows = int(logits.shape[1])
         if frame_rows == keep + 1:
             # 上游传了 logits_to_keep = L+1 ⇒ 行 c 就是完成区第 c 列（logits[:, -(L+1):-1]
-            # ↔ input_ids[:, -L:] 的错位已经由那次切片吃掉，见 grpo_trainer.py:1570/1573）。
+            # ↔ input_ids[:, -L:] 的错位已经由那次切片吃掉/1573）。
             offset = 0
         elif frame_rows == seq_len:
             # 模型不吃 logits_to_keep ⇒ 回整条序列的 logits：位置 p 的预测在行 p-1。

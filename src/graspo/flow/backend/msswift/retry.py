@@ -1,26 +1,4 @@
-"""flow.backend.msswift.retry — ★ retry：复用上游 resample 机制，换谓词 + 替换而非追加。
-
-依据：`task-arch-design/option-a-override-plan.md` §2.5（Option A）与不变量 **V5**。
-
-## 现状与修法
-
-在役实现把 `retry_count=0` **硬编码**（`msswift/trainer.py:448`）⇒ `GroupDecision.RETRY`
-退化为"本批不训"，**不重新 rollout**（native 侧有真重采样循环，`flow/backend/native/trainer/trainer.py`）。
-
-修法（Option A §2.5）：
-1. **复用**上游已有的 DAPO resample（`dynamic_sample` / `_prepare_resample_data_iterator` /
-   `_dynamic_sampling`）；
-2. **换谓词**：从上游的"组内 reward std==0"换成 graspo 的 :class:`GroupDecision.RETRY`；
-3. ★ **替换而不是追加** ⇒ 重采样后本地条数**不变**（V5/V2）；
-4. 删 `retry_count=0` 硬编码，传入**真实计数**；
-5. ★ 上游 `_dynamic_sampling` 的 `process_slice = slice(idx*len(samples), (idx+1)*len(samples))`
-   是**位置切片**，同样假设各 rank 等长 ⇒ 覆写时必须一并**按组切片**。
-
-## 边界
-
-纯函数：零 IO / 零 torch / 零 ms-swift；本模块只出**判定与计划**，执行仍在 trainer 覆写里
-（多卡实测 ⇒ **待跑次阶段**）。
-"""
+"""flow.backend.msswift.retry — ★ retry：复用上游 resample 机制，换谓词 + 替换而非追加。"""
 
 from __future__ import annotations
 

@@ -1,17 +1,4 @@
-"""flow.backend.msswift.backend — ``MsSwiftBackend``：ms-swift 后端的 :class:`RLBackend` 实现。
-
-**组合结构**（backend-interface.md §2.3）：``MsSwiftBackend`` 继承 :class:`RLBackend`，
-**组合**上游 ms-swift 训练器（经 ``GraspoMsSwiftGRPOTrainer`` 覆写钩子）与既有的
-``MsSwiftRlTrainer``。
-
-**行为等价声明（P3）**：本后端沿用既有 ``MsSwiftRlTrainer.train()`` 作为执行路径
-（``_run`` 显式委托）。ms-swift 侧的 G1（整组分片）/ G2（按键对齐）/ retry 接线是
-**P5** 的工作，本轮**不动**；9 项能力按 ABC 契约逐项实现/登记（见能力矩阵）。
-
-**构造廉价**：``MsSwiftRlTrainer.__init__`` 不触发 ms-swift / torch 导入；重量级导入
-发生在 ``train()`` 内部（因此本后端的 :meth:`validate` 不探测 ms-swift，避免把
-"缺 ms-swift" 这条既有 fail-closed 路径提前到构造期而改变错误行为）。
-"""
+"""flow.backend.msswift.backend — ``MsSwiftBackend``：ms-swift 后端的实现。"""
 
 from __future__ import annotations
 
@@ -54,7 +41,7 @@ class MsSwiftBackend(RLBackend):
 
     # ── 训练主体（★ 行为等价的唯一执行路径）─────────────────────────────────
     def _run(self, *, smoke: bool = False) -> None:
-        """委托既有 ``MsSwiftRlTrainer.train()`` —— 与 P2 及以前逐字同路径。"""
+        """委托既有 MsSwiftRlTrainer.train —— 与 P2 及以前逐字同路径。"""
         self._trainer.train(smoke=smoke)
 
     # ── 9 项能力的钩子（契约面；执行路径沿用既有循环，G1/G2 待 P5）───────────
@@ -101,8 +88,8 @@ __all__ = ["MsSwiftBackend", "create_msswift_backend"]
 
 # ★ P3：ABC 工厂（`graspo.backends` 注册表项）—— 返回 `RLBackend` 实现。
 def create_msswift_backend(config: Any, selection: Any | None = None) -> RLBackend:
-    """ms-swift 后端的 ABC 工厂（入口：`graspo.backends` 注册表）。
-
-    返回 :class:`MsSwiftBackend`；**构造廉价**（不触发 ms-swift / torch 导入）。
+    """
+    ms-swift 后端的 ABC 工厂（入口：`graspo.backends` 注册表）。
+    返回；**构造廉价**（不触发 ms-swift / torch 导入）。
     """
     return MsSwiftBackend(config, selection)

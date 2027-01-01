@@ -1,35 +1,4 @@
-"""flow.backend.msswift.group_sharding — ★ G1 **整组分片**（切在哪里，不是拼回来）。
-
-依据：`task-arch-design/option-a-override-plan.md` §2.1/§3（Option A）、`s1-s2-findings.md` §1–§3。
-
-## 要保的不变量（option-a §1）
-
-| # | 不变量 | 判据 |
-|:--:|---|---|
-| **V1** | 每进程本地批 = **恰好 k 个完整组** | `len(local) == k×G` 且每 G 条同属一个组 |
-| **V2** | 各进程组数**严格相等** | 逐 rank 批长度相同（`all_gather_into_tensor` 要求 `numel` 相等） |
-| **V3** | 全局拼接后**组连续** | 按 rank 序拼接，每 G 行一组 |
-| **V5** | retry **替换而非追加** | 重采样后本地条数不变 |
-
-## ★ 新 `steps_per_generation` 映射（构造性保证 V1/V2）
-
-上游约束：``per_device_train_batch_size × steps_per_generation ≡ 0 (mod G)``；
-**最小解** ``steps_per_generation = G / gcd(per_device, G)``（旧式 ``ceil(G/(per_device×world))``
-在 T044 给 4 < 8 ⇒ **必然切组**，正是 6 档降级的机制根）。
-
-| per_device | world | G | 旧 → 每进程条数 | **新 steps** | 每进程条数 / 组数 |
-|---:|---:|---:|---|---:|---|
-| 1 | 2 (T044) | 8 | 4 ❌ 切组 | **8** | 8 / **1** |
-| 1 | 4 (T045) | 8 | 4 ❌ 切组 | **8** | 8 / **1** |
-| 2 | 2 | 8 | 4 ❌ | **4** | 8 / 1 |
-| 8 | 1 | 8 | 8 ✅（侥幸） | **1** | 8 / 1 |
-
-## 边界
-
-- 本模块**纯函数**：零 IO / 零 torch / 零 ms-swift 依赖 ⇒ CPU 可机核（§1.3）；
-- **不做**生成/评分/算法判定；`even_batches=False` 是**必须**的（否则尾部复制整批 ⇒ 同一组训两次，违反 V1 的内容面）；
-- 多卡实测（各 rank 组数相等）⇒ **待跑次阶段**。
-"""
+"""flow.backend.msswift.group_sharding — ★ G1 **整组分片**（切在哪里，不是拼回来）。"""
 
 from __future__ import annotations
 

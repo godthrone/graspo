@@ -1,50 +1,4 @@
-"""ms-swift on-policy rollout 的 ``inference_mode`` → ``no_grad`` 上下文修正（集成层补丁）。
-
-**职责边界**（宪法 §1.1）
-
-- **本模块**：把 ms-swift ``TransformersEngine._infer`` 上的 ``@torch.inference_mode()``
-  在**作用域内**换成 ``torch.no_grad()``，使 rollout 期间被 FSDP2 物化出来的**参数**是
-  普通张量；只换"在什么上下文里跑"，不碰张量、不碰 ``requires_grad``、不碰生成参数。
-- **不负责**：教师侧任何东西、采样分布/温度/种子的取值（播种是 ``_rollout_seed.py``
-  的职责）、参数映射、数据集准备。
-
-**真因（D46 探针，2026-10-29，A800 真实 OPD 全链路 ``--smoke``，逐字读数）**
-
-崩溃现场在视觉塔 ``patch_embed`` 的 ``torch/nn/modules/conv.py`` conv3d。探针在
-``Conv3d._conv_forward`` 上打出三项，两次调用形成对照：
-
-- ``#1`` = rollout（``is_inference_mode_enabled()=True``、``is_grad_enabled()=False``）：
-  ``weight.is_inference=True``、``input.is_inference=True``；
-- ``#2`` = 训练 forward（``is_inference_mode_enabled()=False``、``is_grad_enabled()=True``）：
-  **``weight.is_inference=True``、``input.is_inference=False``** ⇒ 抛
-  ``RuntimeError: Inference tensors cannot be saved for backward``。
-
-⇒ 被污染的是**参数对象本身**（``weight.requires_grad=True``、``weight.is_leaf=True``），
-不是输入。``input.is_inference=False`` 同时否掉了"数据集侧 ``Template.encode`` 泄漏"
-那条假设：``swift/template/base.py:2105-2110 _data_collator_mm_data`` 的
-``torch.concat`` 已把 encode 产出的 inference 张量归一化成普通张量。
-
-**为什么"参数会变成 inference 张量"**：``_infer`` 的 ``inference_mode`` 罩住了整段
-rollout，其中包含 FSDP2 的 all-gather 物化（``torch/.../_fsdp_collectives.py``
-``foreach_all_gather_copy_out``）。在 ``inference_mode`` 下 ``torch.empty`` 出的
-参数张量带 inference 标记，而 FSDP2 会**缓存**物化后的参数对象；rollout 结束后训练
-forward 复用的正是这批缓存对象 ⇒ 反向要保存 weight 时发现它是 inference 张量。
-``no_grad`` 只关 autograd 记录、**不产生** inference 标记，因此修法只需换上下文。
-
-**作用面（最小充分）**：仅当 ``tuner_type == full`` ∧ 模型是多模态 ∧ rollout 走
-``TransformersEngine``（``use_vllm=false``）时才替换并在执行期生效：
-
-- ``tuner_type != full``（LoRA）⇒ **不安装**（视觉塔被冻结，weight 不进 backward，
-  本缺陷不成立；不安装才能让 LoRA 档行为与修前逐字相同）；
-- 文本模型 ⇒ 安装但不改写该次调用（``passthrough_calls``），保持上游 inference_mode
-  的内存收益；
-- 多模态判据取**上游自己的** ``self.model_meta.is_multimodal``（§1.4：不另造探测）。
-
-**fail-closed**（宪法 §2.3）：上游符号缺失或已改成 ``no_grad`` ⇒ **不安装**并记
-``degraded_reason``（无害直通）；一旦安装，每次改写前在 ``no_grad`` 里断言
-``torch.is_inference_mode_enabled() is False``，否则抛 :data:`ROLLOUT_NO_GRAD_NOT_EFFECTIVE`
-点名——⛔ 不允许"看起来修了"。
-"""
+"""ms-swift on-policy rollout 的 ``inference_mode`` → ``no_grad`` 上下文修正（集成层补丁）。"""
 
 from __future__ import annotations
 
@@ -77,17 +31,15 @@ def _torch() -> Any:
 
 
 def _decorator_context(func: Any) -> Any:
-    """取装饰器包装函数持有的上下文管理器实例（用来识别它包的是哪一层）。
-
+    """
+    取装饰器包装函数持有的上下文管理器实例（用来识别它包的是哪一层）。
     ``@torch.inference_mode()`` / ``@torch.no_grad()`` 在函数上返回的是普通 function，
-    但闭包里持有 ``torch.autograd.grad_mode`` 的上下文管理器实例——这是唯一可靠的
+    但闭包里持有的上下文管理器实例——这是唯一可靠的
     判别依据（不带括号的类式用法 ``torch.inference_mode`` 直接就是该类实例）。
-
     Args:
-        func: 待识别的类属性。
-
+    func: 待识别的类属性。
     Returns:
-        上下文管理器实例；不是装饰器产物时返回 ``None``。
+    上下文管理器实例；不是装饰器产物时返回 ``None``。
     """
     grad_mode = _torch().autograd.grad_mode
     if isinstance(func, grad_mode._DecoratorContextManager):
@@ -123,16 +75,14 @@ def _owner_class(cls: Any, name: str) -> Any:
 
 
 def rollout_no_grad_required(config: Any) -> tuple[bool, str | None]:
-    """判断本条配置是否落在"全参 + 走 TransformersEngine rollout"的作用面内。
-
+    """
+    判断本条配置是否落在"全参 + 走 TransformersEngine rollout"的作用面内。
     多模态这一维**不在这里判**：它要等引擎实例的 ``model_meta`` 才拿得到，因此在
-    :func:`rollout_no_grad` 的包装函数里按次判定（文本模型直通）。
-
+    包装函数里按次判定（文本模型直通）。
     Args:
-        config: ``GraspoConfig``。
-
+    config: ``GraspoConfig``。
     Returns:
-        ``(是否需要, 不需要时的原因)``。原因为 ``None`` 表示需要安装。
+    ``(是否需要, 不需要时的原因)``。原因为 ``None`` 表示需要安装。
     """
     tuner_type = getattr(config, "effective_tuner_type", None)
     if tuner_type != "full":
@@ -151,22 +101,20 @@ def rollout_no_grad_required(config: Any) -> tuple[bool, str | None]:
 
 @contextlib.contextmanager
 def rollout_no_grad(config: Any) -> Iterator[dict]:
-    """在作用域内把 ``TransformersEngine._infer`` 的 ``inference_mode`` 换成 ``no_grad``。
-
+    """
+    在作用域内把 ``TransformersEngine._infer`` 的 ``inference_mode`` 换成 ``no_grad``。
     Args:
-        config: ``GraspoConfig``（作用面判据见 :func:`rollout_no_grad_required`）。
-
+    config: ``GraspoConfig``（作用面判据见）。
     Yields:
-        可变账本：``{"installed": bool, "degraded_reason": str | None,
-        "rewritten_calls": int, "passthrough_calls": int, "required": bool,
-        "installed_at": str | None}``。调用方**必须**像 ``rollout_seeding`` 那样把账本
-        带进日志：``installed=False`` 且 ``degraded_reason`` 非空时，本轮"已修"是假的。
-
+    可变账本：``{"installed": bool, "degraded_reason": str | None,
+    "rewritten_calls": int, "passthrough_calls": int, "required": bool,
+    "installed_at": str | None}``。调用方**必须**像 ``rollout_seeding`` 那样把账本
+    带进日志：``installed=False`` 且 ``degraded_reason`` 非空时，本轮"已修"是假的。
     Note:
-        - 幂等：已经装过就复用既有包装，不叠第二层。
-        - 退出时**无条件**恢复原属性（异常路径也不留补丁）。
-        - ``degraded_reason`` 只在"上游变了/装不上"时出现；安装成功但执行期发现
-          ``inference_mode`` 仍在 ⇒ **抛错**，不降级。
+    - 幂等：已经装过就复用既有包装，不叠第二层。
+    - 退出时**无条件**恢复原属性（异常路径也不留补丁）。
+    - ``degraded_reason`` 只在"上游变了/装不上"时出现；安装成功但执行期发现
+    ``inference_mode`` 仍在 ⇒ **抛错**，不降级。
     """
     ledger: dict[str, Any] = {
         "installed": False,

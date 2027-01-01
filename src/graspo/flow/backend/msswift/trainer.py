@@ -1,51 +1,4 @@
-"""MsSwift RL(GRPO) 后端：在 ms-swift ``GRPOTrainer`` 上注入 graspo ``ripple`` 算法核。
-
-**职责边界（宪法 §1.1 一事一责）**
-
-- **本模块**：msswift 后端的 **RL(GRPO) 训练器**——把 graspo 的算法核（``ripple``）
-  接进 ms-swift 的 GRPO 训练循环，并提供 ``graspo.backends`` 注册表需要的训练器门面。
-- **不负责**：参数映射（``_config_mapping.py``）、数据集转换（``dataset.py``）、
-  奖励适配（``reward.py``）、SFT（``sft_trainer.py``）。
-
-**接入路线（决策 D6：Python API 作库，非 CLI 透传）**
-
-``import swift`` 作库，通过 ms-swift 的公开扩展点 ``TrainerFactory.TRAINER_MAPPING``
-把 ``graspo`` 的 GRPO 训练器挂到 ``rlhf_type='grpo'`` 上，再用
-``swift.pipelines.rlhf_main`` 的等价入口 ``SwiftRLHF`` 跑训练。整条链路在本进程内完成：
-**没有子进程、没有 shell、不把 graspo YAML 喂给 ms-swift CLI**（ms-swift 不认识它）。
-
-**实测 API 事实（T1 复验，ms-swift 4.5.3，2026-09-16）**
-
-- ``swift.llm`` 子模块**不存在**（4.3.2 与 4.5.3 均实测缺失）→ 决策 D6 写作时的
-  ``from swift.llm import ...`` 已失效。实际入口是 ``swift.pipelines``（``sft_main`` /
-  ``rlhf_main``）、``swift.rlhf_trainers.GRPOTrainer``、``swift.trainers.TrainerFactory``。
-- ``RLHFArguments.rlhf_type`` 是 ``Literal[...]``，**不接受** ``graspo_grpo`` 这类自定义名
-  → 因此 Graspo 训练器挂在 ``'grpo'`` 键上，且只在本次运行的上下文内生效、退出即还原
-  （见 :func:`registered_trainer_class`）。
-
-**四个重写方法（D6 / M1）**
-
-| 方法 | 注入内容 |
-|---|---|
-| ``_score_completions`` | 父类 ms-swift 奖励打分之后，追加 graspo
-**字符级结构标注**（S/V/T/W/E/D） |
-| ``_compute_advantages`` | 父类标量 advantage 之后，按 rollout group 计算 graspo
-**token 级 advantage** |
-| ``_postprocess_batch`` | 用 graspo per-token advantage **覆盖** ``grpo_batch.advantages`` |
-| ``_compute_loss_and_metrics`` | 用 ``GraspoAlgorithmCore.compute_loss`` 替换内置 loss，
-**修复 ratio 恒 1** |
-
-**ratio 恒 1 是什么 bug（必须说清楚，否则"修好了"无从验证）**
-
-修复前（E1 遗留代码 ``trainer.py:114``）传给 loss 的两个张量是**同一个对象**
-（``log_probs=grpo_batch.old_per_token_logps`` 且 ``old_log_probs=同一个``），
-于是 ``ratio = exp(logp − logp) ≡ 1.0``，PPO-clip 的两个分支完全相同、
-裁剪永不触发、策略梯度退化为"advantage 加权和"。
-
-修复后：``log_probs`` 取**当前策略前向**（``_get_per_token_logps_and_entropies(model, …)``），
-``old_log_probs`` 取 ms-swift 在 rollout/前一批算出的基线。两者不再恒等，
-ratio 随之 ≠ 1，并以 ``graspo/ratio_*`` 指标落进 ms-swift 的日志。
-"""
+"""MsSwift RL(GRPO) 后端：在 ms-swift ``GRPOTrainer`` 上注入 graspo ``ripple`` 算法核。"""
 
 from __future__ import annotations
 
@@ -116,24 +69,24 @@ def _require_ms_swift() -> None:
 
 
 class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,valid-type]
-    """ms-swift ``GRPOTrainer`` 子类：保留 ms-swift 的训练循环与基础设施，只替换算法。
-
+    """
+    ms-swift ``GRPOTrainer`` 子类：保留 ms-swift 的训练循环与基础设施，只替换算法。
     Args:
-        graspo_config: ``GraspoConfig`` 实例，由 :class:`GraspoMsSwiftRlhfPipeline`
-            通过 ``_get_trainer_kwargs`` 显式注入（不用全局变量、不用环境变量——
-            宪法 §2.2 显式即防呆）。
-        *args / **kwargs: 原样交给 ``GRPOTrainer``（model / ref_model / args / template /
-            train_dataset / reward_funcs / …）。
+    graspo_config: ``GraspoConfig`` 实例
+    通过 ``_get_trainer_kwargs`` 显式注入（不用全局变量、不用环境变量——
+    显式即防呆）。
+    *args / **kwargs: 原样交给 ``GRPOTrainer``（model / ref_model / args / template /
+    train_dataset / reward_funcs / …）。
     """
 
     def __init__(self, *args: Any, graspo_config: Any = None, **kwargs: Any) -> None:
-        """按注入的 graspo 配置装配 ``GRPOTrainer`` 包装（§2.2 显式即防呆）。
-
+        """
+        按注入的 graspo 配置装配 ``GRPOTrainer`` 包装（显式即防呆）。
         Args:
-            *args: 原样交给 ``GRPOTrainer``。
-            graspo_config: ``GraspoConfig`` 实例（必填，由 pipeline 注入）。
-            **kwargs: 原样交给 ``GRPOTrainer``（model / ref_model / args / template /
-                train_dataset / reward_funcs / …）。
+        *args: 原样交给 ``GRPOTrainer``。
+        graspo_config: ``GraspoConfig`` 实例（必填，由 pipeline 注入）。
+        **kwargs: 原样交给 ``GRPOTrainer``（model / ref_model / args / template /
+        train_dataset / reward_funcs / …）。
         """
         _require_ms_swift()
         if graspo_config is None:
@@ -142,7 +95,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
                 "GraspoMsSwiftRlhfPipeline (which injects the graspo config), not directly."
             )
         self._graspo_config = graspo_config
-        # 算法核与 native 同源（ripple.algorithm_core），此处只做装配，不重复实现（§1.1/§1.3）。
+        # 算法核与 native 同源（ripple.algorithm_core），此处只做装配，不重复实现。
         from graspo.ripple.algorithm_core import GraspoAlgorithmCore
 
         self._graspo = GraspoAlgorithmCore(
@@ -153,12 +106,12 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         self._graspo_annotations: dict[str, Any] = {}
         # completion 文本必须在 `_score_completions` 阶段就抓下来：
         # `_prepare_batch_inputs` 会把 assistant 消息的 content **原地替换成 token ids**
-        # （`rlhf_trainers/utils.py:encode_sample` → `replace_assistant_response_with_ids`），
+        # （→ `replace_assistant_response_with_ids`），
         # 而 `_compute_advantages` / `_postprocess_batch` 都在那之后运行——晚一步就只能
         # 拿到 token id 列表（实测踩过：拿 `str([1,2,3])` 去做字符级标注 → 全 0 优势）。
         self._graspo_completion_text: dict[str, str] = {}
         self._graspo_token_advantages: dict[str, list[float]] = {}
-        #: ★ 每题梯度单位范数用：``{样本键: 组实例键}``（题级身份，见 :func:`_graspo_group_key`）。
+        #: ★ 每题梯度单位范数用：``{样本键: 组实例键}``（题级身份）。
         #: ⛔ 分桶**不许**用样本键 ``_sample_key``：它优先 ``request_id``（逐条 completion 的
         #: uuid4）⇒ 同一题的 8 行会变成 8 个桶，「每题一个标量」退化成「每条一个标量」
         #: （2026-12-23 真机实测：``per_prompt_norm_groups=8`` 而 ``groups_seen=1``，
@@ -172,7 +125,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         #: |loss| 最高 2.474，正常路径 0.777）。
         self._graspo_skipped_keys: set[str] = set()
         #: ★ P5/retry：每条样本的真实重试次数（旧实现硬编码 0）。
-        #: 键是**组实例身份**（见 :func:`_graspo_group_key`），每批在
+        #: 键是**组实例身份**，每批在
         #: ``_score_completions`` 里复位 ⇒ 它记的是"本批这个组被重采样了几次"。
         self._graspo_retry_counts: dict[str, int] = {}
         #: ★ 缺陷 B（2026-11-24）：本批被 retry 谓词标成「要重采样」的组实例。
@@ -189,7 +142,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         # 消费点是 `_overwrite_advantages`（跳过训练）与 `_record_ratio_metrics`（指标）。
         self._graspo_group_decisions: list[Any] = []
         #: ★ P5：本批**按 token 判据跳过**的组数（没有任何非零 advantage 的 token）。
-        #: 转正后 ``decision.should_train`` 恒真（组判据退出）⇒ 跳过只能由 token 判据给出，
+        #: 转正后恒真（组判据退出）⇒ 跳过只能由 token 判据给出，
         #: 这一条才是"该跳的组跳了没"的读数（复位点同 `_graspo_group_decisions`）。
         self._graspo_no_trainable_token_groups: int = 0
         #: 本 step 是否真的把 graspo token 级 advantage 注进了 loss。false 时
@@ -205,12 +158,12 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
     # ── 重写 1：评分 ──────────────────────────────────────────────────────
 
     def _score_completions(self, samples: list[Any]) -> list[Any]:
-        """父类奖励打分 + graspo 字符级结构标注（S/V/T/W/E/D）。
-
-        ★ 缺陷 B：``super()`` 内部会跑**动态重采样**（``_dynamic_sampling`` ⇒
+        """
+        父类奖励打分 + graspo 字符级结构标注（S/V/T/W/E/D）。
+        ★ 缺陷 B：super 内部会跑**动态重采样**（``_dynamic_sampling`` ⇒
         ``compute_std``），而 graspo 的 retry 谓词就在那里读标注 ⇒ 评分**之前**必须先把
         标注补齐（否则本批第一轮的组无法判定，retry 又退回"静默 skip"）。重采样换进来的
-        新 completion 由 :meth:`_graspo_retry_resample_flags` 在现场补标注。
+        新 completion在现场补标注。
         """
         self._ensure_annotations(samples)
         self._graspo_retry_counts = {}
@@ -229,9 +182,9 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         rewards_per_func: Any,
         batch_encoded_inputs: list[dict[str, Any]],
     ) -> Any:
-        """父类标量 advantage + graspo 按 rollout group 的 token 级 advantage。
-
-        顺序有意为之：``super()`` 先跑（它可以改写 ``samples``——DAPO 动态采样会
+        """
+        父类标量 advantage + graspo 按 rollout group 的 token 级 advantage。
+        顺序有意为之：super 先跑（它可以改写 ``samples``——DAPO 动态采样会
         重采样），graspo 再基于**它返回的**样本列表算 token 级 advantage，
         与 ``_postprocess_batch`` 拿到的是同一份列表。
         """
@@ -274,7 +227,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         completion_mask = grpo_batch.completion_mask
         old_per_token_logps = grpo_batch.old_per_token_logps
         if old_per_token_logps is None:
-            # 透明退路（§3.2）：没有旧策略基线时 ratio ≡ 1 是数学必然，不是被掩盖的 bug。
+            # 透明退路：没有旧策略基线时 ratio ≡ 1 是数学必然，不是被掩盖的 bug。
             # 必须让用户知道 PPO 裁剪此刻未生效。
             logger.warning(
                 "graspo: grpo_batch.old_per_token_logps is None — falling back to the current "
@@ -293,7 +246,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
 
         # ★ 每题梯度单位范数（``training.per_prompt_unit_norm``，默认关）：这一步的
         #   逐行权重 = 1/|G_RL,题|。取 π 必须**单独跑一次前向**（上游只把 per-token logps
-        #   交回来）——原因与边界逐条写在 ``msswift/per_prompt_norm.py`` 的模块 docstring 里。
+        #   交回来）——原因与边界逐条写在的模块 docstring 里。
         row_weights = None
         if _per_prompt_unit_norm_enabled(self) and getattr(
             self, "_graspo_advantages_injected", False
@@ -343,21 +296,18 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         compute_entropy: bool = False,
         origin_data: Any = None,
     ) -> Any:
-        """父类实现 + 入口处修"无有效 token 批"的形状契约（**不改数值语义**）。
-
-        为什么在 graspo 侧做（宪法 §1.2：不改上游，只在扩展点适配）：上游
-        ``grpo_trainer.py:1570/1573`` 的两处切片在 ``S ≤ L`` 时行数/列数差 1；而
-        ``logits_to_keep`` 的上游口径（``utils.py:2170``）对"全 ``-100`` 的行"会退化成
+        """
+        父类实现 + 入口处修"无有效 token 批"的形状契约（**不改数值语义**）。
+        为什么在 graspo 侧做：不改上游，只在扩展点适配）：上游
+        两处切片在 ``S ≤ L`` 时行数/列数差 1；而
+        ``logits_to_keep`` 的上游口径对"全 ``-100`` 的行"会退化成
         ``S``。本覆写在上游那两处切片**之前**把"一个可训练位置都没有"的批的窗口收窄
         （把该批本就不存在的 completion 区变成"任意宽度都等价"的形状）。
-
         **为什么这不是算法判断**：判据是"该批 completion_mask 是否全 False"（一个形状/
         内容层面的可训练位置计数），不是"这条样本算不算有效答案"（那由组级
         ``classify_group`` 决定，本轮一行不改）。奖励、标注、优势、loss 公式全部不动。
-
-        **正常批逐字节不变**：判据不成立时本方法**零赋值**，走同一条 ``super()`` 调用。
-
-        判据与安全论证见 :mod:`graspo.flow.backend.msswift._empty_completion_window`。
+        **正常批逐字节不变**：判据不成立时本方法**零赋值**，走同一条 super 调用。
+        判据与安全论证见 :mod:。
         形状守卫（``_get_logps_via_local_forward``）保留为兜底断言，两者判的不是同一件事。
         """
         input_ids = model_inputs.get("input_ids") if isinstance(model_inputs, dict) else None
@@ -388,18 +338,16 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         input_ids: Any,
         compute_entropy: bool = False,
     ) -> Any:
-        """父类实现 + 进入两处切片前做形状守卫（**不改数值**）。
-
-        为什么在 graspo 侧做（宪法 §1.2：不改上游，只在扩展点适配）：
-
-        ms-swift 4.5.3 ``swift/rlhf_trainers/grpo_trainer.py:1570/1573`` 的两处切片，在
+        """
+        父类实现 + 进入两处切片前做形状守卫（**不改数值**）。
+        为什么在 graspo 侧做：不改上游，只在扩展点适配）：
+        ms-swift 4.5.3 的两处切片，在
         "本次前向序列长度 ``S ≤ logits_to_keep``" 时行数/列数**恰好差 1**，随后在
-        ``trl.trainer.utils.selective_log_softmax`` 的 gather 处抛一个不含张量语义的
+        其内部 gather 处抛一个不含张量语义的
         ``RuntimeError: Size does not match at dimension 0 ...``（T037 实测签名：
         ``expected index [2382, 1] to be no larger than self [2381, 248320]``）。
-        守卫把同一个失败提前成带六个量与 file:line 的 :class:`LogpsShapeGuardError`。
-
-        判据的推导见 :mod:`graspo.flow.backend.msswift._logps_shape_guard`。
+        守卫把同一个失败提前成带六个量与 file:line 的。
+        判据的推导见 :mod:。
         """
         check_logps_shapes(
             input_ids=input_ids,
@@ -418,7 +366,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
     def compute_std(self, samples: list[Any], rewards_per_func: Any) -> Any:
         """★ 把上游 DAPO 的「组内 reward std == 0」谓词换成 graspo 的 ``GroupDecision.RETRY``。
 
-        ## 修的是什么（2026-11-24 裁定）
+        # # 修的是什么（2026-11-24 裁定）
 
         负责人原话：
 
@@ -474,12 +422,12 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         return std * keep
 
     def _dynamic_sampling(self, samples: list[Any], rewards_per_func: Any) -> Any:
-        """上游重采样之后再落账：谁真的被换掉了、谁的预算耗尽了。
-
+        """
+        上游重采样之后再落账：谁真的被换掉了、谁的预算耗尽了。
         上游的循环一轮轮地把 ``std == 0``（= graspo ``RETRY``）的组丢掉、换新一批进来，
         最多 ``max_resample_times`` 轮；**换不到**时它会退回原始批（原样返回零方差组）。
         于是"预算耗尽"这件事在上游是**静默**的（只有一条 warning），本方法把它变成可对账
-        的数字 + 让下游判 ``INVALID``（见 :meth:`_graspo_settle_retry_outcome`）。
+        的数字 + 让下游判 ``INVALID``。
         """
         result = super()._dynamic_sampling(samples, rewards_per_func)
         fresh = result[0] if isinstance(result, (tuple, list)) and result else samples
@@ -681,24 +629,21 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
     def _compute_graspo_token_advantages(
         self, samples: list[Any], rewards_per_func: Any = None
     ) -> None:
-        """按 rollout group 计算 token 级 advantage，并注入 **native 同源**的组决策。
-
+        """
+        按 rollout group 计算 token 级 advantage，并注入 **native 同源**的组决策。
         **为什么必须注入 ``classify_group``**（G3 有效性缺口，2026-09-16）
-
         native 侧在 rollout 之后先用 ``classify_group`` 给每个 group 一个读数
         （``trainable_max_correct`` / ``trainable_not_correct``／空组 ``invalid``）；
         2026-12-22 转正前它还判 ``PERFECT_SKIP`` / ``RETRY``，那时只有 ``should_train`` 的组
-        才进 replay buffer（``flow/backend/native/trainer/rollout.py:262``）。
+        才进 replay buffer。
         msswift 路径原先只做"标注 → token 级 advantage"，**没有这层决策**：于是
         整组不可解析（8B 模型输出散文、无 JSON 围栏 → 标注全是 TEXT → 每个 token 的
         advantage 都是 0）时，链路会**静默产出全 0 advantage**——loss 0、梯度 0，
         而指标看起来一切正常。E2a 如实记录了这一点（``graspo/advantage_abs_mean: 0``）。
-
         修复后：不可训练的组被判定出来并**整组清零 + 计数**，可训练的组产出非零
         token 级 advantage。判据与 native 逐一对应：
-
         ==========================================  ==========================================
-        native（``flow/backend/native/trainer/rollout.py``）        msswift（本方法）
+        native        msswift（本方法）
         ==========================================  ==========================================
         ``rewards``（打分函数的 group 内得分）        同一张量表按 ``reward_weights`` 加权求和
         ``content_scores``（各条 completion 的内容分） ``0.0`` if 有结构标注 else ``1.0``
@@ -708,15 +653,13 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         ``reject_unparseable_groups``（配置）        ``training.reject_unparseable_groups``
         ``should_train`` → 进 buffer                ``should_train`` → 注入 advantage
         ==========================================  ==========================================
-
         Args:
-            samples: ms-swift 的 ``GRPOSample`` 列表（本进程可见的切片）。
-            rewards_per_func: ``[N_global, num_reward_funcs]`` 的全局奖励表；``None`` 时
-                各条奖励按 0.0 参与分类（跳过决策仍生效，但 INVALID/RETRY 的判据会退化）。
-
-        ★★ **P5**（2026-12-21 口径，2026-12-22 转正为**唯一**口径）：``decision.should_train``
+        samples: ms-swift 的 ``GRPOSample`` 列表（本进程可见的切片）。
+        rewards_per_func: ``[N_global, num_reward_funcs]`` 的全局奖励表；``None`` 时
+        各条奖励按 0.0 参与分类（跳过决策仍生效，但 INVALID/RETRY 的判据会退化）。
+        ★★ **P5**（2026-12-21 口径，2026-12-22 转正为**唯一**口径）
         恒真（``classify_group`` 不再产出 perfect_skip / retry / invalid）⇒ 下面那道
-        ``if not decision.should_train`` 不再拦组；唯一的跳过理由换成「这组没有任何非零
+        不再拦组；唯一的跳过理由换成「这组没有任何非零
         advantage 的 token」（``has_trainable_tokens``），跳过数记进
         ``_graspo_no_trainable_token_groups``（指标 ``graspo/no_trainable_token_groups``）。
         ⚠ 只有 **graspo 的 RETRY 谓词**退出：上游 ``dynamic_sample``（``std == 0`` 谓词，
@@ -729,7 +672,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         self._graspo_sample_group_keys = {}
         self._graspo_skipped_keys = set()
         # ★★ P5 在 msswift 的 dp>1 下**不需要**跨进程载荷：msswift 是**整组分片**
-        #   （``graspo.flow.backend.msswift.group_sharding`` 的 V1：每进程本地批恰为
+        #   （V1：每进程本地批恰为
         #   ``k`` 个完整组，由 ``steps_per_generation_for`` 构造性保证；``_rollout_groups``
         #   也在本地切组并机核每组件数）⇒ 整组就在本进程，逐位置门控直接可用。
         #   ⛔ 不按「world size > 1」拦（那是 native 的切法：切的是**组内的 rollout 槽位**）。
@@ -778,7 +721,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
             keys = record.keys
             targets = [_sample_targets(sample) for sample in group]
             # ``compute_group_advantages`` 收的是**一个样本的** targets 列表（native 同口径：
-            # `flow/backend/native/trainer/rollout.py` 传 `state.sample.targets`），不是"每组一份 targets 列表"。
+            # 传），不是"每组一份 targets 列表"。
             # 传入 list-of-list 会让 `gt_value_for_field` 对 list 调 `.get` → AttributeError。
             group_targets = list(targets[0])
             format_types = {_format_type(sample) for sample in group}
@@ -844,20 +787,17 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         samples: list[Any],
         batch_encoded_inputs: list[dict[str, Any]],
     ) -> None:
-        """把 graspo per-token advantage 写进每个 ``grpo_batch``（全有或全无）。
-
+        """
+        把 graspo per-token advantage 写进每个 ``grpo_batch``（全有或全无）。
         ★ P0：**只要 graspo 判得出组决策，父类的标量 advantage 就一定不能进 loss。**
-
         - 有可训练组 ⇒ 写真实 token 级优势；
         - 组被判 ``perfect_skip`` / ``retry`` / ``invalid``（``should_train=False``）⇒ 这些样本的
-          优势**显式写 0**（这才叫"不训练"，而不是"改按父类标量优势训练"）；
+        优势**显式写 0**（这才叫"不训练"，而不是"改按父类标量优势训练"）；
         - 整批都没有组可判（缺标注 / 缺 tokenizer）⇒ 优势同样清零，状态记 ``fallback``，
-          由 :meth:`_compute_loss_and_metrics` 把这一步的 loss **显式置 0**。
-
+        把这一步的 loss **显式置 0**。
         改前的缺陷：整批被判跳过时直接 ``return``，``injected=False``，父类标量 z-score
         advantage 接管——实测 2000 次 loss 调用里 48 次走这条路径，且是全 run 梯度最大的一批。
-
-        全有或全无（§2.3 边界校验）：本 micro-batch 里出现既不"可训练"也不"已判跳过"的样本
+        全有或全无（边界校验）：本 micro-batch 里出现既不"可训练"也不"已判跳过"的样本
         键，就是对齐被破坏，**显式失败**（契约 I2），绝不静默保留父类 advantage。
         """
         import torch
@@ -984,11 +924,11 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         encoded: dict[str, Any],
         mask: Any,
     ) -> list[dict[int, int]]:
-        """本 chunk 每行：**文本 token 下标 → 批的 completion_mask 列**（按 token id 对齐）。
-
+        """
+        本 chunk 每行：**文本 token 下标 → 批的 completion_mask 列**（按 token id 对齐）。
         文本侧 id 走 ``completion_token_ids``（下标与 label 下标同序），批侧 id 是
         ``model_inputs['input_ids']`` 在 ``mask[row]`` 的 True 列上的取值。⛔ 不写死位移量：
-        见 ``msswift/token_column_alignment.py``（换模型/换模板不能跑偏）。
+        （换模型/换模板不能跑偏）。
         """
         input_ids = (encoded.get("model_inputs") or {}).get("input_ids")
         if input_ids is None:
@@ -1045,9 +985,9 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         trainable: dict[str, list[float]],
         mappings: list[dict[int, int]],
     ) -> list[list[Any]]:
-        """本 chunk 每行的**答案位置**（文本下标 + 对齐后的批列）——取 π 的定标点。
-
-        「答案位置」的口径与链接在算法层（``ripple.per_prompt_norm.answer_positions``）；
+        """
+        本 chunk 每行的**答案位置**（文本下标 + 对齐后的批列）——取 π 的定标点。
+        「答案位置」的口径与链接在算法层；
         文本下标 → 批列用**与写 a_t 同一套**对齐映射（``_graspo_text_to_columns``）⛔ 不另立。
         """
 
@@ -1094,7 +1034,7 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         metrics["graspo/per_prompt_grad_norm_mean"].append(stats["grad_norm_mean"])
         metrics["graspo/per_prompt_weight_max_over_min"].append(stats["weight_max_over_min"])
         # ★ 逐位置诊断（2026-12-23 第二次真机排查）：`|G_RL|` 掉到 8.5e-07 时靠这些数判。
-        #   读法写在 `msswift/per_prompt_norm.py::prompt_unit_norm_row_weights` 的 docstring。
+        #   读法写在的 docstring。
         #   ★ 键表**遍历设施层导出的那一份**（`DIAGNOSTIC_KEYS`）—— 两处各写一遍就会像
         #   2026-12-23 审查 B1 那样：早退分支只返回 4 个键，这里读 9 个 ⇒ KeyError 崩训练。
         for name in DIAGNOSTIC_KEYS:
@@ -1216,10 +1156,10 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         )
 
     def _completion_text(self, sample: Any) -> str:
-        """取 rollout 生成的 completion 文本。
-
+        """
+        取 rollout 生成的 completion 文本。
         优先用 ``_score_completions`` 阶段抓下的原文（那时 content 还是 str），
-        回退到按 ms-swift 口径解码 token ids。**绝不**把 token id 列表 ``str()`` 掉
+        回退到按 ms-swift 口径解码 token ids。**绝不**把 token id 列表 str 掉
         当文本用——那会让字符级标注与 token 对齐彻底错位（实测踩过）。
         """
         cached = self._graspo_completion_text.get(_sample_key(sample))
@@ -1228,10 +1168,10 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
         return _decode_completion(sample, self._resolve_tokenizer())
 
     def _resolve_tokenizer(self) -> Any:
-        """取 ms-swift 侧的分词器。
-
+        """
+        取 ms-swift 侧的分词器。
         不同 ms-swift 版本把分词器放在不同属性上（``processing_class`` / ``tokenizer``），
-        这里逐项显式探测——属于"跨版本兼容性处理"，不是探测本项目的业务接口（§2.2）。
+        这里逐项显式探测——属于"跨版本兼容性处理"，不是探测本项目的业务接口。
         ProcessorMixin 形态（多模态）再向下取一层 ``.tokenizer``。
         """
         for attribute in ("processing_class", "tokenizer"):
@@ -1260,17 +1200,17 @@ class GraspoMsSwiftGRPOTrainer(_MsSwiftGRPOTrainerBase):  # type: ignore[misc,va
 
 @contextlib.contextmanager
 def registered_trainer_class(rlhf_type: str, trainer_cls: type) -> Iterator[None]:
-    """在 ms-swift 的 ``TrainerFactory`` 上临时把 ``rlhf_type`` 指向 graspo 训练器。
-
+    """
+    在 ms-swift 的 ``TrainerFactory`` 上临时把 ``rlhf_type`` 指向 graspo 训练器。
     这是 ms-swift 的**公开扩展点**（它自己的 ``--external_plugins`` 也走这里），
-    因此不需要改 ms-swift 源码（宪法 §1.2）。用上下文管理器而不是永久改写：
-    退出即还原，避免同一进程内的其它 ms-swift 用法被静默改变（§2.2 显式即防呆）。
+    因此不需要改 ms-swift 源码。用上下文管理器而不是永久改写：
+    退出即还原，避免同一进程内的其它 ms-swift 用法被静默改变（显式即防呆）。
     """
     from swift.trainers import TrainerFactory  # 延迟导入：本模块在无 ms-swift 时可导入
 
     mapping = TrainerFactory.TRAINER_MAPPING
     # ms-swift 的 TRAINER_MAPPING 值是 **点分** 路径
-    # （`get_cls` 用 `rsplit('.', 1)` 切模块与类名，见 trainer_factory.py:53-55），
+    # （`get_cls` 用 `rsplit('.', 1)` 切模块与类名），
     # 例如 'swift.trainers.Seq2SeqTrainer'。写成 `module:Class` 会被切成
     # module='pkg.mod'、class='last:Class' → AttributeError（实测踩过）。
     dotted = f"{trainer_cls.__module__}.{trainer_cls.__qualname__}"
@@ -1325,42 +1265,34 @@ def _graspo_rlhf_pipeline_class() -> type:
 
 
 def run_graspo_rlhf(argv: list[str], *, graspo_config: Any) -> Any:
-    """跑一次 graspo-msswift 的 RLHF 训练（Python API，进程内）。
-
+    """
+    跑一次 graspo-msswift 的 RLHF 训练（Python API，进程内）。
     **必须传 argv 列表而不是参数对象**：ms-swift 的参数类有自己的 ``parse_args``
     （别名、默认值、嵌套字段、类别字面量校验都在里面），直接
     ``RLHFArguments(argv)`` 会走上另一条构造路径并**静默丢掉大部分参数**
     （实测：``model`` 变成 None → ``ValueError: Please set --model``）。
     ``SwiftPipeline._parse_args`` 才是正确入口，传列表给它即可。
-
     ``graspo_config`` 同时决定 **RoPE 键名适配**是否启用（``rope_scaling`` 非 None 时
     才在模型加载边界装补丁，见 ``_rope_compat.rope_parameters_compatible``）
     以及 **on-policy rollout 播种**是否启用（见下）。
-
     **rollout 播种（可复现性措施，不改变算法语义）**
-
     ``train_method=graspo`` 在 ``use_vllm=false`` 下现场采样走 ms-swift 的
     ``TransformersEngine``，它从**全局 torch RNG** 取随机数、不接
     ``RequestConfig.seed``；而 ms-swift 只在 trainer ``__init__`` 播一次种
-    （``rlhf_trainers/grpo_trainer.py:143`` 的 ``set_seed(..., device_specific=True)``
+    （``set_seed(..., device_specific=True)``
     ⇒ 有效种子 = ``seed + rank``），rollout 前不重播 ⇒ 多卡时同 config 同 seed 的
     两跑生成内容可以不同（T033 4 卡真机定案：``mean_length`` 37.5 vs 39.0）。
-
-    这里用 ``_rollout_seed.rollout_seeding`` —— 与 OPD 通道**同一个**入口（§1.4）
+    这里用 ``_rollout_seed.rollout_seeding`` —— 与 OPD 通道**同一个**入口
     —— 把整次训练包起来，使每次 rollout 生成之前全局 RNG 都从一个**由
     (``training.seed``, 进程 rank, 该进程内第几次推理调用) 唯一确定**的值起步：
-
     - **确定性** ⇒ 同 config/seed/卡位双跑逐位相同；
     - **rank 区分**（种子里带 ``RANK_STRIDE * rank``）⇒ 复现上游
-      ``device_specific=True`` 的意图，跨 rank 不再生成重复补全，**GRPO 组内方差
-      不被压掉**（上一版播同一个字面值，把 4 卡的补全压成同一长度、advantage 全零）；
+    ``device_specific=True`` 的意图，跨 rank 不再生成重复补全，**GRPO 组内方差
+    不被压掉**（上一版播同一个字面值，把 4 卡的补全压成同一长度、advantage 全零）；
     - **调用序号区分** ⇒ 相邻两次 rollout 不复用同一条随机流。
-
     只钉随机性起点，不动温度/top_p/top_k/采样分布，也不强制 greedy。
-
     **rollout 上下文修正（全参多模态的 inference tensor 崩溃）**
-
-    与 OPD 通道**同一个**入口 ``_rollout_no_grad.rollout_no_grad``（§1.4）：把
+    与 OPD 通道**同一个**入口 ``_rollout_no_grad.rollout_no_grad``：把
     rollout 执行体的 ``inference_mode`` 在作用域内换成 ``no_grad``。不接这条的后果是
     全参档在训练 forward 里抛 ``RuntimeError: Inference tensors cannot be saved for
     backward``（M028 两次崩在同一处，栈从本函数进 ``grpo_trainer`` 的
@@ -1383,9 +1315,9 @@ def run_graspo_rlhf(argv: list[str], *, graspo_config: Any) -> Any:
 
 
 class MsSwiftRlTrainer:
-    """RL(GRPO) 的 msswift 训练器门面（延迟解析：构造不导入 ms-swift / torch）。
-
-    接口契约与 native 侧一致（``cli/train_worker.py`` 依赖）：``.train(smoke: bool)``。
+    """
+    RL(GRPO) 的 msswift 训练器门面（延迟解析：构造不导入 ms-swift / torch）。
+    接口契约与 native 侧一致（依赖）：``.train(smoke: bool)``。
     """
 
     def __init__(self, config: Any, selection: Any = None) -> None:
@@ -1448,11 +1380,11 @@ class MsSwiftRlTrainer:
                 "true",
             ]
         # 每 rank 首步探针（只读旁路；默认关 ⇒ 不注册回调、不追加任何参数）。
-        # 与 SFT 通道**同一个接线点**（`first_step_probe.probe_active_extra_argv`，§1.4）：
+        # 与 SFT 通道**同一个接线点**（`first_step_probe.probe_active_extra_argv`）：
         # 探针实现与字段在 ms-swift 的 `--callbacks` + `callbacks_map` 扩展点上复用，
-        # 本通道不另造一份（§1.2 对扩展开放、§14.4 不 fork 第三方）。
+        # 本通道不另造一份（对扩展开放、不 fork 第三方）。
         # ★ 为什么 GRPO 需要它：本档的首步 loss 是**跨 rank 均值**
-        #   （`swift/trainers/mixin.py` 的 `nested_gather(tr_loss).mean()`），
+        #   （`nested_gather(tr_loss).mean`），
         #   只有 per-rank 的 `input_ids_sha256` + `local_loss` 旁路才能把
         #   "输入侧不同" 与 "同输入不同结果（数值侧）" 分开（判读规则见探针模块 docstring）。
         from graspo.flow.backend.msswift.first_step_probe import probe_active_extra_argv
@@ -1470,7 +1402,7 @@ class MsSwiftRlTrainer:
         # S1 数据并行：ms-swift 侧由 launcher 环境变量承载（T1 复验结论）。
         os.environ.update(launcher_env(self.config))
 
-        # argv 是运行产物的完整描述（§10.1）；打日志便于事后复现与排查。
+        # argv 是运行产物的完整描述；打日志便于事后复现与排查。
         logger.warning("graspo msswift RL argv: %s", " ".join(argv))
         run_graspo_rlhf(argv, graspo_config=self.config)
 
@@ -1488,9 +1420,9 @@ def create_msswift_trainer(config: Any, selection: Any = None) -> MsSwiftRlTrain
 
 
 def _per_prompt_unit_norm_enabled(trainer: Any) -> bool:
-    """每题梯度单位范数开关（单一真相源 = ``training.per_prompt_unit_norm``，默认关）。
-
-    ⛔ 不用环境变量（§7.1 单一真相源）；关着 ⇒ 这条链上**一个**张量、一次前向都不多。
+    """
+    每题梯度单位范数开关（单一真相源 = ``training.per_prompt_unit_norm``，默认关）。
+    ⛔ 不用环境变量（单一真相源）；关着 ⇒ 这条链上**一个**张量、一次前向都不多。
     ★ 写成**模块级函数**（不是 trainer 的方法）：既有 wiring 测试拿 ``SimpleNamespace`` 当
     trainer 替身（只绑它用到的方法），方法形式会让那些替身 `AttributeError` —— 那是测试
     替身的接口，不是本开关的语义。
@@ -1557,19 +1489,18 @@ def _is_structurally_annotated(annotation: Any) -> bool:
 def _group_rewards(
     samples: list[Any], rewards_per_func: Any, reward_weights: Any
 ) -> dict[str, float]:
-    """把 ms-swift 的 ``rewards_per_func`` 表还原成"每条样本一个加权标量"。
-
+    """
+    把 ms-swift 的 ``rewards_per_func`` 表还原成"每条样本一个加权标量"。
     ms-swift 的奖励表是 ``[N_global, num_reward_funcs]``（``_compute_rewards_per_func``
     里 gather 过），而 ``_compute_advantages`` 拿到的是**本进程的样本切片**。对应关系
     由**行序本身**给出：行 i ↔ 全局样本序（**rank-major + 每 rank 本地 rollout 序**）的第 i 条
-    ——见 :func:`_gather_sample_blocks`；⛔ 不是"按 ``request_id`` 字典序重排"（``request_id``
+    ⛔ 不是"按 ``request_id`` 字典序重排"（``request_id``
     是逐样本 uuid4，与行序无关，排序会把 reward 挂到别的样本上）。
-    绑定前后各有一道**可证伪**校验（:func:`_assert_key_order_matches_rows` 与
-    :func:`_assert_paired_rows_match_source`），键序一旦与行序不同源即 ``AlignmentError``。
-
+    绑定前后各有一道**可证伪**校验
+    ），键序一旦与行序不同源即 ``AlignmentError``。
     Returns:
-        ``{sample_key: reward}``；拿不到表或表行数不匹配时返回 ``{}``（调用方按 0.0 处理，
-        并因 ``classify_group`` 的阈值语义退化为"全部需要重采样"——**不会**伪装成可训练）。
+    ``{sample_key: reward}``；拿不到表或表行数不匹配时返回 ``{}``（调用方按 0.0 处理，
+    并因 ``classify_group`` 的阈值语义退化为"全部需要重采样"——**不会**伪装成可训练）。
     """
     if rewards_per_func is None or not samples:
         return {}
@@ -1589,12 +1520,12 @@ def _group_rewards(
         return {}
     # ★ G2/I2 的"**同一作用域**"（T032 多卡缺陷修复）：表是 ``[N_global, …]``，而
     #   ``samples`` 只是**本进程的切片** ⇒ 拿来比对的键序也必须是**全局**键序。
-    #   键序本身由 :func:`_gather_sample_blocks` 给出：**rank-major + 每 rank 本地 rollout 序**
+    #   键序本身由给出：**rank-major + 每 rank 本地 rollout 序**
     #   （= ``rewards_per_func`` 的行序，见该函数 docstring）。
     blocks = _gather_sample_blocks(samples)
     global_keys = [key for block in blocks for key, _stable in block]
     if len(global_keys) != len(weighted):
-        # ★ P5/G2（option-a §2.3）：**删掉 positional fallback**。
+        # ★ P5/G2（option-a）：**删掉 positional fallback**。
         #   旧实现在长度不匹配时按行号配对并打 "falling back to positional pairing" 警告
         #   （实测 T044 40 次 / T045 80 次错位）——那是静默错位，必须显式失败（契约 I2）。
         raise AlignmentError(
@@ -1603,7 +1534,7 @@ def _group_rewards(
         )
     # ★ 本地键 = **本地样本表的 rollout 序**（``samples`` 的插入序）。
     #   ⛔ 不要用 ``_global_sample_order``（str(request_id) 字典序）：``request_id`` 是逐样本
-    #   uuid4（上游 ``rollout_mixin.py`` ``chatcmpl-{uuid4().hex}``），"字典序名次"与"行序"
+    #   uuid4（上游``chatcmpl-{uuid4.hex}``），"字典序名次"与"行序"
     #   是**两个独立随机置换**——它正是本缺陷的根：行 i 属于 samples[i]，而键按字典序取
     #   该行 ⇒ 每行的 reward 挂到别人的样本上（组内亦然）。
     local_keys = [_sample_key(sample) for sample in samples]
@@ -1612,7 +1543,7 @@ def _group_rewards(
         raise AlignmentError(f"本地样本键重复：{duplicates[:3]}（I2：键必须一一对应）")
     # ★ 诊断列（world>1 才打；单卡零额外开销、零新增日志）：
     #   缺这一行就无法判定"键序 ↔ 行序"到底怎么错配；有了它 ``table`` 的
-    #   (键, 行) 配对真相直接可读，本缺陷可逐键定案（§17.5 事件区之外，仅 DEBUG）。
+    #   (键, 行) 配对真相直接可读，本缺陷可逐键定案（事件区之外，仅 DEBUG）。
     world_size = len(blocks)
     if world_size > 1:
         logger.debug(
@@ -1656,14 +1587,14 @@ def _ragged_abs_mean(advantages: dict[str, list[float]]) -> float:
 
 
 def _global_sample_order(samples: list[Any]) -> list[Any]:
-    """按 ``request_id`` 字典序排序的样本列表（⛔ **不是** gather / 行序）。
-
+    """
+    按 ``request_id`` 字典序排序的样本列表（⛔ **不是** gather / 行序）。
     ★ 历史包袱：本函数曾被当作"gather 的顺序"，那是错的——``request_id`` 是逐样本
-    ``uuid4``（上游 ``rollout_mixin.py`` ``chatcmpl-{uuid4().hex}``），"字典序名次"与
+    ``uuid4``（上游``chatcmpl-{uuid4.hex}``），"字典序名次"与
     "rollout 行序"是两个**独立随机置换**。行序的真值是 **rank-major + 每 rank 的本地
     rollout 序**（上游按位置把 ``local_advantages`` 写回同一份 ``samples`` 列表的连续切片；
     ``accelerate.gather`` 走 ``all_gather_into_tensor``）。本函数只保留给"按 id 展示/测试"用，
-    ⛔ 任何"键 ↔ 奖励行"的绑定都不得经过它（见 :func:`_gather_sample_blocks`）。
+    ⛔ 任何"键 ↔ 奖励行"的绑定都不得经过它。
     """
     if not all(getattr(sample, "request_id", "") for sample in samples):
         return list(samples)
@@ -1728,26 +1659,21 @@ def _local_sample_entries(samples: list[Any]) -> list[tuple[str, bool]]:
 
 
 def _gather_sample_blocks(samples: list[Any]) -> list[list[tuple[str, bool]]]:
-    """``rewards_per_func`` **行序**的**按 rank 分块**键序（契约 I2 的"同一作用域"）。
-
+    """
+    ``rewards_per_func`` **行序**的**按 rank 分块**键序（契约 I2 的"同一作用域"）。
     ★ 行序真值（两侧都查过）：上游 ``score_completions(samples)`` 对**本地 samples 列表**
     逐条出行（行 i ↔ ``samples[i]``），再由 ``accelerate.gather``（``all_gather_into_tensor``）
     按 **rank 序**拼接 ⇒ 全局行序 = **rank-major + 每 rank 本地 rollout 序**。本函数返回的
     ``blocks`` 与它**逐位同源**：``[local_entries(rank0), local_entries(rank1), …]``。
-
     ★ 为什么必须 gather（T032）：``rewards_per_func`` 是 ``[N_global, …]``，而 ``samples``
     只是本进程切片 ⇒ 比对的键序必须是全局的（否则多卡必抛 I2：全局 16 行 vs 本地 8 条）。
-
     ★ **world ≤ 1 与 world > 1 走同一条构造**（只是不 gather）：`entries` 由
-    :func:`_local_sample_entries` 给出本地 rollout 序 ⇒ dp=1 与 dp≥2 一并修好。
+    给出本地 rollout 序 ⇒ dp=1 与 dp≥2 一并修好。
     曾经的两处病：``entries`` 走 ``_global_sample_order``（字典序，块内错配）、
     ``world_size <= 1`` 早返回同一份字典序键（dp=1 也错配）。
-
     ★ 防呆不放宽（⛔ 不静默放行、⛔ 不回退按行号配对）：
-
     - 跨 rank **重复键** ⇒ ``AlignmentError``（上游"复制而非切分"时表行数与样本数无法一一对应）；
     - 跨 rank 采样**缺 request_id** ⇒ ``AlignmentError``（没有稳定标识就无法确定全局键序）。
-
     :raises AlignmentError: 跨 rank 键重复，或缺少 ``request_id``。
     """
     entries = _local_sample_entries(samples)
@@ -1776,10 +1702,10 @@ def _gather_sample_blocks(samples: list[Any]) -> list[list[tuple[str, bool]]]:
 
 
 def _gather_sample_order(samples: list[Any]) -> list[str]:
-    """``rewards_per_func`` **行序**所对应的**全局**键序（rank-major，含本地 rollout 序）。
-
-    等于 :func:`_gather_sample_blocks` 的扁平视图：``blocks[0] + blocks[1] + …`` 的键。
-    ⛔ 不排序（理由与红/绿见 ``tests/flow/backend/msswift/test_reward_row_order_rank_major.py``）。
+    """
+    ``rewards_per_func`` **行序**所对应的**全局**键序（rank-major，含本地 rollout 序）。
+    等于的扁平视图：``blocks[0] + blocks[1] + …`` 的键。
+    ⛔ 不排序（理由与红/绿见）。
     """
     return [key for block in _gather_sample_blocks(samples) for key, _stable in block]
 
@@ -1929,10 +1855,10 @@ def _rollout_groups(samples: list[Any], num_generations: int) -> list[list[Any]]
     ``prompt_id`` 缺失时按 ``num_generations`` 顺序切块——ms-swift 的 ``RepeatSampler``
     就是以 mini_repeat_count=num_generations 复制的，两种判据在这里等价。
     """
-    # ★ P5/G1（option-a §2.4）：**删掉"本进程切片当整组"的退化分支**。
+    # ★ P5/G1（option-a）：**删掉"本进程切片当整组"的退化分支**。
     #   旧实现 `len(samples) <= num_generations ⇒ return [list(samples)]` 会把
     #   **不完整的切片**当成一个完整的组喂给算法层（实测 `groups_seen ≡ 1` 的机制根）。
-    #   现在：不足一组 ⇒ IncompleteGroupError（显式失败，是防线不是退路，§3.4）。
+    #   现在：不足一组 ⇒ IncompleteGroupError（显式失败，是防线不是退路）。
     if num_generations <= 1:
         return [[sample] for sample in samples]
     if len(samples) < num_generations:
@@ -1945,8 +1871,8 @@ def _rollout_groups(samples: list[Any], num_generations: int) -> list[list[Any]]
         for sample in samples:
             grouped.setdefault(str(sample.prompt_id), []).append(sample)
         # ★ 批内占位键 ≠ 全局组身份：``prompt_id`` 由 ms-swift 在**每批内从 0 重编号**
-        #   （``rollout_mixin.py:1242-1258``），而 DAPO 重采样在 ``valid < gbs`` 时会从
-        #   seed+1 的另一个迭代器取新 prompt 批并**追加**（``grpo_trainer.py:666-673`` /
+        #   ，而 DAPO 重采样在 ``valid < gbs`` 时会从
+        #   seed+1 的另一个迭代器取新 prompt 批并**追加**/
         #   ``:2270-2286``）⇒ 拼接后同一批里会出现「两个完整 G 组都叫 prompt_0」。
         #   上游按**位置** ``rewards.view(-1, num_generations)`` 分组（``:704``），自洽；
         #   故同键 >G 条按**连续 G 块**切分（顺序与上游位置分组一致），而不是当成

@@ -1,51 +1,4 @@
-"""RoPE 参数在 transformers 5.x 下的键名适配（计算层，纯函数 + 一个作用域补丁）。
-
-**职责边界**
-
-- **本模块**：把 ms-swift 写进模型 config 的**旧格式** ``rope_scaling``
-  （``{'type': 'yarn', 'factor': ...}``）适配成 transformers 5.x 读取的**新格式**
-  ``rope_parameters``（``{'rope_type': 'yarn', ...}``），并在 ms-swift 的模型加载
-  边界上**作用域内**应用这个适配。
-- **不负责**：改 ms-swift 源码、决定用户该用哪种 rope（那是配置层）、
-  长文显存/上限（那是实测层）。
-
-**为什么必须在 graspo 侧做这次适配**（E2b 实测，2026-09-16）
-
-ms-swift 4.5.3 的 ``swift/model/register.py:232`` 用
-``HfConfigFactory.set_config_attr(config, 'rope_scaling', self.rope_scaling)`` 把参数
-写进已构造好的 config 对象。transformers 5.12 的 ``PretrainedConfig`` 里
-``rope_scaling`` 是 ``rope_parameters`` 的**属性别名**（``configuration_utils.py:489-494``），
-所以这行实际写的是 ``config.rope_parameters = {'type': 'yarn', ...}``——
-**旧键** ``type``。
-
-而 transformers 5.x 的模型代码读的是新键：
-
-.. code-block:: python
-
-    # transformers/models/qwen3/modeling_qwen3.py:96
-    self.rope_type = self.config.rope_parameters["rope_type"]
-
-把 ``type`` 归一化成 ``rope_type`` 的那步是
-``PretrainedConfig.standardize_rope_params()``（``modeling_rope_utils.py:747``），
-它只在两条路径上被调用：① config 构造时（``convert_rope_params_to_dict``）；②
-``rope_init_fn`` 内部。**ms-swift 的 setattr 两条都不走**——config 早就构造完了，
-而 ``Qwen3RotaryEmbedding.__init__`` 在调 ``rope_init_fn`` **之前**就读了
-``rope_parameters["rope_type"]``。于是必然 ``KeyError: 'rope_type'``。
-
-**与 ms-swift 自身代码的关系**：ms-swift 是**知道**新键的——同文件的
-``_postprocess_config`` 会为了 transformers 5 从 ``rope_parameters`` 里补
-``rope_theta`` / ``partial_rotary_factor``，``infer_engine/vllm_engine.py:280`` 也显式
-做了 ``type → rope_type`` 的搬运。只有"给 HF 模型加载用的那份 config"漏了这一步，
-属 ms-swift 4.5.3 与 transformers 5.12 之间的版本缝隙。按宪法 §1.2（不改上游、
-只在扩展点适配）由 graspo 在**边界上**补齐，不 fork ms-swift。
-
-**适配的两种实现**（先官方后兜底，都在同一个函数里，顺序显式）：
-
-1. ``config.standardize_rope_params()`` —— transformers 自己的归一化函数，
-   内部就是 ``rope_parameters.setdefault('rope_type', rope_parameters.get('type', 'default'))``。
-2. 兜底：若第 1 步没生效（例如未来版本改了方法名或语义），显式写入
-   ``rope_type``。两条路都走完仍缺 ``rope_type`` 才算失败——**不静默通过**（§13.1）。
-"""
+"""RoPE 参数在 transformers 5.x 下的键名适配（计算层，纯函数 + 一个作用域补丁）。"""
 
 from __future__ import annotations
 
@@ -72,19 +25,17 @@ _ROPE_CONFIG_PATHS: tuple[str, ...] = (
 
 
 def suggested_rope_parameters(value: Any) -> dict[str, Any] | None:
-    """把用户写的 ``msswift.rope_scaling`` 归一成 transformers 5.x 的 ``rope_parameters``。
-
+    """
+    把用户写的 ``msswift.rope_scaling`` 归一成 transformers 5.x 的 ``rope_parameters``。
     Args:
-        value: 配置里的 ``rope_scaling``（``str`` 如 ``"yarn"``，或 ``dict``）。
-
+    value: 配置里的 ``rope_scaling``（``str`` 如 ``"yarn"``，或 ``dict``）。
     Returns:
-        ``{"rope_type": "yarn", ...}``；``None`` 表示"未提供"（不透传，§2.2 None 语义）。
-
+    ``{"rope_type": "yarn", ...}``；``None`` 表示"未提供"（不透传，None 语义）。
     Note:
-        只做**键名**搬运，不发明取值：``yarn`` / ``dynamic`` / ``linear`` / ``default``
-        都是 transformers ``ROPE_INIT_FUNCTIONS`` 认识的类型。ms-swift 的
-        ``_init_rope_scaling`` 会在此基础上补 ``factor`` /
-        ``original_max_position_embeddings``（它读的是新键 ``rope_type``，与本次适配同向）。
+    只做**键名**搬运，不发明取值：``yarn`` / ``dynamic`` / ``linear`` / ``default``
+    都是 transformers ``ROPE_INIT_FUNCTIONS`` 认识的类型。ms-swift 的
+    ``_init_rope_scaling`` 会在此基础上补 ``factor`` /
+    ``original_max_position_embeddings``（它读的是新键 ``rope_type``，与本次适配同向）。
     """
     if value is None:
         return None
@@ -122,21 +73,19 @@ _ROPE_THETA_CACHE: dict[str, float | None] = {}
 
 
 def _resolve_rope_theta(config: Any) -> float:
-    """找回被 ms-swift 覆写 dict 时丢掉的 ``rope_theta``。
-
+    """
+    找回被 ms-swift 覆写 dict 时丢掉的 ``rope_theta``。
     优先级（**显式**，不静默降级到错值）：
-
     1. ``config.rope_theta`` 属性 —— 部分 transformers 版本把出厂值留在属性上。
-    2. 模型目录的 ``config.json`` —— 权威来源（transformers 5.12 的 Qwen3 config
-       把 rope 参数收进了 ``rope_parameters``，删掉了顶层 ``rope_theta`` 属性，
-       实测 ``getattr(cfg, 'rope_theta')`` 不存在）。
+    2. 模型目录的—— 权威来源（transformers 5.12 的 Qwen3 config
+    把 rope 参数收进了 ``rope_parameters``，删掉了顶层 ``rope_theta`` 属性，
+    实测 ``getattr(cfg, 'rope_theta')`` 不存在）。
     3. ``config.default_theta`` —— transformers 的基础默认值（Qwen3 上是 10000.0，
-       **不是**该模型的 1000000），只有前两条都不可用时才用，并记 WARNING
-       （§3.2 透明退路：结果可能不同，必须让用户知道）。
-
+    **不是**该模型的 1000000），只有前两条都不可用时才用，并记 WARNING
+    （透明退路：结果可能不同，必须让用户知道）。
     Note:
-        第 2 条读的是**只读**的模型目录；无盘可读时退回第 3 条并留痕，不抛异常——
-        这里的目标是"让 rope 能工作"，不是"没有盘就停摆"。
+    第 2 条读的是**只读**的模型目录；无盘可读时退回第 3 条并留痕，不抛异常——
+    这里的目标是"让 rope 能工作"，不是"没有盘就停摆"。
     """
     attribute = getattr(config, "rope_theta", None)
     if isinstance(attribute, (int, float)) and attribute > 0:
@@ -236,19 +185,16 @@ def normalize_rope_parameters(config: Any) -> dict[str, Any] | None:
 
 
 def _classmethod_function(descriptor: Any, accessed: Any = None) -> Any:
-    """从"访问后"的 ``classmethod`` 取出**未绑定**的底层函数。
-
+    """
+    从"访问后"的 ``classmethod`` 取出**未绑定**的底层函数。
     `PreTrainedModel.from_pretrained` 是 ``@classmethod``；通过类访问会得到 bound
     method（`__self__` 是类本身），它**没有**可读的 `__func__`。ms-swift 自己的
-    `patch_automodel`（``swift/model/patcher.py:380``）在**装饰器内**做
-    `PreTrainedModel.from_pretrained.__func__`，那时类属性还是 descriptor，所以能拿到。
-
+    `patch_automodel`在**装饰器内**做
+    ，那时类属性还是 descriptor，所以能拿到。
     本函数用 ``inspect.getattr_static`` 绕过描述符协议拿 descriptor，兼容三种形态：
-
     1. ``classmethod`` descriptor → ``.__func__``
     2. bound method（``__self__`` 是类）→ ``.__func__``
     3. 普通函数 → 原样返回
-
     **为什么必须走这一步**：第一版包装器写了
     ``original.__func__ if isinstance(original, classmethod) else original``，
     运行时 ``isinstance`` 恒为 False，于是绑定后的函数被当成未绑定函数调用，
@@ -266,30 +212,26 @@ def _classmethod_function(descriptor: Any, accessed: Any = None) -> Any:
 
 @contextlib.contextmanager
 def rope_parameters_compatible(rope_scaling: Any) -> Iterator[None]:
-    """在 ms-swift 的模型加载边界上**作用域内**补 transformers 5.x 的 rope 键名。
-
+    """
+    在 ms-swift 的模型加载边界上**作用域内**补 transformers 5.x 的 rope 键名。
     Args:
-        rope_scaling: graspo 配置里的 ``msswift.rope_scaling``。为 ``None`` 时本上下文
-            **完全不装补丁**（不改变未使用该参数时的行为）。
-
+    rope_scaling: graspo 配置里的 ``msswift.rope_scaling``。为 ``None`` 时本上下文
+    **完全不装补丁**（不改变未使用该参数时的行为）。
     Why patch ``PreTrainedModel.from_pretrained``：
-
-        ms-swift 在 ``ModelLoader._postprocess_config``（``swift/model/register.py:222``）
-        里把 rope 参数写进 config，那一步发生在 ``from_pretrained`` **内部**。要保证
-        "写完之后、模型 ``__init__`` 之前"这个时机，唯一不依赖 ms-swift 内部函数名的
-        钩子就是 ``from_pretrained`` 自身：config 在进入本上下文时已被 ms-swift 写好
-        （实测：本包装器里读到的 ``rope_parameters`` 已含 ``factor`` /
-        ``original_max_position_embeddings``，正是 ms-swift 的产物）。
-
-        补丁是**包装**（调用原函数）而不是替换，且退出即还原（§2.2 显式即防呆）；
-        不改 ms-swift 源码（§1.2）。
-
-        **必须保持 `classmethod` 语义**：`PreTrainedModel.from_pretrained` 是
-        `@classmethod`，`cls` 由描述符协议注入。第一版包装器漏了 `@classmethod`，
-        于是被调用时 `cls` 绑定成了第一个位置参数（模型类本身），
-        实际报错是 `HFValidationError: Repo id ... '<class transformers...Qwen3ForCausalLM>'`
-        ——**错误信息与真实原因相隔极远**（E3 实测踩过）。这里的写法与 ms-swift
-        自己的 `patch_automodel`（`swift/model/patcher.py:380-401`）逐字同构。
+    ms-swift 在 ``ModelLoader._postprocess_config``
+    里把 rope 参数写进 config，那一步发生在 ``from_pretrained`` **内部**。要保证
+    "写完之后、模型 ``__init__`` 之前"这个时机，唯一不依赖 ms-swift 内部函数名的
+    钩子就是 ``from_pretrained`` 自身：config 在进入本上下文时已被 ms-swift 写好
+    （实测：本包装器里读到的 ``rope_parameters`` 已含 ``factor`` /
+    ``original_max_position_embeddings``，正是 ms-swift 的产物）。
+    补丁是**包装**（调用原函数）而不是替换，且退出即还原（显式即防呆）；
+    不改 ms-swift 源码。
+    **必须保持 `classmethod` 语义**：`PreTrainedModel.from_pretrained` 是
+    `@classmethod`，`cls` 由描述符协议注入。第一版包装器漏了 `@classmethod`，
+    于是被调用时 `cls` 绑定成了第一个位置参数（模型类本身），
+    实际报错是 `HFValidationError: Repo id ... '<class transformers...Qwen3ForCausalLM>'`
+    ——**错误信息与真实原因相隔极远**（E3 实测踩过）。这里的写法与 ms-swift
+    自己的 `patch_automodel`逐字同构。
     """
     if rope_scaling is None:
         yield

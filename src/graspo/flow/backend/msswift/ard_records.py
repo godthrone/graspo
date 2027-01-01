@@ -1,36 +1,4 @@
-"""ARD ``anchor_bank.jsonl`` ↔ graspo SFT 的**记录级转换**（共享基座，决策 D4）。
-
-★★ 一名一物（P0 adapter 消歧）：本模块原名 ``adapter.py``，与另外两义同名：
-「算法↔后端对接契约」（``flow/adapter/``）与「模型 / LoRA 适配」
-（``flow/backend/native/models/<m>/model_adapter.py``）。本模块**既不是**契约、
-**也不是**模型适配，它是**数据契约转换器** —— 故改名为 ``ard_records.py``。
-字段级纯原语在 :mod:`graspo.flow.backend.msswift._ard_contract`（无 IO）。
-
-**职责边界**
-
-- **本模块**：把 ARD 记录（``messages`` + ``targets[{content, reasoning}]``，
-  ``content`` 为 **str**）转成 graspo 训练管线能直接消费的样本
-  （``output.content`` 为 **dict**），以及反方向的回流；顺带产出 ms-swift
-  instruction-tuning 形态（query/response）的纯数据载荷。
-- **不负责**：文件读写（调用方做）、tokenize/chat template（需要 tokenizer，
-  属设施层，ms-swift 侧由 E2 接）、reward 打分、logprob（ARD 无 logprob 是
-  特性，本模块不发明）。
-
-**为什么需要它**：ARD 落盘 ``output.content`` 是纯文本 str，而 graspo 消费端
-``ripple/reward/normalize.py`` 要求 ``content`` 是 JSON object；同时
-``build_sft_target_text``（``ripple/parsing/xml.py``）对 **str** content 返回
-空串 → SFT 立即 ``ValueError("primary target has no content or tool_calls")``。
-适配器把 str 无损包成 ``{"text": <str>}`` 并从 ``output`` 内保留 ``reasoning``，
-使同一条 ARD 记录可同时喂 SFT 与 graspo RL（D4 共享基座）。
-
-**方向语义（一名一物）**
-
-- ``GraspoToMsSwiftAdapter``：ARD 记录（str content）→ graspo 合法样本（dict content）
-- ``MsSwiftToGraspoAdapter``：graspo/ms-swift 样本 → ARD v3 记录（str content）
-
-两者互为逆：``MsSwiftToGraspoAdapter().convert_sample(
-GraspoToMsSwiftAdapter().convert_sample(ard))`` 字段级逐字符还原 ``ard``。
-"""
+"""ARD ↔ graspo SFT 的**记录级转换**（共享基座，决策 D4）。"""
 
 from __future__ import annotations
 
@@ -57,34 +25,31 @@ __all__ = [
 
 
 class GraspoToMsSwiftAdapter:
-    """ARD / graspo-JSONL 记录 → graspo 合法训练样本（并给出 ms-swift 形态）。
-
+    """
+    ARD / graspo-JSONL 记录 → graspo 合法训练样本（并给出 ms-swift 形态）。
     输入是 **ARD v3 锚点记录**（``output.content`` 为 str），输出满足 graspo
-    ``core.schema.Sample`` 的契约：
-
+    契约：
     - ``messages``：ARD 形状不变量校验通过后原样保留（含多模态 content 块）
     - ``targets[i].output.content``：str → ``{"text": str}``（无损）
     - ``targets[i].output.reasoning``：保留（可为 None）
     - 顶层路由字段（``id``/``source``/``data_source``/``schema_version``/
-      ``teacher_id``/``input_generator_model``/``anchor_meta``）→ ``metadata``
+    ``teacher_id``/``input_generator_model``/``anchor_meta``）→ ``metadata``
     """
 
     def __init__(self) -> None:
         pass
 
     def convert_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
-        """转换单条 ARD 记录为 graspo 合法样本。
-
+        """
+        转换单条 ARD 记录为 graspo 合法样本。
         Args:
-            sample: ARD v3 ``anchor_bank.jsonl`` 单行解析出的 dict。
-
+        sample: ARD v3单行解析出的 dict。
         Returns:
-            ``{"messages": [...], "targets": [...], "metadata": {...}}``；
-            输入含 ``tools`` 时一并透传。
-
+        ``{"messages": [...], "targets": [...], "metadata": {...}}``；
+        输入含 ``tools`` 时一并透传。
         Raises:
-            ArdContractError: 记录不符合 ARD 共享基座契约（非法样本被拒绝，
-                不做静默修补——宪法 §2.3）。
+        ArdContractError: 记录不符合 ARD 共享基座契约（非法样本被拒绝，
+        不做静默修补）。
         """
         if not isinstance(sample, dict):
             raise ArdContractError(f"sample must be a JSON object, got {type(sample).__name__}")
@@ -170,18 +135,16 @@ class MsSwiftToGraspoAdapter:
         pass
 
     def convert_sample(self, sample: Any) -> dict[str, Any]:
-        """转换单条样本为 ARD v3 记录。
-
+        """
+        转换单条样本为 ARD v3 记录。
         Args:
-            sample: ``core.schema.Sample``、graspo 样本 dict，或带 ``response``
-                的 ms-swift 记录 dict。
-
+        sample:、graspo 样本 dict，或带 ``response``
+        的 ms-swift 记录 dict。
         Returns:
-            ARD v3 记录：``{**ARD_TOP_LEVEL_FIELDS, "messages", "targets"}``。
-
+        ARD v3 记录：``{**ARD_TOP_LEVEL_FIELDS, "messages", "targets"}``。
         Raises:
-            ArdContractError: 缺失 ``messages``、无法还原纯文本 content、
-                或 ``response`` 为空串。
+        ArdContractError: 缺失 ``messages``、无法还原纯文本 content、
+        或 ``response`` 为空串。
         """
         if hasattr(sample, "model_dump"):
             record: dict[str, Any] = copy.deepcopy(sample.model_dump())

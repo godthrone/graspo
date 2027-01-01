@@ -1,29 +1,9 @@
-"""ARD ↔ graspo 数据契约的纯转换原语（计算层，零 IO / 零设施依赖）。
-
-**职责边界**：本模块只做字段级转换与校验，输入输出都是普通 ``dict``/``str``。
-文件读取、日志、报告渲染在 ``adapter.py``（适配器）与调用方（CLI/训练器）里。
-
-**一名一物（P0 adapter 消歧）**：记录级转换器住在同包的 ``ard_records.py``
-（原名 ``adapter.py``，已改为数据契约义，不再与"算法↔后端对接契约"混名）。
-
-**为什么独立成文件**：ARD 契约是 graspo ↔ ms-swift ↔ ARD 三方的共享基座
-（决策 D4），转换逻辑必须能脱离 ``flow/__init__`` 的 torch 导入链独立单测
-（宪法 §1.3 计算与设施分离）。
-
-**契约来源**：``decision-record.md`` D4 —— 同一份 ``anchor_bank.jsonl``
-（``messages`` + ``targets[{content, reasoning}]``，无 logprob）同时供 SFT 与
-graspo RL 消费。ARD 落盘 ``output.content`` 为 **str**，而 graspo 消费端
-（``ripple/reward/normalize.py``）要求 ``output.content`` 为 **dict** ——
-本模块是两侧之间唯一的转换口径（单一真相源，宪法 §1.4）。
-
-**ARD 无 logprob 是特性**（OPD 阶段由教师现场给出），适配器不发明也不补造
-logprob 字段。
-"""
+"""ARD ↔ graspo 数据契约的纯转换原语（计算层，零 IO / 零设施依赖）。"""
 
 import copy
 from typing import Any
 
-# §12.2：异常类抽到同域 ``error.py``，此处 import 把它接回本模块公开面（下游零改动）。
+# ：异常类抽到同域，此处 import 把它接回本模块公开面（下游零改动）。
 from graspo.flow.backend.msswift.error import ArdContractError
 
 # ── 契约常量（全项目唯一真相源，禁止在别处硬编码同名字符串）────────────────
@@ -50,7 +30,7 @@ ARD_TOP_LEVEL_FIELDS: tuple[str, ...] = (
     "teacher_id",
 )
 
-#: ARD 已知 ``data_source`` 受控枚举（ARD ``core/types.py``）。
+#: ARD 已知 ``data_source`` 受控枚举（ARD）。
 ARD_DATA_SOURCES: tuple[str, ...] = ("ard_text", "ard_multi")
 
 
@@ -102,11 +82,11 @@ def _check_text(value: Any, path: str) -> str:
 
 
 def ard_output_to_graspo(output: Any, *, path: str = "output") -> dict[str, Any]:
-    """ARD ``targets[i].output`` → graspo ``targets[i].output``。
-
+    """
+    ARD ``targets[i].output`` → graspo ``targets[i].output``。
     - ``content``：str → ``{"text": str}``（无损）
-    - ``reasoning``：**原样保留**在 ``OUTPUT_REASONING_KEY``（可为 None，宪法 §2.2
-      None 是唯一合法空值）；ARD 字段缺失时不发明该键。
+    - ``reasoning``：**原样保留**在 ``OUTPUT_REASONING_KEY``（可为 None
+    None 是唯一合法空值）；ARD 字段缺失时不发明该键。
     - 其余键不识别 → 抛错（防呆：契约漂移必须显式暴露，而非静默丢弃）。
     """
     if not isinstance(output, dict):
@@ -180,18 +160,16 @@ def graspo_target_to_ard(target: Any, *, path: str = "targets[i]") -> dict[str, 
 
 
 def graspo_sample_to_ard(sample: Any) -> dict[str, Any]:
-    """graspo 样本（dict 或 ``Sample``）→ ARD v3 记录。
-
+    """
+    graspo 样本（dict 或 ``Sample``）→ ARD v3 记录。
     ms-swift / graspo 侧训练完回流数据集时使用。``metadata`` 中的
     ``ARD_TOP_LEVEL_FIELDS`` 会被还原为 ARD 顶层字段；``targets`` 走
     ``graspo_target_to_ard``。
-
     Args:
-        sample: graspo 样本，可以是 ``core.schema.Sample`` 或等价 dict，
-            需含 ``messages`` 与 ``targets``。
-
+    sample: graspo 样本，可以是或等价 dict，
+    需含 ``messages`` 与 ``targets``。
     Raises:
-        ArdContractError: 缺 ``messages``/``targets``，或 ``targets`` 为空。
+    ArdContractError: 缺 ``messages``/``targets``，或 ``targets`` 为空。
     """
     if hasattr(sample, "model_dump"):
         record = copy.deepcopy(sample.model_dump())
@@ -238,23 +216,21 @@ def extract_ard_metadata(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# ── 校验（边界防线，宪法 §2.3）─────────────────────────────────────────────
+# ── 校验（边界防线）─────────────────────────────────────────────
 
 
 def validate_ard_messages(messages: Any) -> list[dict[str, Any]]:
-    """校验 ARD ``messages`` 形状不变量，返回深拷贝。
-
-    不变量（与 ARD ``domain/anchor_shape.py`` 一致）：
-
+    """
+    校验 ARD ``messages`` 形状不变量，返回深拷贝。
+    不变量（与 ARD一致）：
     - 非空 list[dict]；``role`` 非空字符串；``content`` 键存在
     - ``system`` 只允许出现在 index 0（至多一条）
     - 首、尾消息均为 ``user``
     - 角色严格交替（``user``/``assistant``/``tool`` 轮转；``tool`` 仅出现在
-      ``assistant`` 之后）
+    ``assistant`` 之后）
     - **末条不是 assistant**（末条是教师答案，不允许出现在 prompt 里）
-
     Raises:
-        ArdContractError: 任一不变量被违反。
+    ArdContractError: 任一不变量被违反。
     """
     if not isinstance(messages, list) or not messages:
         raise ArdContractError("messages must be a non-empty list")

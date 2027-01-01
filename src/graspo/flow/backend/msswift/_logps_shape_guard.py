@@ -1,51 +1,4 @@
-"""GRPO per-token logps 的**形状守卫**（fail-closed：只报错，不改数值）。
-
-**职责边界**
-
-- **本模块**：在进入 ms-swift ``GRPOTrainer._get_logps_via_local_forward`` 的两处切片以及
-  ``selective_log_softmax`` 之前，判定本次前向的序列长度 ``S`` 与整批算出的
-  ``logits_to_keep``（记作 ``L``）是否形状自洽；不自洽 ⇒ 抛带**六个量**与 **file:line**
-  的自定义异常，把 trl 深处一个不含张量语义的 index 错提前成可读的现场报告。
-- **不负责**：改数值（不 clamp、不重算 ``logits_to_keep``、不改切片、不补 pad）、不重试、
-  不降级、不改变训练结果。守卫**只把崩溃换成明确报错**，语义零变化。
-
-**为什么只需一个判据**（推导；来源为本镜像内文件，sha256 已核）
-
-ms-swift 4.5.3 ``swift/rlhf_trainers/grpo_trainer.py:1570/1573``：
-
-.. code-block:: python
-
-    logits = logits[:, -(logits_to_keep + 1):-1, :]        # :1570
-    input_ids_for_logps = input_ids[:, -logits_to_keep:]   # :1573
-    ...
-    logps = selective_log_softmax(logits, input_ids_for_logps)   # :1592（非 padding_free 分支）
-
-令 ``S = input_ids.shape[-1]``、``L = logits_to_keep``。对 ``S ≥ 1`` 逐段展开切片：
-
-- ``logits`` 切片行数 ``rows = L  if S ≥ L+1  else S-1``
-- ``input_ids_for_logps`` 列数 ``cols = min(S, L)``
-
-两者相等 ⟺ ``S ≥ L+1``：
-
-- ``S = L`` 时 ``rows = L-1``、``cols = L`` —— 恰好差 1；
-- ``S < L`` 时 ``rows = S-1``、``cols = S`` —— 同样差 1。
-
-``trl.trainer.utils.selective_log_softmax``（本镜像 ``trl 0.29.1``，``utils.py:562``）
-在 bf16 分支逐 batch 行做 ``row_logps.gather(dim=-1, index=row_labels)``，其契约要求
-``rows == cols``；因此 ``S ≤ L`` **必然**崩在同一处，报错是
-
-.. code-block:: text
-
-    RuntimeError: Size does not match at dimension 0 expected index [2382, 1]
-    to be no larger than self [2381, 248320] apart from dimension 1
-
-—— 这正是 T037 的原始签名（``S = L = 2382``，词表维 248320 与 ``config.vocab_size`` 一致，
-**不是**失败维）。
-
-**该判据对两条模型前向都必要且充分**：模型是否接受 ``logits_to_keep`` 形参（
-``'logits_to_keep' in self.model_kwarg_keys``）只决定返回的 logits 是 ``S`` 行还是
-``min(S, L+1)`` 行；把这一层代入后 ``rows``/``cols`` 公式与结论都不变。
-"""
+"""GRPO per-token logps 的**形状守卫**（fail-closed：只报错，不改数值）。"""
 
 from __future__ import annotations
 
@@ -91,16 +44,16 @@ def check_logps_shapes(
     model: Any = None,
     site: str = MS_SWIFT_LOGPS_SLICE_SITE,
 ) -> None:
-    """形状自洽的前置断言；不自洽 ⇒ :class:`LogpsShapeGuardError`。
-
+    """
+    形状自洽的前置断言；不自洽 。
     Args:
-        input_ids: 本次前向的 ``input_ids``（padding_free 下是 rmpad 张量，最后一维同为
-            本次前向的序列长度 ``S``）。
-        logits_to_keep: 整批算出的 ``L``（``grpo_batch.logits_to_keep``）。
-        padding_free / is_multimodal / dynamic_num_samples: 判定走哪条分支所需的三个量，
-            只进错误信息，不参与判据。
-        model: 可选；给了就顺带核词表维（索引不得超过目标维）。
-        site: 抛出点的 file:line（单一真相源常量，测试可覆写）。
+    input_ids: 本次前向的 ``input_ids``（padding_free 下是 rmpad 张量，最后一维同为
+    本次前向的序列长度 ``S``）。
+    logits_to_keep: 整批算出的 ``L``（``grpo_batch.logits_to_keep``）。
+    padding_free / is_multimodal / dynamic_num_samples: 判定走哪条分支所需的三个量，
+    只进错误信息，不参与判据。
+    model: 可选；给了就顺带核词表维（索引不得超过目标维）。
+    site: 抛出点的 file:line（单一真相源常量，测试可覆写）。
     """
     seq_len = int(input_ids.shape[-1])
     keep = int(logits_to_keep)

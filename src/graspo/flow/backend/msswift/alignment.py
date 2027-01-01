@@ -1,20 +1,4 @@
-"""flow.backend.msswift.alignment — ★ G2 **奖励 ↔ 样本按键对齐**（禁止按行号回退）。
-
-依据：`task-arch-design/option-a-override-plan.md` §2.2/§2.3（Option A）；契约 I2
-（`flow/adapter/contract.py`）；`backend-interface.md` §3.3 的 V1/V2。
-
-## 为什么要显式按键（而不是"位置恰好对得上"）
-
-位置写回的正确性依赖三条**隐式**前提：① 批大小整除；② `gather` 序 = rank 序；
-③ 组连续。任一条被破坏即**静默错位**（实测 I2 违反：`rewards_per_func has N rows but M samples`
-⇒ 回退按行号配对，T032/T033/T038/T039/T044/T045 每跑次 40/80 次错位）。
-契约 I2 要求**显式按键 + 不匹配即失败**（§2.2 显式即防呆）——本模块是那条契约在
-msswift 上的落地口径，**单一真相源**（§1.4）。
-
-## 边界
-
-纯函数：零 IO / 零 torch / 零 ms-swift；失败一律用契约的 :class:`AlignmentError`（fail-closed）。
-"""
+"""flow.backend.msswift.alignment — ★ G2 **奖励 ↔ 样本按键对齐**（禁止按行号回退）。"""
 
 from __future__ import annotations
 
@@ -75,20 +59,19 @@ def align_by_key(
 def group_reward_rows(
     global_rows: Sequence[V], global_keys: Sequence[str], local_keys: Sequence[str], *, what: str = "组奖励表"
 ) -> list[V]:
-    """从全局组奖励表里**按键**取出本地样本对应的行（`_group_rewards` 的落地口径）。
-
-    旧实现（在役 `msswift/trainer.py:901-943`）在长度不匹配时按行号回退并打
+    """
+    从全局组奖励表里**按键**取出本地样本对应的行（`_group_rewards` 的落地口径）。
+    旧实现（在役）在长度不匹配时按行号回退并打
     `falling back to positional pairing` 警告 —— **本函数没有那条退路**：不匹配即 `AlignmentError`。
-
     Raises:
-        AlignmentError: 表键与本地键集合不等。
+    AlignmentError: 表键与本地键集合不等。
     """
     table = keyed_rows_from_table(global_rows, global_keys, what=what)
     return align_by_key(local_keys, table, what=what)
 
 
 def completion_keys(group_key: str, group_size: int) -> list[str]:
-    """一组的 G 个 completion 键（``sample_key`` 的唯一构造入口，§1.4）。"""
+    """一组的 G 个 completion 键（``sample_key`` 的唯一构造入口）。"""
     if group_size < 1:
         raise AlignmentError(f"group_size 必须 ≥ 1，得到 {group_size!r}")
     return [sample_key(group_key, index) for index in range(group_size)]
