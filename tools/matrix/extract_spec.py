@@ -134,7 +134,13 @@ UNIFORM = [
     {"key": "gradient_accumulation_micro_batches", "label": "梯度累积 micro-batches（两后端同名字段，显式写出）", "value": "1",
      "layer": "config", "coverage": "config-51/54", "note": "r3 grad_accum 亦为 1"},
     {"key": "save_checkpoint_every_epoch", "label": "每 epoch 存 ckpt（两后端同名字段，显式写出）", "value": "false",
-     "layer": "config", "coverage": "config-51/54", "note": "51 份 yaml 全为 false"},
+     "layer": "config", "coverage": "config-51/54",
+     "note": ("51 份 yaml（`samples/configs/matrix54-v2`，冻结件）实测全为 false ⇒ 本行是**冻结件登记**。"
+              "★ 68 档现行口径已改为**按档判**（主席 2027-01-01：「可以开 epoch 存盘续跑」，"
+              "台账 2027-01-01 18:16 · 1f36dff7）：**LoRA 52 档 true / 全参 16 档仍 false**"
+              "（全参每 epoch 一份 151 GB(27B)/50 GB(9B)，盘上装不下）—— 唯一真相源是 "
+              "`tools/matrix/gen_configs.py:UNIFORM_FALLBACK` ＋ `yaml_of` 里的 `_every_epoch`，"
+              "⛔ 本行不参与生成")},
     {"key": "gpu_monitor.interval_sec", "label": "GPU 巡检间隔（秒）", "value": "2.0",
      "layer": "config", "coverage": "config-51/54", "note": "51 份 yaml 全为 2.0"},
     {"key": "train_source_form", "label": "数据源形式 + 图像根",

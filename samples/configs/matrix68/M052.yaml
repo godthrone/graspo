@@ -17,7 +17,7 @@ training:
   max_epochs: 8
   learning_rate: 5.0e-06
   gradient_accumulation_micro_batches: 1
-  save_checkpoint_every_epoch: false
+  save_checkpoint_every_epoch: true
   save_steps: 801
 launch:
   nproc_per_node: 1   # ★ 由 cards=1 推导（§12 同源：卡数与进程数不得各改一半）

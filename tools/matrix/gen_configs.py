@@ -454,10 +454,9 @@ def uniform_map(data):
         · 正式件（无 `uniform`）时**不再静默产出 `None`** —— 病史实况：本轮删除后实测
           `torch_dtype: None / seed: None / lora.r: None …`（生成器会把 20+ 个字段写成 None
           而不报错 ⇒ 隐患是"静默产出错配置"，比崩溃更坏）。
-      ★ 回落表 = 本轮在盘人读件静态块里的**同类 9 项**（逐字取自删除前的数据件 `uniform.items`），
-        仅覆盖生成 yaml 直接消费的键；其余键（`sequence_parallel_size` / `use_vllm` /
-        `save_checkpoint_every_epoch` / `gpu_monitor.interval_sec` 等）仍**只**来自数据件
-        ⇒ 用不带 `uniform` 的正式件生成时会在 `--verify-loadable` / 断言处暴露，⛔ 不伪造。
+      ★ 回落表 = `yaml_of()` 实际消费的**全部**统一超参键（估值逐字取自删除前的数据件
+        `uniform.items`）；正式件无 `uniform` ⇒ 逐档配置的统一超参取值**就来自本表**，
+        ⛔ 不伪造、⛔ 不静默写 None。
     """
     got = {it["key"]: it["value"] for it in (data.get("uniform") or {}).get("items", [])}
     return {**UNIFORM_FALLBACK, **got}
@@ -479,13 +478,23 @@ def uniform_map(data):
 #:       与人读件第 3 章「每卡批大小」两处逐字一致）。⛔ 其余参数一字未动；
 #:       步数派生量（`per_epoch_steps` / `derived_steps` / `save_steps`）的同批重算见
 #:       `enumerate_matrix.per_epoch_steps_of`。
+#:     ★★ 2027-01-01（主席拍板「**可以开 epoch 存盘续跑**」，台账 2027-01-01 18:16 · 1f36dff7）：
+#:       本键由 `false` 改为**按档判**（见 `yaml_of` 那一行的 `_every_epoch`）：
+#:       **LoRA 档 `true` / 全参档 `false`**。表里这个值 = **LoRA 档的取值**（唯一真相源），
+#:       全参档的 `false` 是在 `yaml_of` 里按 `tuner_type` 判出来的（⛔ 不把本表拆成两个真相源）。
+#:       为什么全参档不开：native 每 epoch 存的是「可训权重 + AdamW 两动量」，bf16 各 2 B
+#:       ⇒ 6 B/参数 ⇒ **27B 全参单份 ≈ 151 GB、9B 全参单份 ≈ 50 GB**，乘 epoch 数后
+#:       仅 native 侧 8 档全参就合 3.6 TB（再加 ms-swift 侧全参 1.8 TB），
+#:       而跑机 `/data` 只余 **2.8 TB** ⇒ 装不下，⛔ 开不了；LoRA 档单份 2.2 GB(9B) /
+#:       6.5 GB(27B)，52 档合计 ≈ 1.1 TB，装得下。
+#:       ⛔ 其余参数一字未动（lr / epoch / 每卡批大小 / LoRA / 判据 / `save_steps` 派生量）。
 UNIFORM_FALLBACK = {
     "max_prompt_length": "8192",
     "torch_dtype": "bfloat16",
     "gradient_checkpointing": "true",
     "micro_batch_size": "8",
     "gradient_accumulation_micro_batches": "1",
-    "save_checkpoint_every_epoch": "false",
+    "save_checkpoint_every_epoch": "true",
     "lora_r": "32",
     "lora_alpha": "64",
     "lora_dropout": "0.05",
@@ -696,7 +705,20 @@ def yaml_of(row, uni, model_root, data_root, teacher=None,
     L.append(f"  max_epochs: {row.get('max_epochs')}\n")
     L.append(f"  learning_rate: {row.get('lr')}\n")
     L.append(f"  gradient_accumulation_micro_batches: {uni.get('gradient_accumulation_micro_batches')}\n")
-    L.append(f"  save_checkpoint_every_epoch: {uni.get('save_checkpoint_every_epoch')}\n")
+    # ★★ 2027-01-01（主席拍板「可以开 epoch 存盘续跑」，台账 2027-01-01 18:16 · 1f36dff7）：
+    #   **每 epoch 存检查点按档判** —— LoRA 档一律 `true`、全参档一律 `false`。
+    #   为什么全参档不开（算过的账，⛔ 不是"先保守一下"）：native 每 epoch 存的是
+    #   「可训权重 + AdamW 两动量 + scheduler/RNG + trainer_state」，权重与动量都是
+    #   bf16（`transformer_model_adapter.py:save_checkpoint`）⇒ 约 6 B/参数
+    #   ⇒ **27B 全参单份 ≈ 151 GB、9B 全参单份 ≈ 50 GB**，乘上各档 epoch 数后仅
+    #   native 的 8 档全参就合 **3.6 TB**（加 ms-swift 侧 8 档全参再 1.8 TB），
+    #   而跑机 `/data` 只余 **2.8 TB** ⇒ 开不了。LoRA 档单份 2.2 GB(9B) / 6.5 GB(27B)，
+    #   52 档合计 ≈ 1.1 TB，装得下。
+    #   ⛔ 取值不在这里另写一个字面量：LoRA 档取回落表里的值（唯一真相源），
+    #     本行只判"这一档能不能开"。
+    _every_epoch = (uni.get("save_checkpoint_every_epoch")
+                    if tuner == "lora" else "false")
+    L.append(f"  save_checkpoint_every_epoch: {_every_epoch}\n")
     L.append(f"  save_steps: {row.get('save_steps')}\n")
 
     # ★★ 卡数/进程数**同源**：`nproc_per_node` 一律由 `cards` 推导（⛔ 不得各改一半；
