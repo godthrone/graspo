@@ -768,6 +768,8 @@ loss 读数由 `scripts/make_result_json.py` 从 `trainer_state.json` 的 `log_h
 
 ### 23.1 唯一路径与唯一产出者
 
+- ★ **没有 docker 的主机**（容器走 pod / chroot）：评测走 `scripts/host/eval_a800.sh`（chroot 版，
+  同一个 `graspo eval run`、同一份报告落点与契约，判据与阈值一字不动；用法见 `scripts/host/README.md`）。
 - 落点：`<EVAL_DIR>/run-eval.sh`（宿主 0755）＋同目录 `<EVAL_DIR>/run-eval.sh.meta.json`
   （记录模板版本 / sha256 / 字节数 / 安装时刻 ⇒ **落位记 sha**）。
 - **唯一产出者 = `scripts/eval_runner.py`**；⛔ 仓内不另存第二份实现，⛔ 不许手改落位件

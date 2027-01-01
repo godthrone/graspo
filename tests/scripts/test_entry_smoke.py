@@ -293,7 +293,8 @@ POLICY: dict[str, Spec] = {
         SH_SYNTAX, "容器生命周期脚本，跑一次会起 vLLM 并占 GPU（红线：不占 GPU）"
     ),
     # ★ 补登记（2026-10-29 · 主机侧评测入口轮，`83e8b509`）：**档级评测执行件**（chroot 版、无
-    #   docker）：`eval_a800.sh <TIER> <FORM:adapter|full> <CKPT> <SERVE_GPUS> [SIDE]`，
+    #   docker）：`eval_a800.sh <TIER> <FORM:auto|adapter|full|native_rank> <CKPT> <SERVE_GPUS>
+    #   [SIDE:both|after|teacher]`（形态实测、教师侧见 `tests/scripts/test_host_eval_a800_guards.py`），
     #   ⚠ 只在评测主机上直接执行（自身不进容器）。`GRASPO_EVAL_HOST_ROOT` **必填无缺省**
     #   （§15.1 不写宿主路径字面量，且错一个字符就是拿错大盘的 rootfs ⇒ 缺省即报错退出）；
     #   跑一次会起 vLLM 服务并占卡、写 `$EVAL_DIR` ⇒ **无 `-h/--help` 分支**、冒烟只做 `bash -n`。

@@ -7,22 +7,41 @@
 
 ```bash
 # 用法
-bash scripts/host/eval_a800.sh <TIER> <FORM:adapter|full> <CKPT> <SERVE_GPUS> [SIDE:both|after]
+bash scripts/host/eval_a800.sh <TIER> <FORM:auto|adapter|full|native_rank> <CKPT> <SERVE_GPUS> [SIDE:both|after|teacher]
 
-# 例 1｜评底座（FORM=full，CKPT 直接给底座模型目录）
-bash scripts/host/eval_a800.sh M016 full /models/Qwen3.5-9B 2,3 both
+# 例 1｜评一个训练档（形态由脚本实测，FORM 给 auto 即可）
+bash scripts/host/eval_a800.sh M016 auto /runs/M016/M016/final 2,3 both
 
-# 例 2｜评某个 LoRA checkpoint（先 merge 成完整 HF，再由 vLLM 服务）
-bash scripts/host/eval_a800.sh M016 adapter /runs/M016-pdb2-diag/v0-XXXX/checkpoint-400 2,3 both
+# 例 2｜只评 after（base 已有报告）
+bash scripts/host/eval_a800.sh M016 auto /runs/M016/M016/final 2,3 after
+
+# 例 3｜OPD 档的**教师侧**（只跑这一侧；CKPT 给教师产物，形态须为 full）
+bash scripts/host/eval_a800.sh M068 auto /models/teacher-m041-merged-real 2,3 teacher
 ```
 
 | 入参 | 含义 |
 |---|---|
-| `<TIER>` | 档号（如 `M016`），决定数据集、评测配置与输出目录 `$GRASPO_EVAL_HOST_ROOT/eval/<TIER>` |
-| `<FORM>` | `adapter` = 先 merge LoRA 再评；`full` = 零 merge，直接评给定目录 |
-| `<CKPT>` | **容器内路径**（如 `/runs/...`）或模型目录（`/models/...`） |
+| `<TIER>` | 档号（如 `M016`）；教师侧给 **OPD 档**（那 100 条数据是它的），决定数据集、评测配置与输出目录 `$GRASPO_EVAL_HOST_ROOT/eval/<TIER>` |
+| `<FORM>` | `auto` = 用**实测**形态（推荐）；显式值只用来**核通道**：`full`（零 merge，vLLM 直指 CKPT）vs `adapter` / `native_rank`（先 `graspo eval export` 合并）。与实测不符即拒跑（rc=7） |
+| `<CKPT>` | **容器内路径**：训练产物（`/runs/...`）、模型目录（`/models/...`）或 `/evalout/...` |
 | `<SERVE_GPUS>` | 给 vLLM 的卡，如 `2,3` |
-| `[SIDE]` | `both`（默认，先 after 再 base，产出 Δ）或 `after`（只评 after） |
+| `[SIDE]` | `both`（默认，先 after 再 base，产出 Δ）、`after`（只评 after）、`teacher`（只评 OPD 教师侧） |
+
+**形态是实测的**（⛔ 不看 `tuner_type` 猜）：脚本在训练 rootfs 里跑
+`scripts/run_guards.py form --checkpoint <CK>` 现判 `full | adapter | native_rank`；
+判不出（`unknown` / `none`，例如 `graspo-native` 形态目前没有自动合并通道）即拒跑。
+
+**教师侧是什么**：OPD 档的判据② 还要「教师在训练数据集上的完全正确率」。教师 =
+文档第 3 章口径那一档（27B / SFT / LoRA / dp=1 ⇒ 本矩阵 M041）训练完成后的**合并产物**
+（33 上是 `/data/zhangzy30/models/teacher-m041-merged-real`，挂成 `/models/teacher-m041-merged-real`）。
+教师档号由 `scripts/gen_eval.py::find_teacher_tier` 现算，⛔ 本脚本不写死；服务目录名取
+`record_checks.teacher_merge_dirname`（= `merged-hf-teacher-<教师档号>`，消费端的教师身份门槛
+认这个目录名组件），该落点不存在时脚本建软链指向 CKPT 的宿主路径。报告落
+`<eval-dir>/.local/reports/teacher/eval_report.json`（`role=other`）。
+**教师侧要占卡**（同样起 vLLM，27B ⇒ 至少 1 张 80GB；本脚本不设 TP）。
+★ 教师评测**不必每档跑一遍**：清单 68 档的 `data.subset_sha256` 是同一个值、`subset_size`
+都是 100，而教师门槛只核 sha / 条数 / 身份 ⇒ **一份教师报告可给 8 个 OPD 档共用**
+（`scripts/record_checks.py --teacher-report <那份报告>`）。
 
 **环境变量**
 
@@ -32,8 +51,12 @@ bash scripts/host/eval_a800.sh M016 adapter /runs/M016-pdb2-diag/v0-XXXX/checkpo
 | `GRASPO_EVAL_PORT` | `8103` | vLLM 端口，须与内部 `gen_eval --port` 同源 |
 
 **产出**：`$GRASPO_EVAL_HOST_ROOT/eval/<TIER>/` 下的
-`.local/reports/{after,base}/eval_report.json`（**矩阵取证读的就是这两份**）+
+`.local/reports/{after,base,teacher}/eval_report.json`（**矩阵取证读的就是这份落点**）+
 `judge4.json`（`base_acc` / `after_acc` / `delta_pp` / `parse_rate` / `served_by_vllm`）+ `evidence/` 各步日志。
+
+**并发**：⛔ **一档一档来**。评测配置的 `output_dir` 指向**共享**目录
+`$GRASPO_EVAL_HOST_ROOT/eval/.local/reports/<role>/`，脚本开头会 `rm -rf` 它、每侧评完立刻
+`sync_reports` 进本档目录 ⇒ 两档重叠会互相删掉报告；端口（`GRASPO_EVAL_PORT`）也要避开别人的服务。
 
 **执行前提**（缺一不可）：`$GRASPO_EVAL_HOST_ROOT` 下有 `rootfs/{graspo,vllm}`、`mnt-eval.json`、`run_in_rootfs.py`，
 且 `eval/<TIER>` 的数据子集与 `mnt-eval.json` 的挂载点一致；vLLM 由本脚本自行起停。
@@ -49,8 +72,9 @@ bash scripts/host/eval_a800.sh M016 adapter /runs/M016-pdb2-diag/v0-XXXX/checkpo
 - 报告先落在**共享**目录 `$GRASPO_EVAL_HOST_ROOT/eval/.local/reports/<role>/`（评测配置的
   `output_dir` 就是这么写的），`sync_reports` 每侧评完立刻同步进本档目录 ⇒ **别在一个档还在一半时
   并发跑第二个档**（脚本开头会 `rm -rf` 那个共享目录）。
-- 只做 after / base 两侧。**OPD 档的教师侧**（`<EVAL_DIR>/.local/reports/teacher/eval_report.json`，
-  判据② 的 `teacher_after_acc`）本脚本不管。
+- 教师侧不做合并：CKPT 必须是**已合并的整模型**（实测 `full`），否则 rc=7。
+- `--max-num-seqs`（§10 并发上限）不在本脚本里另算：从 `gen_eval` 渲染的 `run-<档号>-…-eval.sh`
+  的 `MAXSEQS=` 行取，取不到就按 vLLM 缺省起（27B(Mamba) 档需要它）。
 
 ## 矩阵取证走这条（机器上没有 docker 时）
 
@@ -58,11 +82,12 @@ bash scripts/host/eval_a800.sh M016 adapter /runs/M016-pdb2-diag/v0-XXXX/checkpo
 （判据③ 认签署件，与评测通路无关）；判据与阈值一字不动：
 
 ```bash
-# 1) 定形态与产物：<FORM> 取该档真实形态（全参档 full；LoRA / graspso-native 需合并的档 adapter）
-#                <CKPT> 给容器内路径（训练产物，如 /runs/M0xx/M0xx/final）
+# 1) <FORM> 给 auto（脚本实测形态）；<CKPT> 给容器内路径（训练产物，如 /runs/M0xx/M0xx/final）
 # 2) 起 vLLM + 跑两侧评测（占 <SERVE_GPUS> 的卡）
-GRASPO_EVAL_HOST_ROOT=<数据根> bash scripts/host/eval_a800.sh M0xx adapter /runs/M0xx/M0xx/final 2,3 both
-# 3) 取证链照旧，只是 --eval-dir 指到本档评测目录
+GRASPO_EVAL_HOST_ROOT=<数据根> bash scripts/host/eval_a800.sh M0xx auto /runs/M0xx/M0xx/final 2,3 both
+# 3) OPD 档另跑一次教师侧（一份报告给 8 个 OPD 档共用）
+GRASPO_EVAL_HOST_ROOT=<数据根> bash scripts/host/eval_a800.sh M0xx auto /models/teacher-m041-merged-real 2,3 teacher
+# 4) 取证链照旧，只是 --eval-dir 指到本档评测目录
 python3 scripts/record_checks.py --tier M0xx --run-dir <RUN_DIR> --eval-dir <数据根>/eval/M0xx
 python3 scripts/make_result_json.py --tier M0xx --run-dir <RUN_DIR> --eval-dir <数据根>/eval/M0xx --out <RUN_DIR>/M0xx.json
 ```
