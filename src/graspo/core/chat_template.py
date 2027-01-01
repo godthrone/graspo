@@ -1,8 +1,4 @@
-"""Chat template 渲染与 tokenizer 准备工具 —— 纯计算层，零设施依赖。
-
-该模块仅依赖 tokenizer 的公开接口（``apply_chat_template``、``pad_token`` 等），
-不依赖 GPU、分布式或任何模型实现，可在 CPU 上独立测试。
-"""
+"""Chat template 渲染与 tokenizer 准备工具 —— 纯计算层，零设施依赖。"""
 
 from typing import Any
 

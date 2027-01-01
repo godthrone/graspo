@@ -12,20 +12,20 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 #: 训练参数化模式：``lora`` = 只训 LoRA 适配器；``full`` = 全参（全量）微调。
 #: 与 ms-swift 的 ``--tuner_type`` **同轴**（上游合法取值为
 #: ``lora|full|lora_llm``，graspo 只支持前两个）。native 与 msswift 两个后端
-#: 共用这一个开关——同一语义只有一个字段（宪法 §1.4 单一真相源）。
+#: 共用这一个开关——同一语义只有一个字段（单一真相源）。
 TunerType = Literal["lora", "full"]
 
-#: 训练方法（算法）枚举 —— **全项目唯一真相源**（宪法 §1.4）。
-#: 与能力矩阵 `docs/capability-matrix.data.json` 的「算法」列一一对应：
+#: 训练方法（算法）枚举 —— **全项目唯一真相源**。
+#: 与能力矩阵的「算法」列一一对应：
 #: ``graspo`` = GRASPO(RL)、``sft`` = 监督微调、``cpt`` = 继续预训练、
-#: ``opd`` = on-policy 蒸馏。新增算法 = 此字面量加一个取值（§1.2 对扩展开放），
-#: 具体实现由 ``core/discovery.py`` 的注册表路由解析。
+#: ``opd`` = on-policy 蒸馏。新增算法 = 此字面量加一个取值（对扩展开放），
+#: 具体实现由的注册表路由解析。
 TrainMethod = Literal["graspo", "sft", "cpt", "opd"]
 
-#: ``train_method`` → **支持它的后端**（单一真相源，宪法 §1.4）。
-#: 依据 `docs/capability-matrix.data.json`：CPT / OPD 档**只有 ms-swift**（native 侧 `⛔ 不支持`）
+#: ``train_method`` → **支持它的后端**（单一真相源）。
+#: 依据：CPT / OPD 档**只有 ms-swift**（native 侧 `⛔ 不支持`）
 #: ⇒ 这里 fail-closed，而不是把它们静默路由到 SFT/RL 训练器（那等于拿着
-#: 另一种算法去训练，属宪法 §3.4 的"坏退路"）。
+#: 另一种算法去训练，属的"坏退路"）。
 TRAIN_METHOD_BACKENDS: dict[str, tuple[str, ...]] = {
     "graspo": ("native", "msswift"),
     "sft": ("native", "msswift"),
@@ -34,12 +34,12 @@ TRAIN_METHOD_BACKENDS: dict[str, tuple[str, ...]] = {
 }
 
 #: 上表的**值**并集 = 本项目已知的后端名（用于区分"已知后端但该方法不支持"与
-#: "后端名根本不存在"——后者只由 `flow/backend_selection.select_backend` 判，§1.4）。
+#: "后端名根本不存在"——后者只由 `flow/backend_selection.select_backend` 判）。
 KNOWN_BACKENDS: frozenset[str] = frozenset(
     name for backends in TRAIN_METHOD_BACKENDS.values() for name in backends
 )
 
-#: 会走 **rollout（自回归生成）** 的 ``train_method``（单一真相源，宪法 §1.4）。
+#: 会走 **rollout（自回归生成）** 的 ``train_method``（单一真相源）。
 #: 事实依据：``TRAIN_METHOD_BACKENDS`` 里 native 侧只有 ``graspo`` 与 ``sft``，
 #: 其中 ``sft`` 没有 rollout（监督微调不采样）；``cpt`` / ``opd`` 在 native 侧
 #: 本就被拒绝。所以"native 上有 rollout" ⟺ ``train_method == "graspo"``。
@@ -57,10 +57,10 @@ ROLLOUT_TRAIN_METHODS: frozenset[str] = frozenset({"graspo"})
 #:
 #: 为什么是 True（实测根因，2026-09-22）：末 stage 曾对**整条序列**算 logits
 #: ⇒ `(64, 2052) × vocab 248320` = 60–93 GiB，80GB 卡物理不可能；而调用方
-#: （``generation.py``）本来就只取末位 ⇒ 全序列 logits 是**纯浪费**。
+#: 本来就只取末位 ⇒ 全序列 logits 是**纯浪费**。
 #: 为什么语义不变：``norm``（按最后一维做统计）与 ``lm_head``（逐 token 线性）
 #: 都是**逐位置独立**的算子 ⇒ "先取行再算"与"先算再取行"在同样的输入值上
-#: **逐位相同**（见 ``tests/flow/backend/native/models/test_lm_head_last_only.py``）。
+#: **逐位相同**。
 PP_ROLLOUT_PREFILL_LAST_ONLY: bool = True
 
 
@@ -71,35 +71,30 @@ def validate_train_method_combination(
     distill_teacher_model_path: str | None,
     distill_teacher_model_server: str | None = None,
 ) -> None:
-    """``train_method`` × ``backend`` × 教师配置的**非法组合**在配置加载时即拒绝。
-
+    """
+    ``train_method`` × ``backend`` × 教师配置的**非法组合**在配置加载时即拒绝。
     纯逻辑函数（零 IO、零重依赖），因此可在无 torch 的机器上独立单测
-    （宪法 §1.3 层次边界）——与 :func:`validate_tuner_type_combination` 同一手法。
-
-    **只拒绝"确定非法"的组合**，不为好看的完整性发明约束（§6.1 简单优先）：
-
-    - ``train_method`` 不在 :data:`TRAIN_METHOD_BACKENDS` 里 ⇒ 拒绝（防呆：拼错的算法名
-      不得静默退化成默认算法）。
+    （层次边界）——与同一手法。
+    **只拒绝"确定非法"的组合**，不为好看的完整性发明约束（简单优先）：
+    - ``train_method`` 不在里 ⇒ 拒绝（防呆：拼错的算法名
+    不得静默退化成默认算法）。
     - ``backend`` 是**本项目已知的后端之一**、但不在该方法的后端集合里 ⇒ 拒绝。
-      非已知后端名（如 ``"thirdparty"``）**不在这里判**——那是
-      ``flow/backend_selection.select_backend`` 的职责，避免两处各判一次（§1.4）。
+    非已知后端名（如 ``"thirdparty"``）**不在这里判**——那是
+    ``flow/backend_selection.select_backend`` 的职责，避免两处各判一次。
     - ``train_method == "opd"`` 必须有**具体**的教师**来源**：用户 2026-09-18 拍板
-      "教师 = ``Qwen3.8-27B``，学生 = ``Qwen3.5-9B``"，不再留"教师待定"。
-      来源形态有两种、**二选一**（互斥由 :class:`DistillConfig` 的模型校验器 fail-closed）：
-
-      1. ``distill.teacher_model_path`` —— 训练进程内的本地冻结教师（``--teacher_model``）；
-      2. ``distill.teacher_model_server`` —— 外部教师服务地址（``--teacher_model_server``），
-         2026-09-30 主席裁定走"路线 B（教师外挂 ``swift deploy`` 服务）"后新增。
-         **约束语义未放宽**：仍然必须有具体来源，只是形态扩展为"路径**或**服务 URL"。
-
+    "教师 = ``Qwen3.8-27B``，学生 = ``Qwen3.5-9B``"，不再留"教师待定"。
+    来源形态有两种、**二选一**（互斥由的模型校验器 fail-closed）：
+    1. ``distill.teacher_model_path`` —— 训练进程内的本地冻结教师（``--teacher_model``）；
+    2. ``distill.teacher_model_server`` —— 外部教师服务地址（``--teacher_model_server``），
+    2026-09-30 主席裁定走"路线 B（教师外挂 ``swift deploy`` 服务）"后新增。
+    **约束语义未放宽**：仍然必须有具体来源，只是形态扩展为"路径**或**服务 URL"。
     Args:
-        train_method: ``GraspoConfig.train_method`` 的原始值。
-        backend: ``GraspoConfig.backend`` 的原始值。
-        distill_teacher_model_path: ``distill.teacher_model_path``（``None`` = 未提供）。
-        distill_teacher_model_server: ``distill.teacher_model_server``（``None`` = 未提供）。
-
+    train_method: ``GraspoConfig.train_method`` 的原始值。
+    backend: ``GraspoConfig.backend`` 的原始值。
+    distill_teacher_model_path: ``distill.teacher_model_path``（``None`` = 未提供）。
+    distill_teacher_model_server: ``distill.teacher_model_server``（``None`` = 未提供）。
     Raises:
-        ValueError: 命中上述任一非法组合。
+    ValueError: 命中上述任一非法组合。
     """
     supported = TRAIN_METHOD_BACKENDS.get(train_method)
     if supported is None:
@@ -116,7 +111,7 @@ def validate_train_method_combination(
         )
     if train_method == "opd":
         # 教师**来源**必须具体；形态二选一（路径 or 服务 URL）。空/纯空白串按序列化边界的
-        # "未提供"处理（§2.2 TOML 例外）——与 `DistillConfig` 的互斥校验同一口径（§1.4）。
+        # "未提供"处理（TOML 例外）——与 `DistillConfig` 的互斥校验同一口径。
         teacher_source = (distill_teacher_model_path or "").strip() or (
             distill_teacher_model_server or ""
         ).strip()
@@ -131,11 +126,11 @@ def validate_train_method_combination(
 
 
 def resolve_tuner_type(tuner_type: TunerType | None) -> TunerType:
-    """把"未指定"归一为默认值：``None`` ⇒ ``"lora"``。
-
+    """
+    把"未指定"归一为默认值：``None`` ⇒ ``"lora"``。
     v0.24 之前的全部配置都没有这个字段，语义等价于 LoRA，因此 None 必须落到
     ``lora``（向后兼容）。**不使用** ``""`` / ``"none"`` 等哨兵值表达"未指定"
-    （宪法 §2.2 None 语义），检查一律用 ``is None``。
+    （None 语义），检查一律用 ``is None``。
     """
     if tuner_type is None:
         return "lora"
@@ -150,23 +145,21 @@ def validate_tuner_type_combination(
     native_tp_size: int,
     native_dp_size: int,
 ) -> None:
-    """全参模式的已知非法组合，**启动前** fail-closed 拒绝（宪法 §2.3 边界校验即防呆）。
-
+    """
+    全参模式的已知非法组合，**启动前** fail-closed 拒绝（边界校验即防呆）。
     只做纯逻辑判断，不 import torch / 不读文件——因此可在无 torch 的机器上单测
-    （由 :meth:`GraspoConfig._validate_tuner_type_combination` 调用）。
-
+    （调用）。
     两条规则：
-
     1. ``full`` 与 ``lora.adapter_path`` 互斥。``adapter_path`` 是"往冻结基座上挂
-       已训好的 LoRA"，全参模式的语义里没有可挂载的适配器；两者同时出现必然是配置
-       写错，必须当场报错而不是静默忽略其中一个。
+    已训好的 LoRA"，全参模式的语义里没有可挂载的适配器；两者同时出现必然是配置
+    写错，必须当场报错而不是静默忽略其中一个。
     2. ``native`` 后端的 ``full`` 目前**只支持 PP 分片**（``tp_size>1`` 或
-       ``dp_size>1`` 一律拒绝）。原因是既有梯度同步实现（``flow/backend/native/lora/lora_linear.py``
-       的 ``_sync_dp_lora_grads`` / ``_sync_nonsharded_lora_grads``）**只覆盖 LoRA
-       参数**：全参下 DP 副本的基座梯度不会 all-reduce（静默训错），TP 各 rank 的
-       分片基座梯度同步语义也未经适配。让它们在"没同步"的状态下跑起来比拒绝更危险
-       ——宁可 fail-closed。全参的 TP 通道走 ms-swift + DeepSpeed AutoTP
-       （``msswift.deepspeed_autotp_size``），不经 native 的 ``tp_size``。
+    ``dp_size>1`` 一律拒绝）。原因是既有梯度同步实现
+    的 ``_sync_dp_lora_grads`` / ``_sync_nonsharded_lora_grads``）**只覆盖 LoRA
+    参数**：全参下 DP 副本的基座梯度不会 all-reduce（静默训错），TP 各 rank 的
+    分片基座梯度同步语义也未经适配。让它们在"没同步"的状态下跑起来比拒绝更危险
+    ——宁可 fail-closed。全参的 TP 通道走 ms-swift + DeepSpeed AutoTP
+    （``msswift.deepspeed_autotp_size``），不经 native 的 ``tp_size``。
     """
     if resolve_tuner_type(tuner_type) != "full":
         return
@@ -189,14 +182,13 @@ def validate_tuner_type_combination(
 
 
 def _native_backend_default(key: str) -> Any:
-    """取 native 后端的默认值（★ X4：``core/`` 不得硬编码 ``flow/`` 的路径）。
-
-    权威值只住一处 —— ``flow/backend/native/config.py``；core 通过注册表机制
+    """
+    取 native 后端的默认值（★ X4：``core/`` 不得硬编码 ``flow/`` 的路径）。
+    权威值只住一处；core 通过注册表机制
     ``core.discovery`` 取值（生产 = entry_points，开发 = flow 侧注册的回退表）。
     这样 ``core`` 既不 import ``flow``、也不认识任何 ``graspo.flow.*`` 路径。
-
     Raises:
-        RuntimeError: 注册表不可用（flow 侧未加载且无可加载的回退）。
+    RuntimeError: 注册表不可用（flow 侧未加载且无可加载的回退）。
     """
     from graspo.core.discovery import _discover  # noqa: PLC0415
 
@@ -221,23 +213,20 @@ def validate_native_offload_combination(
     backend: str,
     native_adapter: str,
 ) -> None:
-    """native 优化器态 offload 的已知非法组合，**启动前** fail-closed 拒绝（§2.3）。
-
+    """
+    native 优化器态 offload 的已知非法组合，**启动前** fail-closed 拒绝。
     只做纯逻辑判断，不 import torch / 不读文件——因此可在无 torch 的机器上单测
-    （由 :meth:`GraspoConfig._validate_native_offload_combination` 调用）。
-
+    （调用）。
     **只看显式开启**：``offload_optimizer_state`` 为假时直接返回 ⇒ 既有配置
     （全部不含该键）行为逐位不变。
-
     两条规则，都是"假配置"而不是"难用"：
-
     1. 与 ``backend != "native"`` 互斥。开关在 ``native.*`` 命名空间下，
-       只有 native 后端消费它；跑 msswift 时打开它不会有任何作用。按 §7.2
-       "声明了却无人消费的字段是假配置"，宁可当场报错，也不要让用户以为
-       省了显存、实际跑到一半才 OOM。
+    只有 native 后端消费它；跑 msswift 时打开它不会有任何作用。
+    "声明了却无人消费的字段是假配置"，宁可当场报错，也不要让用户以为
+    省了显存、实际跑到一半才 OOM。
     2. 与 ``native.adapter`` 指向非 qwen35_36 适配器互斥。offload 的接线落在
-       qwen35_36 的 mixin 上；该前缀是**native 后端的事实**，权威值住
-       ``flow/backend/native/config.py``，经注册表注入（X4：core 不硬编码 flow 路径）。
+    qwen35_36 的 mixin 上；该前缀是**native 后端的事实**，权威值住
+    ，经注册表注入（X4：core 不硬编码 flow 路径）。
     """
     if not offload_optimizer_state:
         return
@@ -262,14 +251,14 @@ def validate_native_offload_combination(
 
 
 #: 会消费「题目构成比例」旋钮（``data.sample_repeat_counts``）的
-#: ``(backend, train_method)`` 组合 —— **单一真相源**（宪法 §1.4）。
+#: ``(backend, train_method)`` 组合 —— **单一真相源**。
 #: 两个后端各有一个消费点，且都只服务 RL（``graspo``）：
 #:
-#: - ``native``：``flow/backend/native/trainer/trainer.py`` 的题表构建；
-#: - ``msswift``：``flow/backend/msswift/dataset.py`` 的 RLHF 数据集行（题目行复制）。
+#: - ``native``：题表构建；
+#: - ``msswift``：RLHF 数据集行（题目行复制）。
 #:
 #: 为什么 msswift 也必须算进来（2026-12-22 追加）：在跑的 12-17/12-21 那批 801 步臂
-#: （``samples/configs/matrix68/M016.yaml``、33 上 ``p5-s42.yaml``）都是
+#: 、33 上）都是
 #: ``backend: msswift`` —— 只在 native 生效的旋钮对它们零作用。
 #: SFT / CPT / OPD 的训练表本期不接 ⇒ 那几种组合下配置会被静默忽略，加载期就拒绝。
 SAMPLE_REPEAT_COUNTS_CONSUMERS: frozenset[tuple[str, str]] = frozenset(
@@ -277,7 +266,7 @@ SAMPLE_REPEAT_COUNTS_CONSUMERS: frozenset[tuple[str, str]] = frozenset(
 )
 
 #: 「每题梯度单位范数」（``training.per_prompt_unit_norm``）的**唯一**消费点：
-#: ``msswift`` 的 RL（``flow/backend/msswift/trainer.py`` 的 ``_compute_loss_and_metrics``）。
+#: ``msswift`` 的 RL（``_compute_loss_and_metrics``）。
 #:
 #: 为什么只有这一个（2026-12-23）：这个标量要取**当前策略在答案位置的整词表 π**，而
 #: π 只有 msswift 的 loss 里那一次模型前向能拿到（native 路径不在这条链上）。
@@ -291,10 +280,10 @@ def validate_per_prompt_unit_norm_combination(
     backend: str,
     train_method: str,
 ) -> None:
-    """旋钮 × 后端 × 方法的已知非法组合，**加载时** fail-closed 拒绝（§2.3）。
-
+    """
+    旋钮 × 后端 × 方法的已知非法组合，**加载时** fail-closed 拒绝。
     纯逻辑（零 IO、零重依赖），由
-    :meth:`GraspoConfig._validate_per_prompt_unit_norm_combination` 调用，因此可在无 torch
+    调用，因此可在无 torch
     的机器上单测。**只看显式配置**：默认 ``False`` 直接返回 ⇒ 既有配置行为逐位不变。
     """
     if not enabled:
@@ -312,15 +301,13 @@ def validate_per_prompt_unit_norm_combination(
 
 
 def validate_sample_repeat_counts(value: Any) -> dict[str, int]:
-    """``data.sample_repeat_counts`` 的取值契约：**题目 id → 非负整数**。
-
+    """
+    ``data.sample_repeat_counts`` 的取值契约：**题目 id → 非负整数**。
     纯逻辑（零 IO、零重依赖），因此可在无 torch 的机器上单测。
-
-    为什么不像其它整数字段那样交给 pydantic 的宽松转换（§7.2 防呆）：
+    为什么不像其它整数字段那样交给 pydantic 的宽松转换（防呆）：
     ``2.5`` 会被静默取整成 ``2``、``"2"`` 会被静默接受、``true`` 会被当成 ``1`` ——
     而"这道题进 2 次还是 3 次"正是这个字段的**全部语义**，静默凑数等于悄悄改配比。
     所以这里只认**货真价实的非负整数**，其余一律拒绝并说清收到了什么。
-
     ``0`` 是语义值（该题**不进题表**），不是"未提供" ⇒ 原样保留。
     ``None`` = 未提供（YAML 里写了键但留空 ⇒ ``null``）⇒ 空映射，与不写同义。
     """
@@ -358,16 +345,14 @@ def validate_sample_repeat_counts_combination(
     backend: str,
     train_method: str,
 ) -> None:
-    """旋钮 × 后端 × 方法的已知非法组合，**加载时** fail-closed 拒绝（§2.3）。
-
-    纯逻辑（零 IO、零重依赖），由 :meth:`GraspoConfig._validate_sample_repeat_counts_combination`
+    """
+    旋钮 × 后端 × 方法的已知非法组合，**加载时** fail-closed 拒绝。
+    纯逻辑（零 IO、零重依赖）
     调用，因此可在无 torch 的机器上单测。
-
     **只看显式配置**：空映射（= 缺省）直接返回 ⇒ 既有配置行为逐位不变。
-
-    规则只有一条：旋钮今天只有一个消费点（:data:`SAMPLE_REPEAT_COUNTS_CONSUMERS`）。
+    规则只有一条：旋钮今天只有一个消费点。
     别的组合放过去，配置会被静默忽略 —— 用户以为调了配比，其实题表一字未改
-    （声明了却无人消费的字段是假配置，§7.2）。
+    （声明了却无人消费的字段是假配置）。
     """
     if not repeat_counts:
         return
@@ -400,9 +385,9 @@ class RewardConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_reward_kind(self) -> RewardConfig:
-        """经注册表机制（``core.discovery``）校验 kind 是否已注册。
-
-        ★ 边界（宪法 §1.3/§1.4）：这里**不得**直接 ``from graspo.ripple... import``
+        """
+        经注册表机制（``core.discovery``）校验 kind 是否已注册。
+        ★ 边界：这里**不得**直接 ``from graspo.ripple... import``
         ——那会形成 ``core → ripple`` 反向依赖。注册表是唯一的实现发现机制，
         生产走 entry_points、开发走 fallback 表；新增 reward = 注册表加一行。
         """
@@ -415,15 +400,15 @@ class RewardConfig(BaseModel):
 
 
 class LoRAConfig(BaseModel):
-    """LoRA 微调配置。
-
+    """
+    LoRA 微调配置。
     **目标写法（两个后端统一）**：``target_modules`` 是**一条真实 HF 模块名正则**
-    （``graspo.core.lora.LORA_TARGET_MODULES_REGEX`` 是仓内默认那条），native 与
+    （是仓内默认那条），native 与
     ms-swift 都按这同一条表达式确定更新哪些权重（ms-swift 走官方
     ``--target_regex``）。**不认识的形式在加载期即拒绝**（fail-closed）：
     旧的 ``[language_all_linear, vision_common]`` 这类 preset 名列表、以及不含任何
     正则元字符的裸名字（旧 preset 名 / 漏写锚点的单模块名）都会报错——⛔ 不留别名、
-    不做隐式兼容（校验收在 :func:`_validate_lora_target_modules`）。
+    不做隐式兼容（校验收在）。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -445,9 +430,9 @@ class LoRAConfig(BaseModel):
     @field_validator("target_modules", mode="before")
     @classmethod
     def _validate_lora_target_modules(cls, value: Any) -> Any:
-        """加载即校验目标写法（§2.1 契约即防呆）：只接受一条"形如正则"的 HF 模块名串。
-
-        判据与消费侧**同源**（``core/lora.py::compile_lora_target_regex``，§1.4）——
+        """
+        加载即校验目标写法（契约即防呆）：只接受一条"形如正则"的 HF 模块名串。
+        判据与消费侧**同源**）——
         这里不另写一套"配置层觉得像、解析层不认"的规则。
         """
         if value is None:
@@ -474,12 +459,12 @@ class ModelConfig(BaseModel):
 
 
 class LRSchedulerConfig(BaseModel):
-    """学习率调度器配置。默认 ``type="constant"`` 保持 LR 不变，向后兼容。
-
+    """
+    学习率调度器配置。默认 ``type="constant"`` 保持 LR 不变，向后兼容。
     ``decay_steps`` 是纯调度参数：warmup 结束后的衰减跨度（optimizer-step
     粒度），调度在此步数内从 ``learning_rate`` 衰减到
     ``learning_rate × min_lr_ratio``，之后保持最低 LR 不变。训练长度只由
-    ``training.max_epochs`` 控制（§7.4 参数单职责——max_steps 已于 v0.23.0
+    ``training.max_epochs`` 控制（参数单职责——max_steps 已于 v0.23.0
     移除：它曾同时承担提前终止与调度跨度两个角色，单位不一致互相矛盾）。
     """
 
@@ -498,7 +483,7 @@ class TrainingConfig(BaseModel):
 
     output_dir: str = ""
     run_name: str = ""
-    # 预授权退路（§3.3）：是否允许覆盖已有输出目录。默认 False（安全默认），
+    # 预授权退路：是否允许覆盖已有输出目录。默认 False（安全默认），
     # 用户必须在配置中显式设置为 true 才能覆盖已有训练产出。
     overwrite_output_dir: bool = False
     seed: int = 42
@@ -527,7 +512,7 @@ class TrainingConfig(BaseModel):
     #   开 ⇒ 每题一个标量 ``w_p = 1/|G_RL,p|`` 乘在该题那一组的 loss 行上；``a_t`` 逐 token
     #   不变、逐行 1/n 的分母不变。唯一消费点是 msswift 的 RL
     #   （``PER_PROMPT_UNIT_NORM_CONSUMERS``，别的组合加载期即拒绝）。
-    #   口径、代价与"为什么只有它抬得动聚合 cos"见 ``ripple/per_prompt_norm.py``。
+    #   口径、代价与"为什么只有它抬得动聚合 cos"。
     per_prompt_unit_norm: bool = False
 
     # ★ P6：F-3 诊断插桩开关（默认 True = 与现状逐字一致；关掉只少一行 stdout）
@@ -535,14 +520,14 @@ class TrainingConfig(BaseModel):
     max_new_tokens: int = 2048
     temperature: float = 1.0
     top_p: float = 1.0
-    # §2.2 空值语义例外（已注明理由）：`-1` 不是"缺省/无效"哨兵，而是本领域
+    # 空值语义例外（已注明理由）：`-1` 不是"缺省/无效"哨兵，而是本领域
     # 沿用已久的**取值语义**——"每 N 个优化步存一次 ckpt"，`<= 0` 表示不做阶段性
-    # 保存（消费点统一写作 `save_steps > 0` 判据，见 flow/backend/native/trainer/optimize.py 与
-    # flow/backend/msswift/_config_mapping.py）。该语义是**已公开的用户侧配置契约**：
+    # 保存（消费点统一写作 `save_steps > 0` 判据，与
+    # ）。该语义是**已公开的用户侧配置契约**：
     # `samples/configs/` 下 20+ 份样例与 tests/e2e 的 54 档生成器都以
-    # `save_steps: -1` 表达"关闭阶段性保存"，`config_example.yaml` 亦如此注释。
+    # `save_steps: -1` 表达"关闭阶段性保存"，亦如此注释。
     # 换成 `None` 会同时改契约与那些样例，属另一个范围更大的变更，故此处按
-    # §2.2 的例外条款保留取值并说明理由。
+    # 例外条款保留取值并说明理由。
     save_steps: int = -1
     save_checkpoint_every_epoch: bool = True
     save_checkpoint_time_period_minutes: int = 0
@@ -559,7 +544,7 @@ class TrainingConfig(BaseModel):
     #   **整体删除**（⛔ 不是"保留开关设成 none"、⛔ 不留 deprecation 别名）：
     #   「直接让这个机制消失」。`learning_rate` 就是最终生效值，与 dp_size / tp_size /
     #   pp_size / 卡数无关；取值由「一个方法一个值」的策略层决定
-    #   （`tools/matrix/extract_spec.py:LR_POLICY`）。
+    #   。
 
     @model_validator(mode="after")
     def _validate_output_dir(self) -> TrainingConfig:
@@ -615,22 +600,20 @@ class TrainingConfig(BaseModel):
 
 
 class GpuMonitorConfig(BaseModel):
-    """``graspo record-gpu-memory`` 的产物参数（§10.1 配置驱动命令）。
-
+    """
+    ``graspo record-gpu-memory`` 的产物参数（配置驱动命令）。
     **为什么单独成段**：该命令是**运维监控**工具，产物是显存/利用率采样
     （JSONL + 摘要 JSON），与训练产物无关，塞进 ``training``/``native`` 会让
-    "训练配置"这个边界说不清（§1.1）。它也不属于后端设计——不影响
+    "训练配置"这个边界说不清。它也不属于后端设计——不影响
     ``native``/``msswift``/``flow``/``Ripple`` 任何代码路径。
-
-    **为什么这些字段必须在 config 里**（§10.1 推论 1/2 + 判断标准）：
+    **为什么这些字段必须在 config 里**（推论 1/2 + 判断标准）：
     ``output_dir`` 决定产物**位置**、``tag`` 写进每行记录与摘要的**内容**、
     ``interval_sec`` 与 ``recent_limit`` 决定采样**条数**与摘要里保留多久历史
     ——同一 config 若因 CLI 参数不同而落盘不同，config 与产物的对应关系就断了。
-    因此本段**没有**对应的 CLI 选项（CLI 参数与 config 字段零交集，§1.4）。
-
+    因此本段**没有**对应的 CLI 选项（CLI 参数与 config 字段零交集）。
     **不在这里的字段**：``--gpus``（运行环境参数：只影响在哪张卡采样）、
     ``--duration-sec``（运行边界参数：冒烟/试跑，不产生完整产物）——二者按
-    §10.1 三原则留在 CLI。``--idle-only`` / ``--assert-idle`` 只 print 不落盘，
+    三原则留在 CLI。``--idle-only`` / ``--assert-idle`` 只 print 不落盘，
     同样不受 config 约束。
     """
 
@@ -655,8 +638,8 @@ class GpuMonitorConfig(BaseModel):
     @field_validator("output_dir", "tag", "pid_filter", mode="before")
     @classmethod
     def _empty_string_is_none(cls, value: Any) -> Any:
-        """序列化边界：``""`` 是 ``None`` 的表示，加载时立即归一（§2.2 例外）。
-
+        """
+        序列化边界：``""`` 是 ``None`` 的表示，加载时立即归一（例外）。
         TOML/YAML 没有 null 字面量，基础配置里用 ``""`` 表示"未提供"；必须在
         **加载边界**归一为 ``None``，业务代码里不再出现"空串当空值"的歧义。
         """
@@ -684,34 +667,33 @@ class DataConfig(BaseModel):
     #: 聚焦于不会的题目，不遗忘学会的题目。这些比例调整好了……」）：
     #: **题目 id → 该题每 epoch 进题表的次数**。key = 训练数据 JSONL 记录的 ``id`` 字段。
     #:
-    #: 为什么需要它：今天的题是按 1:1 均匀进梯度的（``train()`` 只按 seed+epoch 洗牌，
+    #: 为什么需要它：今天的题是按 1:1 均匀进梯度的（train 只按 seed+epoch 洗牌，
     #: 不抽样、不加权）；而"会做的题"被全对门控成 0（拿不到正信号 ⇒ 有遗忘风险）、
     #: "不会的题"只有 −1 没有 +1。调这个字段只改**谁进几张卷**，不碰 advantage、
     #: 逐位置门控、loss 分母、组级谓词 —— 那些是有裁决的口径，一处都不动。
     #:
     #: 语义：缺省/空映射 ⇒ 全部 1 次（与不配置**逐位一致**）；``0`` ⇒ 该题不进题表。
-    #: 两个消费点（都只在 RL 上）：``flow/backend/native/trainer/trainer.py`` 的题表构建，
-    #: 与 ``flow/backend/msswift/dataset.py`` 的 RLHF 数据集行
-    #: （组合约束见 :func:`validate_sample_repeat_counts_combination`）。
+    #: 两个消费点（都只在 RL 上）：题表构建，
+    #:RLHF 数据集行
+    #: （组合约束见）。
     sample_repeat_counts: dict[str, int] = Field(default_factory=dict)
 
     @field_validator("sample_repeat_counts", mode="before")
     @classmethod
     def _validate_sample_repeat_counts(cls, value: Any) -> dict[str, int]:
-        """加载即校验取值契约（委托纯函数，见 :func:`validate_sample_repeat_counts`）。"""
+        """加载即校验取值契约（委托纯函数）。"""
         return validate_sample_repeat_counts(value)
 
 
 class PretrainConfig(BaseModel):
-    """CPT（继续预训练）的**算法级**配置 —— **后端中立**（宪法 §1.4 单一真相源）。
-
+    """
+    CPT（继续预训练）的**算法级**配置 —— **后端中立**（单一真相源）。
     **为什么独立成段而不是塞进 ``msswift`` 段**：CPT 的语义（"在纯文本上做
     next-token 续训、每个 token 都计损、不套对话模板"）是**算法层的**，不是某个
     后端的私有参数。把它放在中立段，后端映射层只从这一处取值——两个后端不会
     各写一份配置（哪怕本期只有 ms-swift 实现了 CPT，见
-    :data:`TRAIN_METHOD_BACKENDS`）。
-
-    字段一律 ``X | None = None``（宪法 §2.2）：``None`` = 未提供 ⇒ 用 **CPT 语义
+    ）。
+    字段一律 ``X | None = None``：``None`` = 未提供 ⇒ 用 **CPT 语义
     默认值**（下面逐字段写明），显式值与 ``None`` 语义不同，检查一律用 ``is None``。
     """
 
@@ -726,38 +708,34 @@ class PretrainConfig(BaseModel):
 
 
 class DistillConfig(BaseModel):
-    """OPD（on-policy 蒸馏）的**教师 / 学生**配置 —— **后端中立**（宪法 §1.4）。
-
+    """
+    OPD（on-policy 蒸馏）的**教师 / 学生**配置 —— **后端中立**。
     教师是**具体、可配置的来源**，不是"待定"：用户 2026-09-18 拍板
     教师 = ``Qwen3.8-27B``、学生 = ``Qwen3.5-9B``；``train_method: opd`` 时
-    :func:`validate_train_method_combination` 强制**至少给出一个教师来源**。
-
+    强制**至少给出一个教师来源**。
     **教师来源二选一（互斥）** —— 两种形态在语义上是同一个"教师"的两种接入方式，
-    因此放在同一个模型里、由 :meth:`_validate_teacher_source_exclusivity` fail-closed：
-
-    1. :attr:`teacher_model_path` —— 训练进程内的**本地冻结教师**（``--teacher_model``）；
-    2. :attr:`teacher_model_server` —— **外部教师服务**地址（``--teacher_model_server``），
-       2026-09-30 主席裁定走"路线 B（教师外挂 ``swift deploy`` 服务）"后新增。
-       两者同时给会被 ms-swift 显式拒绝（``swift/arguments/rlhf_args.py:415-416``，
-       Megatron 侧同义）⇒ 在配置边界就拒绝，不流到后端才炸（§2.3）。
-
+    因此放在同一个模型里、fail-closed：
+    1. —— 训练进程内的**本地冻结教师**（``--teacher_model``）；
+    2. —— **外部教师服务**地址（``--teacher_model_server``），
+    2026-09-30 主席裁定走"路线 B（教师外挂 ``swift deploy`` 服务）"后新增。
+    两者同时给会被 ms-swift 显式拒绝，
+    Megatron 侧同义）⇒ 在配置边界就拒绝，不流到后端才炸。
     **学生**就是既有的 ``model.model_path``（GraspoConfig 顶层已有字段）——
-    不为它再发明第二个字段（同一语义只有一个字段，§1.4）。
+    不为它再发明第二个字段（同一语义只有一个字段）。
     教师 logprob 由教师模型**现场前向**算出（教师是同一训练进程里的独立冻结模型，
     或外部教师服务的 API 返回值），因此**没有**"教师 logprob 数据列"这种契约，
     见本包 report §④ 的缺口登记。
-
     字段名与 ms-swift ``TeacherModelArguments`` / GKD 超参名**逐字对应**：这样
-    "配置字段 → 后端参数"的映射不需要猜名字（宪法 §2.2 显式即防呆）。
+    "配置字段 → 后端参数"的映射不需要猜名字（显式即防呆）。
     """
 
     model_config = ConfigDict(extra="forbid")
 
     #: 教师模型路径（`--teacher_model`）。``None`` = 未走本地教师（须给服务地址，见上）。
     teacher_model_path: str | None = None
-    #: 外部教师服务地址（`--teacher_model_server`）：单 URL（如 ``http://127.0.0.1:16889``）
+    #: 外部教师服务地址（`--teacher_model_server`）：单 URL（如）
     #: 或 ms-swift 的多教师 JSON 列表（``[{"url": …, "tags": […]}]``）。
-    #: ``None`` = 未启用外部教师服务（教师走 :attr:`teacher_model_path`）。
+    #: ``None`` = 未启用外部教师服务（教师走）。
     teacher_model_server: str | None = None
     #: 教师 LoRA 适配器路径列表（`--teacher_adapters`）。``None`` = 未提供（不透传）。
     teacher_adapters: list[str] | None = None
@@ -767,8 +745,8 @@ class DistillConfig(BaseModel):
     #: ``None`` = 未提供（交后端默认值 = 不换出），与显式 ``false`` 语义不同。
     offload_teacher_model: bool | None = None
     #: GKD 的 top-k logits 粒度（`--gkd_logits_topk`）。``None`` = 全词表。
-    #: ⚠ 走 :attr:`teacher_model_server`（外部服务）时**上游强制要求非 None**
-    #: （API 只回 top-k logprobs；`swift/arguments/rlhf_args.py:762-765`）。
+    #: ⚠（外部服务）时**上游强制要求非 None**
+    #: （API 只回 top-k logprobs）。
     gkd_logits_topk: int | None = None
     #: GKD 的 lambda（`--lmbda`）。``None`` = 交后端默认值。
     lmbda: float | None = None
@@ -780,15 +758,14 @@ class DistillConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_teacher_source_exclusivity(self) -> DistillConfig:
-        """教师**来源二选一**：本地冻结模型（路径）或外部教师服务（URL）——**不许同设**。
-
+        """
+        教师**来源二选一**：本地冻结模型（路径）或外部教师服务（URL）——**不许同设**。
         ms-swift 4.5.3 对两者同时设置**显式报错**
-        （``swift/arguments/rlhf_args.py:415-416``；Megatron 侧同义于
-        ``swift/megatron/arguments/megatron_args.py:351-352``）⇒ 在配置边界就
-        fail-closed，不让非法组合流到后端才炸（宪法 §2.3 边界校验即防呆）。
-
-        空/纯空白串按序列化边界的"未提供"处理（§2.2 TOML 例外），与
-        :func:`validate_train_method_combination` 判定"来源是否存在"的口径一致（§1.4）。
+        ；Megatron 侧同义于
+        ）⇒ 在配置边界就
+        fail-closed，不让非法组合流到后端才炸（边界校验即防呆）。
+        空/纯空白串按序列化边界的"未提供"处理（TOML 例外），与
+        判定"来源是否存在"的口径一致。
         """
         teacher_path = (self.teacher_model_path or "").strip()
         teacher_server = (self.teacher_model_server or "").strip()
@@ -803,16 +780,15 @@ class DistillConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_external_teacher_requires_topk(self) -> DistillConfig:
-        """外部教师服务路径**必须**配 ``gkd_logits_topk``——上游硬约束（§2.3 早失败防呆）。
-
+        """
+        外部教师服务路径**必须**配 ``gkd_logits_topk``——上游硬约束（早失败防呆）。
         ms-swift 的教师 API **只回 top-k logprobs** ⇒ ``teacher_model_server`` 非 None
         而 ``gkd_logits_topk`` 为 None 时上游**无条件 raise**
-        （``swift/arguments/rlhf_args.py:762-765``；Megatron 侧同义于
-        ``swift/megatron/arguments/megatron_args.py:240-241``）。这是**确定性非法**组合，
+        ；Megatron 侧同义于
+        ）。这是**确定性非法**组合，
         不是"运行期才知道"⇒ 在配置边界就拒绝（早失败优于晚失败），不流到后端才炸。
-
-        空/纯空白串按序列化边界的"未提供"处理（§2.2 TOML 例外），与上面的互斥校验
-        同一口径（§1.4）。
+        空/纯空白串按序列化边界的"未提供"处理（TOML 例外），与上面的互斥校验
+        同一口径。
         """
         if (self.teacher_model_server or "").strip() and self.gkd_logits_topk is None:
             raise ValueError(
@@ -837,7 +813,7 @@ class GraspoFlowConfig(BaseModel):
     dp_size: int = 1
     pp_size: int = 1
     # 模型适配器路径。默认值 **不在此处硬编码** —— 权威值住
-    # `flow/backend/native/config.py`，经注册表注入（X4 边界：core 不认识 flow 路径）。
+    # ，经注册表注入（X4 边界：core 不认识 flow 路径）。
     adapter: str = Field(default_factory=lambda: str(_native_backend_default("adapter")))
     placement_strategy: str = "auto"
     # 手动指定每层的 stage 分布 [start, end) 区间，设置后覆盖 placement_strategy
@@ -851,40 +827,38 @@ class GraspoFlowConfig(BaseModel):
     # ★ β1b（P4）：批次级整组再分配允许搬动的组数上限。
     #   0（默认）= 不搬 ⇒ 不新增任何跨 rank 通信、行为与"仅均衡分片"一致；
     #   >0 时由 `flow/backend/native/assignment.plan_group_rebalance` 出计划
-    #   （★ 搬组的跨 rank 执行属**待跑次阶段实测**，见 phase-4-report.md）。
+    #   （★ 搬组的跨 rank 执行属**待跑次阶段实测**）。
     group_balance_max_move_groups: int = 0
     use_kv_cache_for_rollout: bool = True
     empty_cache_after_rollout_split: bool = False
     empty_cache_before_train: bool = False
     # ── 优化器态 CPU offload（WP-X2；**默认关闭**，开启前需显式预授权）────────
     # 背景（实测，不是算式）：native 全参 1 卡档 `T016`（9B·SFT·全参）在
-    # `optimizer.step()` 处 ①真 OOM —— PyTorch 已分配 78.23 GiB / 卡容量
+    # optimizer.step 处 ①真 OOM —— PyTorch 已分配 78.23 GiB / 卡容量
     # 79.25 GiB。显存墙在**优化器态**：参数(bf16) 17.6 + 梯度(bf16) 17.6 =
-    # 35.1 GiB（正是实测的 `after_backward=35.14GB`），`step()` 再建两份
+    # 35.1 GiB（正是实测的 `after_backward=35.14GB`），step 再建两份
     # AdamW 一阶/二阶矩（`zeros_like(param)` ⇒ bf16，4 B/参数 ≈35.1 GiB）。
     # ⇒ 省显存只能在优化器态上做，不是在激活上做。
     #
     # 语义：取 true 时，native 侧把 AdamW 的一阶/二阶矩**常驻 CPU**，每步把
     # 梯度 D2H、更新完的参数 H2D（与 ms-swift 侧 `zero2_offload` 同口径）。
-    # 这是宪法 §3.3 的**预授权退路**：数值轨迹可能因 CPU 侧运算的舍入差异而
+    # 这是的**预授权退路**：数值轨迹可能因 CPU 侧运算的舍入差异而
     # 轻微变化，且**必然变慢**——"变慢"不构成失败，但必须由用户在部署前显式
     # 声明接受，故默认关闭。默认值下行为与基线逐位一致。
     #
-    # 消费点只有一处：`flow/backend/native/models/qwen35_36/training_sft.py` 的
-    # `_Qwen35SFTTrainingMethods._build_optimizer`（单一真相源，§1.4）。
+    # 消费点只有一处：**优化器构建**（单一真相源）。
     # 非法组合由 `validate_native_offload_combination` 在加载时 fail-closed 拒绝。
     offload_optimizer_state: bool = False
-    # ── 非有限梯度：跳过并继续（§3.3 预授权退路；**默认关闭**）──────────────
-    # 语义（§3.4）：非有限梯度**本来**必须让 run 硬失败——那是防线，不是退路。
+    # ── 非有限梯度：跳过并继续（预授权退路；**默认关闭**）──────────────
+    # 语义：非有限梯度**本来**必须让 run 硬失败——那是防线，不是退路。
     # 只有当运维者在**配置里**显式声明"我知道后续步权重可能是冻结的、我仍接受"
     # 时，才允许"跳过并继续"。默认 False ⇒ 行为与基线逐位一致（硬失败 + 非零退出）。
     #
-    # 为什么在 config 而不在环境变量（§7.1/§10.1）：它决定"本 run 是否继续产出
-    # checkpoint"——是**产物相关**的预授权开关，且按 §3.3 必须是"部署前决策"。
-    # 配置会被备份进输出目录（§8.5），自带留痕；环境变量随启动命令消失、无法复现。
-    # 消费点唯一：`flow/backend/native/models/qwen35_36/training_sft.py` 的
-    # `_nonfinite_skip_preauthorized()`（单一真相源，§1.4）。旧环境变量
-    # `GRASPO_ALLOW_NONFINITE_GRAD_SKIP` 已按 §18.1 删除，不存在第二个来源。
+    # 为什么在 config 而不在环境变量：它决定"本 run 是否继续产出
+    # checkpoint"——是**产物相关**的预授权开关，且按必须是"部署前决策"。
+    # 配置会被备份进输出目录，自带留痕；环境变量随启动命令消失、无法复现。
+    # 消费点唯一：**非有限梯度跳过预授权**（单一真相源）。旧环境变量
+    # `GRASPO_ALLOW_NONFINITE_GRAD_SKIP` 已按删除，不存在第二个来源。
     allow_nonfinite_grad_skip: bool = False
     # ── PP 数值探针的"明细步"梯度范数阈值（缺陷 B 的诊断缺口；**默认 0.0 = 关闭**）──
     # 语义：本 rank 可训参数梯度的 L2 范数 ≥ 该阈值 ⇒ **那一步**也按"诊断步"处理：
@@ -896,7 +870,7 @@ class GraspoFlowConfig(BaseModel):
     # ★ **默认 0.0 = 关闭该条件**（只剩首步/失败步，逐字旧行为，且连范数都不算）。
     #   为什么不默认开：打开后**每步多一次阻塞 D2H**（见下方成本登记）——而 2026-12-31
     #   整场缺陷 B 正是被"取样点里的阻塞 D2H 隐式排空流"掩盖了 4 个臂才被抓住
-    #   （``grad_probe.py`` 的 ``.cpu()``）。**观测不得扰动被测对象** ⇒ 默认不自带
+    #   （.cpu）。**观测不得扰动被测对象** ⇒ 默认不自带
     #   每步同步点；这个 knob 的价值在"需要时显式打开"，不在"一直开"。
     # 打开时该取多少（逐 rank ``grad_norm_mean`` 实测）：健康 0.2–4.3（M005 rank3
     #   ``0.24–2.38``、M007 ``1.0–4.3``、M048 ``0.2–1.3``）；发散 run 里**爆点之前**的
@@ -906,12 +880,12 @@ class GraspoFlowConfig(BaseModel):
     # ⛔ 只多打日志：不改任何判据 / 阈值语义 / loss / 梯度 / optimizer 行为；
     #   范数是本地只读归约，**无集合通信**（不扰动被测对象，裁定 5(B)）。
     # ⚠ **成本登记（打开后必须知道）**：判定本身要读回一个标量 ——
-    #   `_trainable_grad_norm()` 末尾 `float(total.sqrt().cpu())` = **每步一次阻塞 D2H**
+    #   _trainable_grad_norm 末尾 `float(total.sqrt.cpu)` = **每步一次阻塞 D2H**
     #   （发生在 `wait_all(send_works)` 之后、`_sync_grads_and_step` 之前，不在取样窗口内）。
     #   它正与缺陷 B 的"同步点掩体"同类 ⇒ **默认关**；要取证时显式设阈值打开，
     #   并知道读数里多了一个每步同步点（触发步另有 `grad_max_abs` 的逐张量回读）。
-    # 消费点唯一：`flow/backend/native/models/qwen35_36/training_sft.py` 的 PP 路径
-    # （``grad_norm_marks_detail_step``，§1.4 单一真相源）。
+    # 消费点唯一：PP 路径
+    # （``grad_norm_marks_detail_step``，单一真相源）。
     pp_numeric_probe_detail_grad_norm_threshold: float = 0.0
     raw_log_enabled: bool = True
     readable_log_enabled: bool = True
@@ -927,12 +901,12 @@ class GraspoFlowConfig(BaseModel):
     #   （官方文档原文 "if timeout is set, it will block the CPU thread until the
     #   NCCL work is completed or timed out"；不设 timeout 时只是"让当前流挂完成事件"）
     #   ⇒ 放到 1F1B 的 `wait_all(send_works)` 上就是**每步末尾多一次 CPU 同步、
-    #   损失跨 step 重叠**：用一个健康路径上永不触发的超时换热路径性能，属 §18 留债。
+    #   损失跨 step 重叠**：用一个健康路径上永不触发的超时换热路径性能，属留债。
     #   训练路径的**有界性另有来源**：它的等待对象是"已入队的 NCCL work"，
     #   由 **NCCL 自己的 600s watchdog** 计时；而 P6 的无界形态恰恰是 NCCL 看不见的
     #   "流/事件依赖 + 尚未入队的会合"，只出现在 rollout 的紧会合序列里。
-    #   由 `tests/flow/backend/native/parallel/test_pp_bounded_wait_scope.py` 的接线守卫钉住。
-    # 唯一转换点：`flow/backend/native/parallel/pipeline_comm.pp_rendezvous_timeout`（§1.4）。
+    # 接线守卫钉住。
+    # 唯一转换点：`flow/backend/native/parallel/pipeline_comm.pp_rendezvous_timeout`。
     pp_rollout_p2p_timeout_sec: int = 600
     # ── PP rollout 无进展看门狗（缺陷 P6 的 a4）────────────────────────────
     # 语义：PP rollout 期间连续多少秒**没有任何会合点进展** ⇒ 判定停滞：
@@ -956,18 +930,18 @@ class GraspoFlowConfig(BaseModel):
     pp_rollout_logits_budget_gib: float = 0.0
     # ── 未端到端验证的 native PP rollout：显式预授权（**默认关闭**，缺陷 P6 c1）─
     # 事实：能力矩阵 54 档里 `native + pp_size>1 + 有 rollout` **只有 T035/T036**，
-    # 且**从未有一档通过**；`generation_pp.py` 是未接线死代码、真 NCCL 的 PP
+    # 且**从未有一档通过**；是未接线死代码、真 NCCL 的 PP
     # rollout 覆盖为 0 ⇒ 该组合是"未验证组合"，不是"已验证但有 bug 的组合"。
     # 语义：默认 false ⇒ 启动期 fail-closed 拒绝该组合（`flow/runtime.
     # validate_native_runtime_config`），错误信息直接指向 P6 的证据与开关名。
-    # 为什么不用 SKIP/静默跳过（§3.4 坏退路）：那会让档位"看起来通过"，把
+    # 为什么不用 SKIP/静默跳过（坏退路）：那会让档位"看起来通过"，把
     # 能力缺口藏起来；正确做法是**显式拒绝 + 显式预授权**。
     # 为什么与 tuner_type 无关：缺陷在 PP rollout 的通信/会合路径
     # （`pipeline_forward` + `PipelineComm` + `_pipeline_generate_batch`）上，
-    # 与 lora/full 无关；矩阵只跑了 full，不代表 lora 就安全（§2.3 宁紧勿松）。
+    # 与 lora/full 无关；矩阵只跑了 full，不代表 lora 就安全（宁紧勿松）。
     allow_unverified_pp_rollout: bool = False
     # PP 调度策略（默认 1F1B）。旧 GPipe（全 forward 后全 backward，bubble 最高、
-    # 不重叠 forward/backward）已按宪法 §18.1 删除。1F1B 依赖双向进程组
+    # 不重叠 forward/backward）已按删除。1F1B 依赖双向进程组
     # （pp_group_fwd/pp_group_bwd）+ 显式 tag + 背压，早期单 peer-pair FIFO
     # 的双向消息错配死锁已用此机制消除。
     pp_scheduler: Literal["one_f_one_b", "1f1b"] = "one_f_one_b"
@@ -980,11 +954,10 @@ class GraspoFlowConfig(BaseModel):
 
 
 class MsSwiftMegatronConfig(BaseModel):
-    """Megatron-SWIFT 路径的分片参数（`ms-swift-implementation-plan.md` §8.2 MG1-MG11）。
-
+    """
+    Megatron-SWIFT 路径的分片参数（MG1-MG11）。
     字段名与 ms-swift ``MegatronArguments`` 的参数名**逐字一致**（去掉前导 ``--``），
-    因此"配置字段 → ms-swift 参数"的映射不需要猜测（宪法 §2.2 显式即防呆）。
-
+    因此"配置字段 → ms-swift 参数"的映射不需要猜测（显式即防呆）。
     验收深度（D8 A 档）：Megatron 路径**只做配置透传 + 启动冒烟**，不做长训验证。
     本段只在用户显式提供时透传；未提供（``None``/缺省）的参数不进 ms-swift argv，
     由 ms-swift 自己的默认值决定——不透传不代表"关闭"，语义上不等价于 0/False。
@@ -1035,28 +1008,25 @@ class MsSwiftMegatronConfig(BaseModel):
 
 
 class MsSwiftConfig(BaseModel):
-    """ms-swift 后端配置段（``backend: msswift`` 时生效）。
-
+    """
+    ms-swift 后端配置段（``backend: msswift`` 时生效）。
     **段名与 ``backend`` 取值一致（``msswift``）**——同一后端只有一个名字
-    （一名一物，宪法 §2.2），避免 ``ms_swift`` / ``msswift`` 两个别名。
-
-    **单一真相源（§1.4）**：ms-swift 参数只在这一段配置，映射层
-    （``flow/backend/msswift/_config_mapping.py``）只从这一段取值；graspo 既有的
+    （一名一物），避免 ``ms_swift`` / ``msswift`` 两个别名。
+    **单一真相源**：ms-swift 参数只在这一段配置，映射层
+    只从这一段取值；graspo 既有的
     ``model`` / ``data`` / ``lora`` / ``training`` 段继续是训练语义的唯一来源，
     两者不重叠、不互相覆盖。
-
     字段名与 ms-swift 官方参数名逐字对应（去前导 ``--``），覆盖
-    `ms-swift-implementation-plan.md` §8 矩阵的标准路径 7 项（S1-S7）与长文附项；
+    矩阵的标准路径 7 项（S1-S7）与长文附项；
     Megatron 路径 11 项（MG1-MG11）在同名嵌套段 ``megatron`` 下。
-
     ``None`` = 未提供（不透传，交 ms-swift 默认值），语义与"显式 0/False"不同
-    （宪法 §2.2 None 语义）。
+    （None 语义）。
     """
 
     model_config = ConfigDict(extra="forbid")
 
     # ── ★ P5：整组分片（G1）/ 按键对齐（G2）/ retry 的 graspo 侧旋钮 ──────────
-    # 依据 `option-a-override-plan.md` §4（§7.1 单一配置入口 / §10.1 推论 1：
+    # 依据（单一配置入口 /推论 1：
     # 参与决定产物的参数必须进 config）。
     #: 分片口径：``whole_group``（整组不拆，默认）—— 决定"整组 vs 切组"⇒ 决定算法语义。
     group_sharding: str = "whole_group"
@@ -1095,10 +1065,10 @@ class MsSwiftConfig(BaseModel):
     sequence_parallel_size: int = 1
     # ── 全参（`tuner_type: full`）的冻结开关（ms-swift `TunerArguments`）────
     # ms-swift 对多模态模型的 full 微调**默认** `freeze_vit=True`、`freeze_aligner=True`
-    # （上游 4.5.3：`arguments/tuner_args.py:122-124` + `_init_multimodal_full`；
-    # Megatron 通道 `megatron/arguments/megatron_args.py:451` 同为 True），即
+    # （上游 4.5.3：+ `_init_multimodal_full`；
+    # Megatron 通道同为 True），即
     # "只训语言主干"。而 graspo 的「全量（全参）」承诺"训练全部权重"
-    # （`docs/capability-matrix.data.json` 里 `tuner_type: full` 的档），native 侧也确实放开了全部参数。
+    # （里 `tuner_type: full` 的档），native 侧也确实放开了全部参数。
     # ⇒ 为消除**两后端语义分叉**，full 模式下这两个开关默认解析为 `false` 并显式
     # 透传（LoRA 模式完全不透传——逐字保持原行为）。
     # None = 用上述模式默认值；显式 true/false = 用户覆盖（唯一真相源，只有这一处开关）。
@@ -1109,8 +1079,8 @@ class MsSwiftConfig(BaseModel):
     # `image_max_token_num`（Qwen3.5 为 16384）预算编码——ELAM V5 的 1280×720 双目图
     # 两张即可顶到上限，单条样本编码长度直接超过 `max_length`，ms-swift 抛
     # `MaxLengthError` 后重试耗尽，报出与真因无关的
-    # `ValueError: Failed to retrieve the dataset`（`dataset/utils.py:108`）。
-    # ⇒ 必须把它做成**配置项**（§1.4 单一真相源），不能靠环境变量 `MAX_PIXELS`。
+    # `ValueError: Failed to retrieve the dataset`。
+    # ⇒ 必须把它做成**配置项**（单一真相源），不能靠环境变量 `MAX_PIXELS`。
     # None = 不透传（交 ms-swift 默认值 = 不限制）。
     max_pixels: int | None = None
     # ── 长文附项（与 SP/ZeRO3/FSDP2 组合使用）───────────────────────────
@@ -1120,7 +1090,7 @@ class MsSwiftConfig(BaseModel):
     padding_free: bool = False
     attn_impl: str | None = None  # flash_attn | flash_attention_2 | ...
     use_liger_kernel: bool = False
-    # ── 长文显存的关键开关（E2b §4.2 定位的瓶颈对策）────────────────────
+    # ── 长文显存的关键开关（E2b定位的瓶颈对策）────────────────────
     # ms-swift 在 packing 下对**整条 packed 序列**算 logits；64K × 151k 词表 × bf16
     # ≈ 19.8 GiB 单份，是 128K 在 8×80GB 上 OOM 的主因。打开它只对需要的位置算 logits。
     # 与 `penalty_ignore_labels` / completion-only 训练语义相关，默认 False（不改变默认行为）。
@@ -1145,8 +1115,8 @@ class MsSwiftConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_group_sharding_contract(self) -> MsSwiftConfig:
-        """★ P5 G1/G2 的跨字段 fail-closed（§2.3 边界校验即防呆）。
-
+        """
+        ★ P5 G1/G2 的跨字段 fail-closed（边界校验即防呆）。
         - ``group_sharding`` 只认 ``whole_group``（切组口径一律拒绝 —— 那正是 6 档降级的机制根）；
         - ``even_batches`` 必须为 ``False``（``True`` 会复制整批 ⇒ 同一组训两次）；
         - ``groups_per_rank`` 必须 ≥ 1；``retry_mode`` 只认 ``aligned``。
@@ -1178,28 +1148,24 @@ class ExportConfig(BaseModel):
     export_format: str = "peft-adapter"
     export_output: str = ""
     final_formats: list[str] = []
-    #: 覆盖预授权（§3.3 预授权退路）：默认 False ⇒ 非空输出目录一律拒绝。
-    #: 必须在 config 里声明，CLI 不提供开关（§10.1 推论 2）。
+    #: 覆盖预授权（预授权退路）：默认 False ⇒ 非空输出目录一律拒绝。
+    #: 必须在 config 里声明，CLI 不提供开关（推论 2）。
     allow_overwrite: bool = False
 
 
 class EvalConfig(BaseModel):
-    """效果评测链路配置（``graspo eval``）。ELAM V5 + vLLM，温度锁 0。
-
+    """
+    效果评测链路配置（``graspo eval``）。ELAM V5 + vLLM，温度锁 0。
     **卡计划只能来自这里**：``gpus`` 必须显式给出（如 ``"4,5"``），取值限定在
     ``ALLOWED_INDICES``（默认 = 本机全卡 0–7，先到先得）、**卡数不设上限**（2026-10-17 主席令：「单个作业不限制卡数。」）；未显式给出时评测链路**拒绝启动**
     （fail-closed，见 ``core.gpu_guard``）。不给默认值是有意的——目标 GPU 服务器上 0–3 号卡
     由第三方工作负载先到先得、≥8 不存在，任何"顺手用个默认卡"的设计都可能踩到别人的卡。
-
     ``temperature`` 字段**不存在**：温度在 ``eval.vllm_client`` 里锁成常量 0，
-    连配置都不提供覆盖入口（宪法 §2.2 显式即防呆——不留隐式通道）。
-
-    ``output_dir`` 必须位于 ``.local/`` 下（宪法 §16）：评测产物含宿主路径、
+    连配置都不提供覆盖入口（显式即防呆——不留隐式通道）。
+    ``output_dir`` 必须位于 ``.local/`` 下：评测产物含宿主路径、
     GPU 编号等环境信息，不得进入已跟踪文件。
-
     ``output_dir`` 与 ``merged_output_dir`` 必须写成**绝对路径**（fail-closed）：
-    相对路径的落点随进程 cwd 漂移，历史上出现过"产物静默丢失"——见
-    :meth:`_assert_artifacts_absolute`。
+    相对路径的落点随进程 cwd 漂移，历史上出现过"产物静默丢失"。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1227,17 +1193,17 @@ class EvalConfig(BaseModel):
     #: ``None`` = 由 after 产物的 ``role`` 推断（``sft`` ⇒ SFT 线；其余 ⇒ GRASPO 线）；
     #: CPT / OPD **必须显式写**（``role`` 字面量里没有它们）。
     #: ★ 通过线的**数值不在这里**：唯一真相源 =
-    #: ``docs/capability-matrix.data.json`` 的 ``meta.criteria_caliber.threshold.by_method``，
-    #: 由 ``eval/thresholds.py`` 现读（⛔ 配置里不存第二份数值副本）。
+    #:，
+    #:现读（⛔ 配置里不存第二份数值副本）。
     judge_method: Literal["graspo", "sft", "cpt", "opd"] | None = None
 
     @model_validator(mode="after")
     def _validate_eval_contract(self) -> EvalConfig:
-        """加载即校验：必填路径 + 卡计划合法性 + 产物目录在 .local/ 下。
-
+        """
+        加载即校验：必填路径 + 卡计划合法性 + 产物目录在 .local/ 下。
         本模型只由**评测入口**（``graspo eval --eval-config``）构造；训练配置里
         的 ``eval:`` 段是可选的，缺省时 ``GraspoConfig.eval`` 为 ``None``，本模型
-        根本不会被构造，因此不触发任何校验（宪法 §2.2：None = 未提供）。
+        根本不会被构造，因此不触发任何校验：None = 未提供）。
         """
         from graspo.core.gpu_guard import GpuGuardError  # noqa: PLC0415
 
@@ -1270,19 +1236,17 @@ class EvalConfig(BaseModel):
         return self
 
     def _assert_artifacts_absolute(self) -> None:
-        """产物路径必须**绝对** —— 相对路径会让落点随进程 cwd 漂移（fail-closed）。
-
+        """
+        产物路径必须**绝对** —— 相对路径会让落点随进程 cwd 漂移（fail-closed）。
         为什么必须是防呆而不是文档约定：``run_evaluation`` 落盘用的是
         ``Path(output_dir)``，相对路径按**进程 cwd** 解析。历史实测事故
         （`task-r3-effect` §⑦-3）：容器里 cwd 与挂载点不一致时，产物写进了
-        **意料之外的目录**（未挂载时**静默丢失**——数字拿到了，`eval_report.json`
+        **意料之外的目录**（未挂载时**静默丢失**——数字拿到了
         却不在宿主机上）。评测结果是要留证的产物，落点必须由配置**唯一确定**，
         不能依赖 cwd。
-
         ``merged_output_dir`` 同理（它是合并权重产物的落点）。
-
         Raises:
-            ValueError: 任一产物路径为空/为相对路径。
+        ValueError: 任一产物路径为空/为相对路径。
         """
         for field_name in ("output_dir", "merged_output_dir"):
             raw = getattr(self, field_name)
@@ -1324,24 +1288,21 @@ class EvalConfig(BaseModel):
 
 
 class DeterminismConfig(BaseModel):
-    """确定性钉定开关的 **config 落点**（宪法 §10.1）。
-
-    §10.1 的原则：凡参与决定落盘产物的参数必须在 config 文件中。确定性钉定会
+    """
+    确定性钉定开关的 **config 落点**。
+    原则：凡参与决定落盘产物的参数必须在 config 文件中。确定性钉定会
     改变注入的环境变量与进程内 torch 后端开关，从而改变「同 config 两次运行」的
-    效果（§6）⇒ 必须可由 config 决定，不能只活在 CLI。
-
+    效果⇒ 必须可由 config 决定，不能只活在 CLI。
     **兼容期语义（CLI 与 config 并存，config 优先）**：每个字段缺省 ``None`` =
     「未在 config 中声明」⇒ 回落到 ``graspo launch --determinism*`` 的 CLI 取值；
-    显式声明（``true`` / ``false``）⇒ **覆盖** CLI（§1.4 单一真相源：声明优先，
+    显式声明（``true`` / ``false``）⇒ **覆盖** CLI（单一真相源：声明优先，
     不由两处各持一半）。
-
-    字段与 :class:`graspo.core.determinism.DeterminismSwitch` **逐字段同名同义**
-    （字段名对拍见 ``tests/cli/test_determinism_config.py``）。生效值随
-    ``graspo launch`` 的启动 JSON 与 worker 的 ``<output_dir>/logs/determinism.jsonl``
+    字段与 :class:**逐字段同名同义**
+    （字段名对拍见）。生效值随
+    ``graspo launch`` 的启动 JSON 与 worker 的
     落盘，便于复现对账。
-
     ``enabled`` 是总开关（``--determinism``）；细项即使为 ``true``，在 ``enabled``
-    为假时一律不生效——与 CLI 同语义（§2.2 显式）。``probe_first_step`` 是唯一的
+    为假时一律不生效——与 CLI 同语义（显式）。``probe_first_step`` 是唯一的
     只读旁路例外，独立于 ``enabled``。
     """
 
@@ -1362,9 +1323,9 @@ class DeterminismConfig(BaseModel):
 
 
 class LaunchConfig(BaseModel):
-    """分布式启动配置。
-
-    GPU 选择由用户通过 run.sh ``--gpus`` 控制（绝不使用 CUDA_VISIBLE_DEVICES，
+    """
+    分布式启动配置。
+    GPU 选择由用户通过``--gpus`` 控制（绝不使用 CUDA_VISIBLE_DEVICES，
     与 --gpus 混用会导致 NCCL 死锁），不在配置中指定。
     ``nproc_per_node`` 默认从 ``dp_size × tp_size × pp_size`` 自动推导。
     """
@@ -1377,8 +1338,8 @@ class LaunchConfig(BaseModel):
     master_addr: str = "127.0.0.1"
     master_port: int = 29500
     python: str | None = None
-    #: 确定性钉定开关（§10.1）。缺省是**全 None 段** ⇒ 既有配置（不含该键）
-    #: 行为逐字不变；显式值覆盖 CLI（见 :class:`DeterminismConfig`）。
+    #: 确定性钉定开关。缺省是**全 None 段** ⇒ 既有配置（不含该键）
+    #: 行为逐字不变；显式值覆盖 CLI。
     determinism: DeterminismConfig = DeterminismConfig()
 
 
@@ -1399,12 +1360,12 @@ class GraspoConfig(BaseModel):
     export: ExportConfig = ExportConfig()
     eval: EvalConfig | None = None
     launch: LaunchConfig = LaunchConfig()
-    # 运维监控命令（`graspo record-gpu-memory`）的产物参数（§10.1）。
+    # 运维监控命令（`graspo record-gpu-memory`）的产物参数。
     # 缺省是**全空段**，不参与训练；既有配置（不含该键）行为完全不变。
     gpu_monitor: GpuMonitorConfig = GpuMonitorConfig()
     reward: RewardConfig = RewardConfig()
     training: TrainingConfig = Field(default_factory=TrainingConfig)
-    # ── CPT / OPD 的**算法级**配置（后端中立，§1.4）────────────────────────
+    # ── CPT / OPD 的**算法级**配置（后端中立）────────────────────────
     # 两个段都只有 `train_method` 取到对应值时才被消费；缺省是**全默认空段**，
     # 因此既有配置（不含这两个键）行为完全不变（向后兼容）。
     pretrain: PretrainConfig = PretrainConfig()
@@ -1414,7 +1375,7 @@ class GraspoConfig(BaseModel):
     # 取 full = 全参（全量）微调：native 侧放开全部基座参数的 requires_grad，
     # msswift 侧映射为 `--tuner_type full`。
     # 消费点只读 ``effective_tuner_type``（归一后再用），不直接读原始字段，
-    # 避免每个调用点各自判 None（宪法 §1.4 单一真相源）。
+    # 避免每个调用点各自判 None（单一真相源）。
     tuner_type: TunerType | None = None
 
     @field_validator("eval", mode="before")
@@ -1430,14 +1391,14 @@ class GraspoConfig(BaseModel):
 
     @property
     def effective_tuner_type(self) -> TunerType:
-        """归一后的训练模式：``None`` ⇒ ``"lora"``（见 :func:`resolve_tuner_type`）。"""
+        """归一后的训练模式：``None`` ⇒ ``"lora"``。"""
         return resolve_tuner_type(self.tuner_type)
 
     @model_validator(mode="after")
     def _validate_tuner_type_combination(self) -> GraspoConfig:
-        """全参模式的已知非法组合在配置加载时就被拒绝（宪法 §2.3）。
-
-        纯逻辑委托给 :func:`validate_tuner_type_combination`，使该校验可在无 torch
+        """
+        全参模式的已知非法组合在配置加载时就被拒绝。
+        纯逻辑委托给，使该校验可在无 torch
         的机器上单测。
         """
         validate_tuner_type_combination(
@@ -1451,9 +1412,9 @@ class GraspoConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_native_offload_combination(self) -> GraspoConfig:
-        """native 优化器态 offload 的非法组合在加载时即拒绝（§2.3）。
-
-        纯逻辑委托给 :func:`validate_native_offload_combination`，使该校验可在
+        """
+        native 优化器态 offload 的非法组合在加载时即拒绝。
+        纯逻辑委托给，使该校验可在
         无 torch 的机器上单测。**只加不改**：``native.offload_optimizer_state``
         默认 false，既有配置不含该键 ⇒ 行为逐位不变。
         """
@@ -1466,9 +1427,9 @@ class GraspoConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_train_method_combination(self) -> GraspoConfig:
-        """``train_method`` × ``backend`` × 教师配置的非法组合在加载时即拒绝（§2.3）。
-
-        纯逻辑委托给 :func:`validate_train_method_combination`，使该校验可在无 torch
+        """
+        ``train_method`` × ``backend`` × 教师配置的非法组合在加载时即拒绝。
+        纯逻辑委托给，使该校验可在无 torch
         的机器上单测。**只加不改**：既有的 ``graspo`` / ``sft`` 组合全部落在合法集合内，
         行为不变。
         """
@@ -1482,9 +1443,9 @@ class GraspoConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_sample_repeat_counts_combination(self) -> GraspoConfig:
-        """旋钮 × 后端 × 方法的非法组合在加载时即拒绝（§2.3）。
-
-        纯逻辑委托给 :func:`validate_sample_repeat_counts_combination`，使该校验可在
+        """
+        旋钮 × 后端 × 方法的非法组合在加载时即拒绝。
+        纯逻辑委托给，使该校验可在
         无 torch 的机器上单测。**只加不改**：缺省（空映射）⇒ 既有配置行为逐位不变。
         """
         validate_sample_repeat_counts_combination(
@@ -1496,9 +1457,9 @@ class GraspoConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_per_prompt_unit_norm_combination(self) -> GraspoConfig:
-        """旋钮 × 后端 × 方法的非法组合在加载时即拒绝（§2.3）。
-
-        纯逻辑委托给 :func:`validate_per_prompt_unit_norm_combination`，使该校验可在无
+        """
+        旋钮 × 后端 × 方法的非法组合在加载时即拒绝。
+        纯逻辑委托给，使该校验可在无
         torch 的机器上单测。**只加不改**：默认 ``false`` ⇒ 既有配置行为逐位不变。
         """
         validate_per_prompt_unit_norm_combination(
@@ -1594,11 +1555,11 @@ class Sample(BaseModel):
 
 
 def _unwrap_optional_model(annotation: Any) -> Any:
-    """从 ``X | None`` 里取回 ``X``（用于错误信息里列字段名）。
-
+    """
+    从 ``X | None`` 里取回 ``X``（用于错误信息里列字段名）。
     非 Union 时原样返回。取不到 BaseModel 时返回一个字段为空的占位类，
     保证错误报告路径**永远不会自己抛异常**——错误辅助函数崩掉会让用户
-    看不到真正的原因（宪法 §13.1：异常必须转成可读信息）。
+    看不到真正的原因：异常必须转成可读信息）。
     """
     for candidate in getattr(annotation, "__args__", ()) or ():
         if isinstance(candidate, type) and issubclass(candidate, BaseModel):

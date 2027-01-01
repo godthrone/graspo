@@ -1,21 +1,4 @@
-"""``graspo eval`` 子命令的实现：prepare / serve-plan / run / delta。
-
-**职责**：把 ``graspo.eval`` 的编排能力接到 CLI 上——解析 ``--eval-config``、
-打印"要上机跑什么"的命令、执行评测、算 Δ。
-
-**本文件不负责**：口径/聚合/锁卡的具体实现（在 ``graspo.eval`` 里）；
-**不执行任何容器生命周期操作**（起/停/删 vLLM 容器交给
-``scripts/eval_serve_vllm.sh`` 与 ``scripts/eval_cleanup.sh``，后者只打印命令）。
-
-**CLI 参数纪律（宪法 §10.1）**：``--eval-config`` 是**输入定位参数**（指哪份配置、
-哪份产物），不是配置内容；所有影响产物的取值都在配置里。因此这里没有
-``--temperature``、``--output-dir``、``--gpus`` 之类的覆盖开关——那些
-会破坏"一份配置对应一次产物"的承诺。
-
-**为什么要有 ``prepare`` 子命令而不是直接跑**：用户本轮明令**不上机**。
-``prepare`` 只做纯计算（识别 checkpoint 形态、解析目标目录），并在 stdout 打印
-后续需要人工/后续轮次执行的命令——不碰 GPU、不起容器、不写大文件。
-"""
+"""``graspo eval`` 子命令的实现：prepare / serve-plan / run / delta。"""
 
 import argparse
 import json
@@ -44,11 +27,11 @@ from graspo.eval.orchestrator import (
 
 
 def _load_eval_config(args: argparse.Namespace) -> EvalConfig:
-    """从 ``--eval-config`` 或 ``--config`` 的 ``eval:`` 段取配置（二选一）。
-
+    """
+    从 ``--eval-config`` 或 ``--config`` 的 ``eval:`` 段取配置（二选一）。
     ``--config`` 指向训练配置时，其 ``eval:`` 段是**可选**的（缺省为 ``None``）。
     这里把"没写 eval 段"转成一条可操作的报错，而不是让后续代码撞 NoneType
-    （宪法 §13.1：错误要在边界上转成用户能看懂的信息）。
+    ：错误要在边界上转成用户能看懂的信息）。
     """
     if args.eval_config:
         return EvalConfig.from_yaml(args.eval_config)
@@ -100,9 +83,9 @@ def cmd_export(args: argparse.Namespace) -> int:
         return 0
 
     if classification.kind is CheckpointKind.NATIVE_RANK:
-        # ★ native 的 `final/`（manifest.json + rank_*.pt）：先转成 PEFT adapter，
+        # ★ native 的 `final/`（+ rank_*.pt）：先转成 PEFT adapter，
         #   再走**既有的** PEFT merge 路径（不重写第二份合并逻辑）。
-        #   ★ dp/pp/tp 任一 >1 时走 `eval/sharded_merge.py`：按分片元数据严格拼回完整 LoRA
+        #   ★ dp/pp/tp 任一 >1 时走：按分片元数据严格拼回完整 LoRA
         #     （切片拼接 + 复制张量一致性判定）；单分片仍走原通道，产物逐字节不变。
         if config.merged_output_dir is None:
             raise SystemExit("eval.merged_output_dir is required to convert native rank shards")
@@ -266,7 +249,7 @@ def _serve_command(config: EvalConfig, model_dir: str) -> str:
 
 
 def _port_from_endpoint(endpoint: str) -> int:
-    """从 ``http://host:port`` 里取出端口；取不到时用 v3 的历史端口。"""
+    """里取出端口；取不到时用 v3 的历史端口。"""
     tail = endpoint.rstrip("/").rsplit(":", 1)[-1]
     try:
         return int(tail)
@@ -354,7 +337,7 @@ def cmd_delta(args: argparse.Namespace) -> int:
 
 
 def _environment_fingerprint() -> dict[str, object]:
-    """采集可复现所需的环境指纹。**不含宿主绝对路径**（宪法 §15）。"""
+    """采集可复现所需的环境指纹。**不含宿主绝对路径**。"""
     from graspo.eval.guard import sample_driver_version
 
     return {
@@ -472,7 +455,7 @@ def build_eval_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _add_config_flags(parser: argparse.ArgumentParser) -> None:
-    """加配置定位参数。二者互斥（一份配置是唯一真相源，§1.4）。"""
+    """加配置定位参数。二者互斥（一份配置是唯一真相源）。"""
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument(
         "--eval-config",

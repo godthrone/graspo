@@ -1,9 +1,4 @@
-"""CLI 命令入口：``graspo launch`` / ``graspo export`` / 工具命令。
-
-配置驱动：解析 --config → 加载并校验配置 → 构建 torchrun 启动计划。
-工具命令（validate-reward / evaluate-checkpoint / analyze-profile）实现在
-``cli.tools``，按配置驱动命令约束：只 print 或输出由 config 决定。
-"""
+"""CLI 命令入口：``graspo launch`` / ``graspo export`` / 工具命令。"""
 
 import argparse
 import dataclasses
@@ -29,7 +24,7 @@ class LaunchPlan:
     nnodes: int
     #: 本计划**将要注入**的确定性环境变量（默认关 ⇒ 空 dict）。它是开关→env
     #: 渲染的**增量**（不掺入 os.environ 里既有的同名变量），因此 dry-run 打印出来
-    #: 的就是"这个开关带来了什么"，而不是"机器上碰巧有什么"（§2.2 显式）。
+    #: 的是"这个开关带来了什么"，而不是"机器上碰巧有什么"（显式）。
     determinism_env: dict[str, str] = field(default_factory=dict)
     #: 传给 worker 的 ``--determinism-spec``（默认关 ⇒ 空串且**不追加**该参数，
     #: 保证默认关时命令行逐字不变）。
@@ -115,8 +110,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
     # 允许集合之外的卡 / 超过 4 卡，一律拒绝，连子进程都不创建（默认允许集合 = 全卡 0–7）。容器侧 runtime 的 `void` 哨兵按
     # 实测可见卡判定（F-1，见 core/gpu_guard 模块 docstring）。
     devices = require_gpu_lock_or_exit()
-    # 配置**只加载一次**：确定性开关的合并（config 优先，§10.1）与启动计划共用
-    # 同一份 `GraspoConfig`（§1.4 单一真相源；避免两处各解析一次出现分叉）。
+    # 配置**只加载一次**：确定性开关的合并（config 优先）与启动计划共用
+    # 同一份 `GraspoConfig`（单一真相源；避免两处各解析一次出现分叉）。
     config = _load_config(args.config)
     switch = _switch_from_args(args, config)
     plan = build_launch_plan(
@@ -135,9 +130,9 @@ def cmd_launch(args: argparse.Namespace) -> int:
                 "gpu_lock": list(devices),
                 "determinism_env": plan.determinism_env,
                 "determinism_spec": plan.determinism_spec,
-                # 生效值落启动日志（§10.1：便于复现对账）。这是 **config∪CLI 合并后**
+                # 生效值落启动日志：便于复现对账）。这是 **config∪CLI 合并后**
                 # 的逐字段生效值，不是"某一侧的声明"；worker 侧另有
-                # `<output_dir>/logs/determinism.jsonl`（同一份 switch 的产物记录）。
+                # （同一份 switch 的产物记录）。
                 "determinism_effective": _determinism_effective(switch),
                 "command": plan.command,
             },
@@ -149,11 +144,11 @@ def cmd_launch(args: argparse.Namespace) -> int:
 
 
 def _load_config(config_path: str | Path) -> GraspoConfig:
-    """加载并校验配置的**唯一入口**（§2.3 边界校验即防呆）。
-
+    """
+    加载并校验配置的**唯一入口**（边界校验即防呆）。
     文件不存在 ⇒ fail-closed 退出（与既有报错逐字相同）。集中在这里，是为了让
-    ``cmd_launch``（需要 config 来合并确定性开关，§10.1）与 ``build_launch_plan``
-    共用同一条"存在性 + 解析"路径，不出现两处各判一次的错误信息分叉（§1.4）。
+    ``cmd_launch``（需要 config 来合并确定性开关）与 ``build_launch_plan``
+    共用同一条"存在性 + 解析"路径，不出现两处各判一次的错误信息分叉。
     """
     path = Path(config_path)
     if not path.is_file():
@@ -235,27 +230,24 @@ def _build_msswift_launch_plan(
     smoke: bool = False,
     determinism: Any = None,
 ) -> LaunchPlan:
-    """构建 ms-swift 后端的启动计划：**进程内 Python API 路线**（决策 D6）。
-
+    """
+    构建 ms-swift 后端的启动计划：**进程内 Python API 路线**（决策 D6）。
     **为什么不再把 graspo YAML 交给 ms-swift CLI**（E1 遗留问题的闭合）：
     ms-swift 的 ``swift sft|rlhf --config <yaml>`` 只认它自己的参数 YAML，不认识
     graspo 的配置段；E1 的旧实现正是这么做的，因此那条链路从未真正跑通
-    （E1 报告 §5.4 第 2 条已如实记录）。按 D6，主路线是 ``import swift`` 作库：
-    训练在 ``graspo.cli.train_worker`` 进程内完成，配置→ms-swift 参数的映射由
-    ``flow/backend/msswift/_config_mapping.py`` 负责（单一真相源），训练器由
-    ``flow/backend/msswift/trainer.py``（RL）与 ``flow/backend/msswift/sft_trainer.py``（SFT）提供。
-
+    （E1 报告第 2 条已如实记录）。按 D6，主路线是 ``import swift`` 作库：
+    训练在进程内完成，配置→ms-swift 参数的映射由
+    负责（单一真相源），训练器由
+    （RL）（SFT）提供。
     因此本函数产出的命令与 native 后端**同形**（同一个 worker 入口），差别只在
     并行层：native 用 ``dp×tp×pp`` 推导进程数，msswift 用 ``msswift.nproc_per_node``
     （S1 数据并行，ms-swift 侧就是 torchrun 的进程数）。
-
     Args:
-        config_path: graspo YAML 路径（作为 worker 的输入定位参数，§10.1）。
-        config: 已校验的 ``GraspoConfig``。
-        smoke: 冒烟边界，透传给 worker（不修改 config 文件）。
-
+    config_path: graspo YAML 路径（作为 worker 的输入定位参数）。
+    config: 已校验的 ``GraspoConfig``。
+    smoke: 冒烟边界，透传给 worker（不修改 config 文件）。
     Returns:
-        ``LaunchPlan``；``uses_torchrun`` 表示是否需要 torchrun 拉起多进程。
+    ``LaunchPlan``；``uses_torchrun`` 表示是否需要 torchrun 拉起多进程。
     """
     # ★ Phase 1b：经 flow.backend.selection facade 取 launcher 环境变量
     # （cli 不直取 flow.backend.msswift 实现包；真相源仍在 msswift/_config_mapping）。
@@ -280,7 +272,7 @@ def _build_msswift_launch_plan(
 
     env = _build_launch_env(config, determinism)
     # S1 数据并行：ms-swift 侧由 launcher 环境变量承载（T1 复验结论）。显式覆盖，
-    # 让用户只在 YAML 里配置一处（§1.4）。
+    # 让用户只在 YAML 里配置一处。
     env.update(launcher_env(config))
     env.setdefault("NPROC_PER_NODE", str(nproc_per_node))
 
@@ -353,7 +345,7 @@ def _validate_launch_world(
             "dp_size × tp_size × pp_size "
             f"({actual_world} != {expected_world})"
         )
-    # 防呆（§2.3 边界校验即防呆）：单节点内每节点进程数不能超过可见 GPU 数，否则
+    # 防呆（边界校验即防呆）：单节点内每节点进程数不能超过可见 GPU 数，否则
     # 多个 rank 挤同一卡并让 NCCL 默认组缓冲集中到 cuda:0——正是"每 GPU 多进程 +
     # 显存不均"的配置缺口（工作日志 P1）。
     import torch
@@ -389,14 +381,13 @@ def _require_config_value(value: Any, name: str) -> None:
 
 
 def _switch_from_args(args: argparse.Namespace, config: Any = None) -> Any:
-    """把 ``graspo launch`` 的确定性命令行开关组装成 :class:`DeterminismSwitch`。
-
-    这是**唯一的 flag → 开关映射点**（§1.4）：CLI 参数名与开关字段名的对应关系
+    """
+    把 ``graspo launch`` 的确定性命令行开关组装成。
+    这是**唯一的 flag → 开关映射点**：CLI 参数名与开关字段名的对应关系
     只在这里出现一次，测试按同一张映射逐项验证（不留"加了 flag 没接线"的字段）。
-    不传任何 flag ⇒ 全关的 :class:`DeterminismSwitch` ⇒ 行为逐字不变。
-
+    不传任何 flag ⇒ 全关的⇒ 行为逐字不变。
     ``config`` 非空时，把 ``launch.determinism`` 段的**显式声明**叠加到 CLI 取值之上
-    （§10.1：兼容期 CLI 与 config 并存，**config 优先**）。``config=None``（单测与
+    ：兼容期 CLI 与 config 并存，**config 优先**）。``config=None``（单测与
     既有调用方式）⇒ 行为与合并功能引入前逐字相同。
     """
     from graspo.core.determinism import DeterminismSwitch
@@ -426,13 +417,11 @@ def _switch_from_args(args: argparse.Namespace, config: Any = None) -> Any:
 
 
 def _merge_determinism_config(switch: Any, config: Any) -> Any:
-    """把 ``config.launch.determinism`` 的显式字段叠加到 CLI 开关上（config 优先）。
-
-    逐字段规则（§1.4 单一真相源，不允许"config 半边 + CLI 半边"的隐式拼接）：
-
+    """
+    显式字段叠加到 CLI 开关上（config 优先）。
+    逐字段规则（单一真相源，不允许"config 半边 + CLI 半边"的隐式拼接）：
     - 字段为 ``None`` ⇒ 该字段**未在 config 声明** ⇒ 保留 CLI 取值；
     - 字段为 ``true`` / ``false`` ⇒ **覆盖** CLI 取值。
-
     ``config=None`` 或全 ``None`` 段 ⇒ 返回原开关（逐字不变）。
     """
     if config is None:
@@ -451,9 +440,9 @@ def _merge_determinism_config(switch: Any, config: Any) -> Any:
 
 
 def _determinism_effective(switch: Any) -> dict[str, bool]:
-    """生效的确定性开关**逐字段**取值（config∪CLI 合并后；供启动日志落盘，§10.1）。
-
-    与 :func:`_determinism_spec` 的区别：spec 只带**非默认**字段（紧凑传输），
+    """
+    生效的确定性开关**逐字段**取值（config∪CLI 合并后；供启动日志落盘）。
+    区别：spec 只带**非默认**字段（紧凑传输），
     本函数是**全字段**快照，便于事后对账"这次到底按哪一套跑的"。
     """
     if switch is None:
@@ -478,12 +467,12 @@ def _determinism_spec(switch: Any) -> str:
 
 
 def _append_determinism_spec(command: list[str], switch: Any) -> None:
-    """把 ``--determinism-spec`` 追加到 worker 命令（**仅在非空时**）。
-
+    """
+    把 ``--determinism-spec`` 追加到 worker 命令（**仅在非空时**）。
     默认关时**一个字符都不追加** ⇒ 命令行与打开本功能之前逐字相同（机核见
-    ``tests/cli/test_determinism_launch.py::test_default_off_command_is_unchanged``）。
+    ）。
     为什么走命令行而不是环境变量：worker 需要的是"哪几个开关"这份**结构化声明**，
-    用环境变量承载会变成字符串拼装（§2.2 反过来要求显式）。
+    用环境变量承载会变成字符串拼装（反过来要求显式）。
     """
     spec = _determinism_spec(switch)
     if spec:
@@ -493,14 +482,14 @@ def _append_determinism_spec(command: list[str], switch: Any) -> None:
 def _build_launch_env(config: GraspoConfig, determinism: Any = None) -> dict[str, str]:
     env = dict(os.environ)
     env.setdefault("TOKENIZERS_PARALLELISM", "false")
-    # 日志目录身份**不再**由环境变量注入（§7.1/§10.1）：worker 从同一份 config 的
+    # 日志目录身份**不再**由环境变量注入：worker 从同一份 config 的
     # `training.run_name` 解析（见 cli/train_worker.main → flow/logging.set_run_id），
-    # 每个 rank 读到同一个值。旧的 `GRASPO_RUN_ID` 注入已删除（§18.1 不留负债）。
+    # 每个 rank 读到同一个值。旧的 `GRASPO_RUN_ID` 注入已删除（不留负债）。
 
     # 确定性钉定开关的**环境变量**半场（另一半在 train_worker.main 的 torch API 调用）。
     # 为什么必须在这里注入：`CUBLAS_WORKSPACE_CONFIG` 必须在 **import torch 之前**
     # 进入进程环境，进程内设置不可靠；而本函数是 native / msswift 两条路线、
-    # 单卡 / torchrun 两种拉起的**唯一公共咽喉**（§1.4 单一真相源）。
+    # 单卡 / torchrun 两种拉起的**唯一公共咽喉**（单一真相源）。
     # 默认关 ⇒ `determinism_env_delta` 返回 `{}`，且 `format_determinism_banner`
     # 返回空列表（一行都不打）⇒ 行为逐字不变。
     from graspo.core.determinism import determinism_env_delta, format_determinism_banner
@@ -537,8 +526,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Smoke mode: run 1 training step then stop. Verifies model loading, "
         "multimodal pipeline, and training forward without a long run.",
     )
-    # ── 确定性钉定开关（默认全关；定义与渲染的唯一真相源 = core/determinism.py）──
-    # 归属（B3 按 §10.1 改写）：**config 与 CLI 并存，config 优先**——config 落点是
+    # ── 确定性钉定开关（默认全关；定义与渲染的唯一真相源 ）──
+    # 归属（B3改写）：**config 与 CLI 并存，config 优先**——config 落点是
     # `launch.determinism`（schema: DeterminismConfig），本组 flag 是兼容期通道；
     # 合并点 = _switch_from_args(args, config)。生效值随启动 JSON 落盘。
     launch.add_argument(
@@ -679,7 +668,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    # §10.2 的稳定子命令（gpu-lock-guard / gpu-idle-assert / check-env-versions /
+    # 稳定子命令（gpu-lock-guard / gpu-idle-assert / check-env-versions /
     # collect-results）参数必须**原样透传**给被登记的脚本（含 ``--help``）。argparse
     # 无法把「首个 token 即选项」的参数序列交给 REMAINDER（会判成未知选项）⇒ 在这里
     # 先分派；其余命令仍走同一套 argparse 解析。

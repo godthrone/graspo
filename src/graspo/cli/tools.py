@@ -1,12 +1,4 @@
-"""CLI 工具命令实现：validate-reward / evaluate-checkpoint / analyze-profile。
-
-工具命令不参与训练产物（配置驱动命令的"三选一"约束）：
-- validate-reward：只 print 不落盘（输入定位 --data/--limit/--completions）
-- evaluate-checkpoint：接受 --config，评测输出写入 config 决定的
-  ``<output_dir>/evaluate/``（禁止输出定位参数）
-- analyze-profile：输入定位 run_dirs；除打印汇总外，将 rollout 归因
-  （与训练数据内容无关的结构级分析）写入 ``<run_dir>/logs/analysis_attribution.json``
-"""
+"""CLI 工具命令实现：validate-reward / evaluate-checkpoint / analyze-profile。"""
 
 from __future__ import annotations
 
@@ -33,7 +25,7 @@ from graspo.ripple.reward.reward import RewardConfig, create_reward
 
 if TYPE_CHECKING:
     # ★ 仅类型引用（Phase 1b 边界收口）：cli 不得在**运行时** import 具体后端实现，
-    # 运行时构造走 `flow.backend.selection.create_runtime`（守卫见 tests/test_ast_boundary.py）。
+    # 运行时构造走（守卫见）。
     from graspo.flow.backend.native.runtime import GraspoFlowRuntime
 
 # ── validate-reward ──────────────────────────────────────────────────────────
@@ -262,12 +254,12 @@ def _safe_metadata(sample: Sample) -> dict[str, Any]:
 def _parse_completion(
     runtime: GraspoFlowRuntime, completion: str, sample: Sample
 ) -> ParsedCompletion:
-    """委托给 runtime 的 parse_completion（§2.2 显式：不探测自家接口）。
-
+    """
+    委托给 runtime 的 parse_completion（显式：不探测自家接口）。
     ``GraspoFlowRuntime.parse_completion`` 是 ABC 上的抽象方法，任何具体 runtime
     都实现了它；旧写法用 ``getattr(runtime, "parse_completion", None)`` 探测并在
-    缺失时**静默退回**通用 raw 解析器——那既是 §2.2 禁止的自家接口探测，也是一条
-    §3.4 意义上的"坏退路"（悄悄换了判分用的解析器）。改为直接调用，缺失即报错。
+    缺失时**静默退回**通用 raw 解析器——那既是禁止的自家接口探测，也是一条
+    意义上的"坏退路"（悄悄换了判分用的解析器）。改为直接调用，缺失即报错。
     """
     return runtime.parse_completion(completion, sample)
 
@@ -348,20 +340,18 @@ def summarize_run(run_dir: Path, *, skip_warmup_steps: int = 1) -> dict[str, Any
 
 
 def run_analyze(run_dirs: list[str], *, skip_warmup_steps: int = 1) -> None:
-    """analyze-profile 命令核心：汇总多个运行目录并落盘分析文件。
-
+    """
+    analyze-profile 命令核心：汇总多个运行目录并落盘分析文件。
     **CLI 只打印落盘位置，不打印具体数据**（用户裁定：表格明细进文件，
     终端打印 2000+ 行无法阅读）。对每个 run 目录产出六份分析文件（logs/ 下）：
-
-    1. ``analysis_profile.json``  — 性能/timing/最新步窗口汇总（向后兼容）
-    2. ``analysis_steps.jsonl``   — 训练进度表 step 粒度（每行一个 train_step，
-       含样本区间/决策/质量/告警——JSONL 供分析端 tail/head 截取）
-    3. ``analysis_epochs.json``   — 训练进度表 epoch 粒度（loss_mean/alarms/
-       样本区间由分析端聚合补齐）
-    4. ``analysis_errors.jsonl``  — 错误原因表（completion 级互斥分类
-       L1+L2+other，step/epoch 双粒度，带样本引用）
-    5. ``analysis_perf.jsonl``    — 性能表（timing 块聚合，step/epoch 双粒度）
-
+    1. — 性能/timing/最新步窗口汇总（向后兼容）
+    2. — 训练进度表 step 粒度（每行一个 train_step，
+    含样本区间/决策/质量/告警——JSONL 供分析端 tail/head 截取）
+    3. — 训练进度表 epoch 粒度（loss_mean/alarms/
+    样本区间由分析端聚合补齐）
+    4. — 错误原因表（completion 级互斥分类
+    L1+L2+other，step/epoch 双粒度，带样本引用）
+    5. — 性能表（timing 块聚合，step/epoch 双粒度）
     归因与 epoch 聚合均为与训练数据内容无关的结构级分析
     （见 ``analysis.analyze_attribution`` / ``analysis.analyze_epochs``）。
     """
@@ -419,8 +409,7 @@ def _write_jsonl_file(
 
 
 def _read_train_steps(run_dir: Path) -> list[dict[str, Any]]:
-    """读取 train_step 事件：优先 events.jsonl（v0.21 结构化事件流），
-    其次 nohup.out / 旧 train.log（部署端兼容）。"""
+    """读取 train_step 事件：优先（v0.21 结构化事件流），"""
     events: list[dict[str, Any]] = []
     latest = latest_log_dir(run_dir)
     paths = (
@@ -492,7 +481,7 @@ def _read_rank_summary(run_dir: Path) -> dict[str, Any]:
             for payload in _iter_json_lines(path):
                 # PP 专属：``pipeline_stage_timing`` 等结构性字段只在 PP 路径存在，
                 # 所以这里只认 PP 那个 phase 名是**语义正确**的（不是"漏认"）。
-                # 唯一真相源 = result_judge.PIPELINE_TRAIN_METRICS_PHASE（§1.4）。
+                # 唯一真相源 = result_judge.PIPELINE_TRAIN_METRICS_PHASE。
                 if payload.get("phase") != PIPELINE_TRAIN_METRICS_PHASE:
                     continue
                 metrics = payload.get("metrics") or {}

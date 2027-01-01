@@ -1,20 +1,4 @@
-"""GPU 锁卡守卫 · **契约与纯策略**（单一真相源）—— 纯计算层，零设施依赖。
-
-★★ 一名一物（gpu_guard 双家消除）：
-- **契约 + 纯策略（本文件，`core/`）**：允许 / 预留卡号集合、卡计划数据模型
-  （:class:`GpuPlan`）、异常类型（:class:`GpuLockError` / :class:`GpuGuardError`）、
-  显式卡号的纯判定（:func:`assert_gpu_lock`）、卡计划解析（:func:`parse_gpu_plan` /
-  :func:`resolve_gpu_plan`）、盘点数据模型（:class:`GpuInventory` /
-  :class:`DeviceSource`）与来源归一（:func:`resolve_device_source`）。
-  本文件**不读环境、不调 nvidia-smi、不碰 GPU、不 import flow**。
-- **设施操作（`flow/guard/`）**：环境映射读取、runtime 哨兵回落、实测可见卡盘点
-  探测、进程退出、采样目标选择、空闲断言 —— 见 ``graspo.flow.guard``。
-
-为什么这样切（宪法 §1.3 计算/设施分离、§1.4 单一真相源）：
-``core/`` 是跨层契约，不得反向依赖 ``flow/``（否则 ``core/schema.py`` 无法在
-不拉起设施栈的前提下校验配置）；而"读环境 / 探测卡 / 退出进程"是设施操作，
-必须住设施层。**同一个量只有一个解析入口**，两处不得各写一份。
-"""
+"""GPU 锁卡守卫 · **契约与纯策略**（单一真相源）—— 纯计算层，零设施依赖。"""
 
 from __future__ import annotations
 
@@ -24,20 +8,20 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict
 
-# ── 安全边界常量（单一真相源，§1.4）────────────────────────────────────────
+# ── 安全边界常量（单一真相源）────────────────────────────────────────
 # ★★ 卡位契约（B10 正式口径；主席 2026-10-12 批准）：
 #   **允许卡 = 本机全卡 0–7（先到先得）；唯一要求 = 不破坏别人的服务。**
 #   · 0–7：**全部可用**——谁先到、且不挤占别人，谁就用；
 #   · ≥8：**不存在**（8 卡机只有 0–7）。
 #   ★ 旧的「只允许 {4,5,6,7} / GPU0–3 留给他人」白名单**已退役**（B10，2026-10-12）；
 #   ★「生产卡 / reserved」语义更早已退役。本文件只认**允许集合**这一个判据，
-#     :data:`RESERVED_INDICES` 保留常量名仅为兼容引用，恒为空元组。
+# 保留常量名仅为兼容引用，恒为空元组。
 #: B10 起默认**不再限制卡号**：允许的宿主卡号 = 本机全卡 0–7。
 #: 该量仍是**显式白名单**（判据 = ``device not in ALLOWED_INDICES``），只是默认拉满；
-#: 需要收窄时用 :data:`ALLOWED_INDICES_ENV` 覆盖，唯一解析入口
-#: :func:`resolve_allowed_indices`。
+#: 需要收窄时用覆盖，唯一解析入口
+#:。
 ALLOWED_INDICES: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6, 7)
-#: 允许卡号的**配置来源**（环境变量）；未设置 ⇒ 回落 :data:`ALLOWED_INDICES`。
+#: 允许卡号的**配置来源**（环境变量）；未设置 ⇒ 回落。
 ALLOWED_INDICES_ENV = "GRASPO_ALLOWED_GPU_INDICES"
 #: 兼容既有签名的上界（= max(ALLOWED_INDICES)）；真正的判据是上面的白名单。
 ALLOWED_MAX_INDEX = max(ALLOWED_INDICES)
@@ -45,17 +29,17 @@ ALLOWED_MAX_INDEX = max(ALLOWED_INDICES)
 #: ⇒ **不再有单作业卡数上限**。本常量**保留名字仅为兼容既有 import**，其语义已从
 #: "每次最多几张"变成"**本机最多几张**"（8 卡机 = 8）⇒ ⛔ **不得**再拿它当"每个作业
 #: 最多用几张"的拦截阈值。
-#: ★ 旧的**透传别名** ``graspo.eval.guard.MAX_GPU_COUNT``（= 本常量）**已删**（2026-10-17）：
-#: 见 ``src/graspo/eval/guard.py`` 的具名注释——本机全卡 0–7、**不限制卡数**、
-#: 唯一硬要求 =「不抢占他人」；需要该值时请**直接引用** :data:`MAX_CARDS`（⛔ 别再起别名）。
+#: ★ 旧的**透传别名**（= 本常量）**已删**（2026-10-17）：
+#:具名注释——本机全卡 0–7、**不限制卡数**、
+#: 唯一硬要求 =「不抢占他人」；需要该值时请**直接引用**（⛔ 别再起别名）。
 #: 真正生效的判据只有两条：**卡号 ∈ ALLOWED_INDICES**（0–7）与
-#: **卡计划自身的一致性**（如 TP × PP × DP = 卡数；见 :func:`parse_gpu_plan`）。
+#: **卡计划自身的一致性**（如 TP × PP × DP = 卡数）。
 #: ★ 唯一保留的硬要求 =「不抢占他人」：起跑前**逐卡实测空闲**
-#: （剩余显存 ≥ 本档头寸 ∧ util == 0；见 ``flow.guard.idle``），被占则**换卡或等**，
+#: （剩余显存 ≥ 本档头寸 ∧ util == 0），被占则**换卡或等**，
 #: ⛔ 绝不 kill 他人进程 / 绝不停他人容器。
 MAX_CARDS: int = len(ALLOWED_INDICES)
-#: 不再有「生产卡」：唯一判据是 :data:`ALLOWED_INDICES`；本常量恒为空元组，
-#: 保留名字仅为兼容既有 import（含 ``graspo.eval.guard`` 的透传别名）。
+#: 不再有「生产卡」：唯一判据是；本常量恒为空元组，
+#: 保留名字仅为兼容既有 import（含的透传别名）。
 RESERVED_INDICES: tuple[int, ...] = ()
 #: 4 卡首选集合——唯一全部位于 NUMA0（**首选**，不是限制）。
 PREFERRED_FOUR: tuple[int, ...] = (0, 1, 2, 3)
@@ -132,14 +116,14 @@ def _reject(reason: str, detail: str) -> GpuLockError:
 
 
 def resolve_allowed_indices(env: Mapping[str, str] | None = None) -> tuple[int, ...]:
-    """生效的允许卡号集合：配置优先，未配置/空串回落 :data:`ALLOWED_INDICES`。
-
-    这是"允许集合"这**一个量**的唯一解析入口；不设 :data:`ALLOWED_INDICES_ENV` 时
-    返回值与 :data:`ALLOWED_INDICES` **逐字相等**（默认策略一个字不改）。
-    ⛔ fail-closed：取值非法一律抛 :class:`GpuLockError`，⛔ 不静默回落、⛔ 不放行。
+    """
+    生效的允许卡号集合：配置优先，未配置/空串回落。
+    这是"允许集合"这**一个量**的唯一解析入口；不设时
+    返回值与**逐字相等**（默认策略一个字不改）。
+    ⛔ fail-closed：取值非法一律抛，⛔ 不静默回落、⛔ 不放行。
     ⛔ 只放宽"允许集合"这一个量：越界/显式设置/哨兵处理**均未动**。
     ★ 2026-10-17 主席令「单个作业不限制卡数」之后，**"卡数上限"这个量本身已不存在**
-      （不再是"未动"而是"已删"）⇒ 见 :data:`MAX_CARDS` 的说明。
+    （不再是"未动"而是"已删"）⇒的说明。
     """
     source = os.environ if env is None else env
     raw = source.get(ALLOWED_INDICES_ENV)
@@ -156,11 +140,11 @@ def resolve_allowed_indices(env: Mapping[str, str] | None = None) -> tuple[int, 
 
 
 def resolve_gpu_position_mib(env: Mapping[str, str] | None = None) -> float:
-    """生效的**本档头寸**（MiB）：``GRASPO_GPU_POSITION_MIB`` 优先，未设回落默认。
-
+    """
+    生效的**本档头寸**（MiB）：``GRASPO_GPU_POSITION_MIB`` 优先，未设回落默认。
     头寸 = 本档实测/声明**需要占用的显存上界**（9B LoRA native 实测锚 ≈36 GiB
-    ⇒ 默认 48 GiB）。它是 :func:`assert_card_available` 的唯一内存判据来源。
-    ⛔ fail-closed：取值非法（非数字 / ≤0）一律抛 :class:`GpuLockError`，不静默回落。
+    ⇒ 默认 48 GiB）。它是的唯一内存判据来源。
+    ⛔ fail-closed：取值非法（非数字 / ≤0）一律抛，不静默回落。
     """
     source = os.environ if env is None else env
     raw = source.get(GPU_POSITION_MIB_ENV)
@@ -335,7 +319,7 @@ def evaluate_card(
     position_mib: float,
     max_used_mib: float | None = None,
 ) -> CardAvailability:
-    """按三判据判**单帧**单卡（不抛错，返回结论；抛错在 :func:`assert_card_available`）。"""
+    """按三判据判**单帧**单卡（不抛错，返回结论；抛错在）。"""
     return CardAvailability(
         gpu_index,
         free_mib=frame.free_mib,
@@ -359,11 +343,11 @@ def assert_card_available(
     compute_processes: Sequence[ComputeProcess] = (),
     containers: Sequence[str] = (),
 ) -> CardAvailability:
-    """起跑前**单帧**可用断言（三判据并取）；不满足即抛 :class:`GpuLockError`。
-
+    """
+    起跑前**单帧**可用断言（三判据并取）；不满足即抛。
     ★ 判据里**没有**"绝对占用阈值"这一条独立判据：显存面是"已用 ≤ 空闲上限**且**
     剩余 ≥ 本档头寸"两条的合取（先到先得 ⇒ 邻居只要没占住我们的头寸、也没在算，
-    才谈得上共用；口径见 :data:`DEFAULT_MAX_USED_MIB`）。
+    才谈得上共用；口径见）。
     """
     verdict = CardAvailability(
         gpu_index,
@@ -424,12 +408,12 @@ def judge_card_frames(
     max_used_mib: float | None = None,
     env: Mapping[str, str] | None = None,
 ) -> CardVerdict:
-    """**多帧**判定单卡：每一帧都必须满足三判据（帧帧满足才算可用）。
-
+    """
+    **多帧**判定单卡：每一帧都必须满足三判据（帧帧满足才算可用）。
     :param position_mib: 本档头寸（MiB）；None ⇒ 走 env / 默认 48 GiB（训练档口径）。
     :param position_ratio: **服务档**比例（如 ``0.85``）⇒ 头寸 = ``ratio × 该帧总显存``。
-        ⛔ 与 ``position_mib`` 互斥（调用方负责判；此处同时给出即抛错）。
-    :param max_used_mib: 允许的已用显存上限；None ⇒ :data:`DEFAULT_MAX_USED_MIB`。
+    ⛔ 与 ``position_mib`` 互斥（调用方负责判；此处同时给出即抛错）。
+    :param max_used_mib: 允许的已用显存上限；None 。
     :raises GpuLockError: 帧数为 0 或 ``position_mib`` 与 ``position_ratio`` 同时给出。
     """
     if not frames:
@@ -582,14 +566,13 @@ def evaluate_runtime_yield(
 
 
 def parse_device_list(raw: str | None) -> tuple[int, ...]:
-    """把设备列表字符串解析为整数元组；任何非显式、非整数的输入都拒绝。
-
+    """
+    把设备列表字符串解析为整数元组；任何非显式、非整数的输入都拒绝。
     只接受形如 ``"0,1,2,3"`` 的整数索引列表。``None`` / 空串 / ``"all"`` /
     GPU UUID 一律拒绝——它们都意味着"没有显式锁卡"。
-
-    **不返回** :data:`RUNTIME_MANAGED`：本函数是"宿主卡号"通道的入口，调用方
+    **不返回**：本函数是"宿主卡号"通道的入口，调用方
     （采样目标选择、eval 卡计划）要的是可直接比对的整数卡号。runtime 的
-    ``void``/``none`` 哨兵由 :func:`resolve_device_source` 处理（它才是
+    ``void``/``none`` 哨兵由处理（它才是
     "按实测可见卡"的那条通道）。
     """
     value = _device_source_value(raw)
@@ -603,11 +586,10 @@ def parse_device_list(raw: str | None) -> tuple[int, ...]:
 
 
 def _device_source_value(raw: str | None) -> tuple[int, ...] | str:
-    """把 ``NVIDIA_VISIBLE_DEVICES`` 取值归一为"显式卡号元组"或 :data:`RUNTIME_MANAGED`。
-
-    唯一允许回落为 :data:`RUNTIME_MANAGED` 的取值是 :data:`_RUNTIME_MANAGED_MARKERS`
-    中的字面量。其它一律抛 :class:`GpuLockError`（fail-closed）：
-
+    """
+    把 ``NVIDIA_VISIBLE_DEVICES`` 取值归一为"显式卡号元组"或。
+    唯一允许回落为的取值是
+    中的字面量。其它一律抛（fail-closed）：
     - ``None`` / 空串：本镜像 ENV 初值是 ``all``，没有取值就无从判断边界 ⇒ 拒绝；
     - ``all``：表示「不锁卡」，无法与允许集合做静态比对 ⇒ 拒绝；
     - UUID / 非整数 / 空元素 / 重复卡号：无法与允许集合做静态比对 ⇒ 拒绝。
@@ -664,19 +646,17 @@ def assert_gpu_lock(
     max_cards: int | None = None,
     env: Mapping[str, str] | None = None,
 ) -> tuple[int, ...]:
-    """校验**宿主卡号列表**满足锁卡边界，返回设备元组；不满足即抛错。
-
+    """
+    校验**宿主卡号列表**满足锁卡边界，返回设备元组；不满足即抛错。
     边界（全部 fail-closed）：**显式设置**、索引 ⊆ 允许集合（默认 ``{0..7}`` = 本机全卡）。
-
     ★ 2026-10-17 主席令（逐字）：「单个作业不限制卡数。」⇒ **默认不再有卡数上限**：
     ``max_cards=None``（默认）= 不判卡数。只有调用方**显式**传入正整数时才按该值收窄
     （保留这个显式入口给"确实需要自限"的调用方/测试；⛔ 它不再是生产默认行为，
     也⛔ 不得被描述成"每次最多 4 卡"这类平台级口径）。
-
     :param raw: ``NVIDIA_VISIBLE_DEVICES`` 的原始取值（``None`` = 未设置）。
     :param max_cards: ``None`` = 不限制卡数（默认）；正整数 = 调用方显式自限。
     :raises GpuLockError: 任一边界不满足（含 runtime 的 ``void`` 哨兵——本函数
-        要求真实卡号；容器侧请用 :func:`assert_gpu_lock_inventory`）。
+    要求真实卡号；容器侧请用）。
     """
     devices = parse_device_list(raw)
 
@@ -736,7 +716,7 @@ class GpuInventory:
 
 @dataclass(frozen=True)
 class DeviceSource:
-    """设备来源判定结果：``explicit`` 与 ``inventory`` 恰有一个非 None（§2.2）。"""
+    """设备来源判定结果：``explicit`` 与 ``inventory`` 恰有一个非 None。"""
 
     explicit: tuple[int, ...] | None
     inventory: GpuInventory | None
@@ -747,13 +727,12 @@ def resolve_device_source(
     raw: str | None,
     inventory: GpuInventory | None = None,
 ) -> DeviceSource:
-    """判定"这次运行的设备集合"从哪来：显式宿主卡号，还是 runtime 收窄后的实测卡。
-
+    """
+    判定"这次运行的设备集合"从哪来：显式宿主卡号，还是 runtime 收窄后的实测卡。
     - 显式整数列表 → ``explicit``（宿主侧语义：卡号就是宿主卡号）；
     - runtime 哨兵（``void``/``none``）→ 必须给出 ``inventory``；缺失即拒绝
-      （fail-closed：探不到实测卡就不启动，绝不"当作没锁卡放行"）；
-    - 其它非法取值 → :class:`GpuLockError`。
-
+    （fail-closed：探不到实测卡就不启动，绝不"当作没锁卡放行"）；
+    - 其它非法取值 。
     :param raw: ``NVIDIA_VISIBLE_DEVICES`` 原始取值。
     :param inventory: 容器内实测可见卡（由设施层探测后注入，便于纯逻辑测试）。
     :raises GpuLockError: 取值非法，或哨兵值下缺少实测卡。
@@ -776,15 +755,15 @@ def resolve_device_source(
     )
 
 
-# ── 卡计划契约（★ 唯一定义处；原 `eval/guard.py` 的定义已迁入本文件）─────────
-# 为什么在 core：`core/schema.py` 的 `EvalConfig` 必须能在**不 import flow** 的
-# 前提下校验卡计划（宪法 §1.3/§1.4）；评测链路 `eval/guard.py` 只留 nvidia-smi 采样。
+# ── 卡计划契约（★ 唯一定义处；原的定义已迁入本文件）─────────
+# 为什么在 core：`EvalConfig` 必须能在**不 import flow** 的
+# 前提下校验卡计划；评测链路只留 nvidia-smi 采样。
 
 
 class GpuGuardError(RuntimeError):
-    """卡守卫/采样的**契约层**异常。调用方必须让它终止流程——不要 catch 后继续跑。
-
-    ``GpuLockError``（纯策略层）在 :func:`resolve_gpu_plan` 里被转成本异常，
+    """
+    卡守卫/采样的**契约层**异常。调用方必须让它终止流程——不要 catch 后继续跑。
+    ``GpuLockError``（纯策略层）里被转成本异常，
     这样调用方只需捕获一种异常类型；规则文案原样保留。
     """
 
@@ -812,17 +791,15 @@ class GpuPlan(BaseModel):
 
 
 def parse_gpu_plan(raw: str | None) -> GpuPlan:
-    """把显式卡列表转成 ``GpuPlan``；规则校验交给 :func:`assert_gpu_lock`。
-
+    """
+    把显式卡列表转成 ``GpuPlan``；规则校验交给。
     Args:
-        raw: 形如 ``"0,1"`` 的字符串。``None`` / 空串 = 未显式指定 → 拒绝。
-
+    raw: 形如 ``"0,1"`` 的字符串。``None`` / 空串 = 未显式指定 → 拒绝。
     Returns:
-        ``GpuPlan``。
-
+    ``GpuPlan``。
     Raises:
-        GpuGuardError: 规则层拒绝（未指定 / 含允许集合外的卡 / 取值非法）。
-        ★ 2026-10-17 主席令「单个作业不限制卡数」⇒ **卡数不再超限**（无该判据）。
+    GpuGuardError: 规则层拒绝（未指定 / 含允许集合外的卡 / 取值非法）。
+    ★ 2026-10-17 主席令「单个作业不限制卡数」⇒ **卡数不再超限**（无该判据）。
     """
     try:
         devices = assert_gpu_lock(raw)
@@ -832,9 +809,9 @@ def parse_gpu_plan(raw: str | None) -> GpuPlan:
 
 
 def resolve_gpu_plan(raw: str | None) -> GpuPlan:
-    """从**配置**解析卡计划。
-
-    与 :func:`parse_gpu_plan` 同义，但语义上强调"卡计划只来自配置"（宪法 §7.1
+    """
+    从**配置**解析卡计划。
+    同义，但语义上强调"卡计划只来自配置"
     单一配置入口）：不接受环境变量、不接受隐式默认值。分开命名是为了让调用点
     一眼看出"这里的卡来自 config"，而不是某个散落的环境变量。
     """

@@ -1,13 +1,4 @@
-"""LoRA target module resolution —— 纯计算层，零设施依赖。
-
-该模块可在 CPU 上独立测试，不依赖 GPU、分布式或任何模型实现。
-
-**目标写法的唯一真相源（宪法 §1.4）**：``lora.target_modules`` 是**一条真实 HF
-模块名正则**，native 与 ms-swift 两个后端都按这**同一条**表达式确定更新哪些权重
-（ms-swift 走官方 ``--target_regex``，见 ``msswift/_config_mapping.py``；native 在
-建模时用它对每个 ``LoRALinear.hf_module_path`` 做 ``re.fullmatch``）。
-正则只有本模块一处定义（:data:`LORA_TARGET_MODULES_REGEX`），⛔ 不得在别处复制字面量。
-"""
+"""LoRA target module resolution —— 纯计算层，零设施依赖。"""
 
 from __future__ import annotations
 
@@ -19,7 +10,7 @@ from dataclasses import dataclass
 #:
 #: 覆盖语言侧（``model.language_model.layers.N.<self_attn|linear_attn|mlp>.*``）与
 #: 视觉侧（``model.visual.{merger,blocks.N}.*``）；两侧都是**真实 HF 模块名**
-#: （与 ``transformers/models/qwen3_5/modeling_qwen3_5.py:1244-1245`` 的
+#: （与
 #: ``model.visual`` / ``model.language_model`` 两棵子树逐字对应），因此同一串可直接
 #: 喂给 ms-swift 的 ``--target_regex``（PEFT 按 ``re.fullmatch`` 逐模块名匹配），
 #: native 亦按 ``LoRALinear.hf_module_path`` 逐模块匹配 ⇒ 两侧目标集合同源。
@@ -41,7 +32,7 @@ _REGEX_METACHARACTERS = frozenset("^$()[]{}|*+?\\")
 #: **视觉命名空间**的代表性真实模块名（fail-closed 探针）。
 #:
 #: 配置期判"这条正则能不能训到视觉塔"时模型还没加载，只能拿真实命名空间的代表名
-#: 试匹配（与 ``eval/merged_export.py`` 的 ``MULTIMODAL_NAMESPACE_PROBE_NAMES``
+#: 试匹配（与 ``MULTIMODAL_NAMESPACE_PROBE_NAMES``
 #: 同一手法、同一理由）。名字取自 Qwen3.5 真实 HF 命名空间：视觉塔挂在
 #: ``model.visual``，merger 2 个 + 每个 block 4 个 ``nn.Linear``
 #: （``merger.linear_fc{1,2}``、``attn.qkv``、``attn.proj``、``mlp.linear_fc{1,2}``）。
@@ -57,11 +48,11 @@ VISUAL_MODULE_PROBES: tuple[str, ...] = (
 #: ⚠ **遗留表**（legacy）：native 侧的旧 preset 名 → glob 模式。
 #:
 #: ``resolve_lora_target_modules`` **已不再消费它**（preset 名一律 fail-closed 拒绝，
-#: 见 :func:`compile_lora_target_regex`）。保留的唯一原因：**上一世代（已冻结、本轮
+#:）。保留的唯一原因：**上一世代（已冻结、本轮
 #: 不动）**的矩阵 yaml ``samples/configs/matrix54/`` 与其生成器
-#: ``tests/e2e/generate_matrix.py`` 仍按 ``lora.target_preset`` 产出/校验，相关既有测试
-#: 从本表取"具名预设"真值（``tests/e2e/test_generate_matrix.py``）——它是那份冻结产物的
-#: 契约，**不是**新路径的别名。新配置一律用 :data:`LORA_TARGET_MODULES_REGEX`。
+#:仍按 ``lora.target_preset`` 产出/校验，相关既有测试
+#: 从本表取"具名预设"真值——它是那份冻结产物的
+#: 契约，**不是**新路径的别名。新配置一律用。
 LORA_TARGET_PRESETS: dict[str, tuple[str, ...]] = {
     "language_safe": (
         "language.*.q_proj",
@@ -152,18 +143,17 @@ def resolve_lora_target_modules(
     *,
     available: Iterable[str],
 ) -> ResolvedLoRATargets:
-    """把 ``lora.target_modules``（一条正则）解析成**真实 HF 模块名**集合。
-
-    匹配域 = :func:`graspo.flow.backend.native.lora.lora_helpers.native_qwen_lora_available_targets`
+    """
+    把 ``lora.target_modules``（一条正则）解析成**真实 HF 模块名**集合。
+    匹配域 = :func:
     给出的真实 HF 模块名（即每个 ``LoRALinear.hf_module_path`` 的取值域），与
     ms-swift / PEFT 侧的匹配域**逐字相同** ⇒ 同一条正则 ⇒ 同一目标集合。
-
     :param target_modules: ``lora.target_modules``（一条 HF 模块名正则）。``None``
-        = 未提供 ⇒ **fail-closed 报错**（旧 ``lora.target_preset`` 回退已废除，
-        不再有"不写就用某个预设"的隐式默认）。
+    = 未提供 ⇒ **fail-closed 报错**（旧 ``lora.target_preset`` 回退已废除，
+    不再有"不写就用某个预设"的隐式默认）。
     :param available: 本模型可被 LoRA 的真实 HF 模块名全集。
-    :raises ValueError: 目标写法不认识（见 :func:`compile_lora_target_regex`），或一条
-        都没命中（拼错 / 只覆盖另一族命名空间时必报，而不是静默建出零 LoRA 的模型）
+    :raises ValueError: 目标写法不认识，或一条
+    都没命中（拼错 / 只覆盖另一族命名空间时必报，而不是静默建出零 LoRA 的模型）
     """
     available_targets = tuple(sorted(set(str(item) for item in available)))
     if target_modules is None:
@@ -186,9 +176,9 @@ def resolve_lora_target_modules(
 
 
 def lora_target_modules_cover_visual(target_modules: str | None) -> bool:
-    """这条正则能不能训到**视觉塔**（配置期判据，模型尚未加载）。
-
-    用 :data:`VISUAL_MODULE_PROBES` 的真实视觉模块名做 ``re.fullmatch`` 实测——
+    """
+    这条正则能不能训到**视觉塔**（配置期判据，模型尚未加载）。
+    真实视觉模块名做 ``re.fullmatch`` 实测——
     与 PEFT / native 的匹配语义一致。非法 / 不可编译 / 空值一律判否（fail-closed）。
     """
     if not looks_like_lora_target_regex(target_modules):  # type: ignore[arg-type]

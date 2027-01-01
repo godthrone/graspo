@@ -1,10 +1,4 @@
-"""Configuration models (re-exported from ``graspo.core.schema``).
-
-This module is the canonical import path for all configuration models.
-The authoritative definitions live in
-``core/schema.py``; this file re-exports them so consumers can use the
-expected ``from graspo.config import GraspoConfig`` pattern.
-"""
+"""Configuration models (re-exported from)."""
 
 from graspo.core.schema import (
     DataConfig,

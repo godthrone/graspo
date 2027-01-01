@@ -1,17 +1,4 @@
-"""analyze-profile 的 rollout 归因分析（通用，与训练数据内容无关）。
-
-读取 ``<run_dir>/logs/rollouts.readable.jsonl``，对每组 rollout 做
-**结构层面**的归因：工具名、参数匹配、格式错误类型——不涉及任何
-具体字段语义（不假设字段名、不假设数值字段存在、不做数值误差统计）。
-标签格式常量从 ``qwen_tool_parser`` 单一来源导入（方案 A）。
-
-输出四类：
-1. not_correct 组原因分类（tool_mismatch / content_all_wrong / format_shortfall）
-2. 工具名/参数匹配正确率趋势（按 step）
-3. 决策 × 工具/参数匹配交叉表
-4. completion 格式错误类型分布（按 epoch；多调用检测在 reward 层，
-   parser 重解析看不到，须数标签——v21 实测多调用 41→244→380 增长）
-"""
+"""analyze-profile 的 rollout 归因分析（通用，与训练数据内容无关）。"""
 
 import json
 import logging
@@ -115,10 +102,10 @@ _ERROR_TYPES = ("ok", "no_tool_call", "malformed_xml", "missing_param", "multi_c
 
 
 class ErrorTypeCounts(BaseModel):
-    """一个 epoch 内 completion 格式错误类型的计数（六类互斥，缺省 0）。
-
+    """
+    一个 epoch 内 completion 格式错误类型的计数（六类互斥，缺省 0）。
     落盘用 ``model_dump(exclude_defaults=True)``：只有**观测到**的类型才出现在
-    ``analysis_attribution.json`` 里（保持稀疏文件字节）。
+    里（保持稀疏文件字节）。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -235,7 +222,7 @@ def analyze_attribution(run_dir: Path) -> dict[str, Any]:
         try:
             records.append(json.loads(line))
         except ValueError as exc:
-            # §3.2：损坏行**必须留痕**，不得静默 continue（否则归因画像会少行而无人知）。
+            # ：损坏行**必须留痕**，不得静默 continue（否则归因画像会少行而无人知）。
             logger.warning("rollouts.readable.jsonl 损坏行已跳过（%s）：%s", readable_path, exc)
             continue
 
@@ -318,7 +305,7 @@ def analyze_attribution(run_dir: Path) -> dict[str, Any]:
         "not_correct_causes": dict(nc_causes),
         "step_trend": step_rows,
         "decision_cross": cross_rows,
-        # 落盘是 JSON（`analysis_attribution.json`）：模型在这条边界上转回 plain dict，
+        # 落盘是 JSON：模型在这条边界上转回 plain dict，
         # `exclude_defaults=True` 保住"只出现观测到的类型"的稀疏字节。
         "error_types_by_epoch": {
             epoch: counts.model_dump(exclude_defaults=True)
@@ -328,8 +315,8 @@ def analyze_attribution(run_dir: Path) -> dict[str, Any]:
 
 
 def _read_events(run_dir: Path, event_name: str) -> list[dict[str, Any]]:
-    """读取 events.jsonl 中指定事件类型的全部事件（分析端只读）。
-
+    """
+    读取中指定事件类型的全部事件（分析端只读）。
     损坏行跳过（与 analyze_attribution 的容错一致）；缺失文件返回空列表，
     由调用方给出可用性原因。
     """
@@ -344,7 +331,7 @@ def _read_events(run_dir: Path, event_name: str) -> list[dict[str, Any]]:
         try:
             payload = json.loads(line)
         except ValueError as exc:
-            # §3.2：损坏行**必须留痕**，不得静默 continue。
+            # ：损坏行**必须留痕**，不得静默 continue。
             logger.warning(
                 "events.jsonl 损坏行已跳过（%s，event=%s）：%s", events_path, event_name, exc
             )
@@ -355,14 +342,13 @@ def _read_events(run_dir: Path, event_name: str) -> list[dict[str, Any]]:
 
 
 def analyze_steps(run_dir: Path) -> dict[str, Any]:
-    """step 粒度进度表（从 train_step 事件聚合）。
-
-    与 :func:`analyze_epochs` 共享**同一度量元组**（表头一致、粒度不同）。
+    """
+    step 粒度进度表（从 train_step 事件聚合）。
+    共享**同一度量元组**（表头一致、粒度不同）。
     每行一个 optimize 步（train_step 事件）。``samples_start/end`` 为同 epoch
     内 samples_seen 差分（epoch 切换时从 0 重新累计）——train_step 是 optimize
     次数、每步消费的样本数动态（v22 实测 1-6 组块/步），样本区间是定位
     "现在跑到哪"的锚点，不能只看 step 号。
-
     输出 ``{available, steps: [...]}``，steps 按事件顺序排列。
     """
     events = _read_events(run_dir, "train_step")
@@ -424,13 +410,12 @@ def analyze_steps(run_dir: Path) -> dict[str, Any]:
 
 
 def analyze_epochs(run_dir: Path) -> dict[str, Any]:
-    """epoch 级聚合统计（从 events.jsonl 的 epoch_summary 事件）。
-
+    """
+    epoch 级聚合统计（epoch_summary 事件）。
     每个 epoch 结束时训练循环写一条 ``epoch_summary`` 事件，携带该 epoch 的
     **全量累计统计**（samples/completions/decisions/reward/content）——这是
     epoch 整体统计的权威来源（train_step 是单步口径，epoch_cumulative 只在
     progress=1.0 时等于 epoch 全量，epoch_summary 显式固化这一点）。
-
     输出 ``{available, epochs: [...], trends: {...}}``，epochs 按事件顺序排列。
     """
     events_path = latest_log_dir(run_dir) / "events.jsonl"
@@ -445,7 +430,7 @@ def analyze_epochs(run_dir: Path) -> dict[str, Any]:
         try:
             payload = json.loads(line)
         except ValueError as exc:
-            # §3.2：损坏行**必须留痕**，不得静默 continue。
+            # ：损坏行**必须留痕**，不得静默 continue。
             logger.warning(
                 "events.jsonl 损坏行已跳过（%s，event=epoch_summary）：%s", events_path, exc
             )
@@ -589,9 +574,9 @@ class ErrorSampleCell(BaseModel):
 
 
 class ErrorBucket(BaseModel):
-    """一个粒度桶（某个 step 或某个 epoch）内的错误分类单元表（**累加器 ⇒ mutable**）。
-
-    分类键 ⇒ :class:`ErrorSampleCell`；只出现观测到的分类（落盘行仍按
+    """
+    一个粒度桶（某个 step 或某个 epoch）内的错误分类单元表（**累加器 ⇒ mutable**）。
+    分类键 ；只出现观测到的分类（落盘行仍按
     ``ERROR_CATEGORIES`` 顺序取）。
     """
 
@@ -671,9 +656,9 @@ def _aggregate_errors(
 
 
 def analyze_errors(run_dir: Path) -> dict[str, Any]:
-    """错误原因统计（completion 级互斥分类，step/epoch 双粒度）。
-
-    数据源 ``rollouts.readable.jsonl``；只统计终态组。L3（语义/数值层）
+    """
+    错误原因统计（completion 级互斥分类，step/epoch 双粒度）。
+    数据源；只统计终态组。L3（语义/数值层）
     诊断不在系统级归因内——由 AI/人工基于 rollouts 详表离线统计
     （用户裁定：真正的原因归类依赖训练数据语义，不可能系统级）。
     """
@@ -688,7 +673,7 @@ def analyze_errors(run_dir: Path) -> dict[str, Any]:
         try:
             records.append(json.loads(line))
         except ValueError as exc:
-            # §3.2：损坏行**必须留痕**，不得静默 continue。
+            # ：损坏行**必须留痕**，不得静默 continue。
             logger.warning("rollouts.readable.jsonl 损坏行已跳过（%s）：%s", readable_path, exc)
             continue
     if not records:

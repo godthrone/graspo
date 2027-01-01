@@ -1,57 +1,4 @@
-"""GPU 显存/利用率采样记录（运维监控工具，**只采可见卡**）。
-
-v0.23.0 起从 ``scripts/record_gpu_memory.py`` 提升为 CLI 命令
-（``graspo record-gpu-memory``）：被测试固化的运维工具按宪法 §10.2
-必须制度化，不能留在 scripts/（scripts/ 已删除，防止内网路径/凭据
-随脚本入库）。
-
-职责：按固定间隔采样 ``nvidia-smi`` 的 GPU 显存/利用率/温度/功耗与
-进程占用，追加写入 JSONL，结束时输出摘要 JSON。纯诊断工具，不参与
-训练产物。
-
-**配置驱动（v0.25.0，宪法 §10.1）：** 本命令的落盘输出（产物位置与内容）
-全部由 ``--config`` 的 ``gpu_monitor`` 段决定——``output_dir`` / ``tag`` /
-``interval_sec`` / ``recent_limit`` / ``pid_filter`` 五个字段。
-旧版把它们做成 CLI 参数（``--output-dir`` / ``--tag`` / ``--interval-sec`` /
-``--pid-filter`` / ``--recent-limit``），其中 ``--output-dir`` 是**输出定位
-参数**（§10.1 明令禁止），``--tag`` 直接写进每行记录内容——同一 config 会
-因 CLI 参数不同而产出不同，config 与产物的对应关系被打破。现已删除这些
-参数（§18.1 不留负债）：新写法只有 ``--config``（输入定位）+ ``--gpus``
-（运行环境）+ ``--duration-sec``（运行边界）+ ``--assert-idle``/``--idle-only``
-（只 print 不落盘）。
-
-**可信采样（防呆，§2）——历史事故的修复：**
-
-历史采样用不带 ``-i`` 的 ``nvidia-smi --query-gpu``，峰值混入生产
-GPU6/7 与他人并发作业，显存数据不可作依据。本工具现在三重防护：
-
-1. 采样目标由 ``NVIDIA_VISIBLE_DEVICES`` 唯一决定（``--gpus`` 只能是
-   它的子集，越界即拒绝）——守卫逻辑在 ``graspo.core.gpu_guard``；
-2. 查询命令**永远**带 ``-i <目标卡>``，不提供"全卡查询"入口；
-3. 返回行再做一次白名单过滤——即使 ``nvidia-smi`` 忽略 ``-i``，
-   也不会有可见集之外的行进入样本。
-
-**容器内重编号（F-2 修复）：** nvidia-container-runtime 按设备收窄可见集时，
-会把容器内 ``NVIDIA_VISIBLE_DEVICES`` 覆写成哨兵 ``void``，并把**宿主卡重编号**
-（宿主 GPU2 → 容器内 index 0）。此时若仍按宿主卡号查 ``nvidia-smi -i 2``，
-容器内没有这张卡，命令以 ``exit status 6`` 失败。修法：**容器内的采样目标改为
-容器命名空间里的本地序号**——由 :func:`probe_gpu_inventory` 实测可见卡
-（``nvidia-smi -L``）再经 ``gpu_guard.select_sample_targets_for_inventory``
-解析。宿主侧采样路径**不变**（宿主侧 ``NVIDIA_VISIBLE_DEVICES`` 就是真实卡号，
-仍是"只采目标卡 + 命令必带 ``-i``"）。
-
-**起跑前逐卡可用断言**（:func:`assert_target_gpus_idle` / :func:`sample_card_frames`）：
-判据 = **三判据并取**（2026-10-25 起；任一不过即不可用）：
-① 显存：**已用** ≤ 空闲上限（默认 2 GiB，``--max-used-mib``）**且** 剩余 ≥ 本档头寸
-（训练档默认 48 GiB；服务档按 ``0.85 × 总显存``）；② 进程：该卡**没有任何**
-``--query-compute-apps`` 里的 compute 进程（有则点名 pid/名/占用）；③ 容器：该卡未被
-任何容器经 ``DeviceRequests`` / ``NVIDIA_VISIBLE_DEVICES`` 声明；＋连续 ``frames`` 帧
-（默认 3 帧、间隔 10 s）**帧帧**满足。
-★ 为什么必须三条：远端机实测里 GPU0/1/4/5 被他人的常驻推理服务占着 13–16 GiB、GPU2 被
-宿主 compute 进程占 13.3 GiB，而 util 采样**全是 0** ⇒ 只看「剩余 ≥ 头寸 ∧ util == 0」
-会把它们**全部放行**，起服/起训必撞 OOM。
-**宁等不抢**：被占则换卡或等，⛔ 绝不 kill 他人进程 / 绝不停他人容器。
-"""
+"""GPU 显存/利用率采样记录（运维监控工具，**只采可见卡**）。"""
 
 import argparse
 import csv
@@ -88,7 +35,7 @@ from graspo.flow.guard import (
 )
 
 # ★ 下标 P2：`probe_gpu_inventory` / `parse_visible_device_indices` 迁入
-#   `flow/guard/inventory.py`（设施实现）。此处**只做转发**，唯一定义处在新模块。
+# （设施实现）。此处**只做转发**，唯一定义处在新模块。
 from graspo.flow.guard.inventory import (  # noqa: E402
     parse_visible_device_indices,
     probe_gpu_inventory,
@@ -163,12 +110,12 @@ def parse_gpu_query(text: str) -> list[dict[str, Any]]:
 
 
 def _numeric(text: str) -> float | None:
-    """把 ``nvidia-smi`` 的**单个数值字段**解析成 float；不能解析时返回 ``None``。
-
+    """
+    把 ``nvidia-smi`` 的**单个数值字段**解析成 float；不能解析时返回 ``None``。
     真实 nvidia-smi 的 CSV 字段是**带单位**的（`--format=csv` / `--format=csv,noheader`
     下为 ``0 MiB`` / ``0 %``，`nounits` 下才是裸数字），带表头时第一行还是
     中文/英文表头（``index``、``memory.used [MiB]``…）。因此这里统一剥掉单位后缀
-    与千位逗号，再用一个严格正则确认"整串就是一个数"，避免 ``float()`` 接受
+    与千位逗号，再用一个严格正则确认"整串就是一个数"，避免 float 接受
     ``nan`` / ``inf`` / ``1e5`` 这类不可能是 nvidia-smi 读数的写法。
     """
     cleaned = (
@@ -252,11 +199,11 @@ def _idle_value(
 
 
 def parse_idle_rows(text: str) -> list[dict[str, Any]]:
-    """解析空闲查询行 → **逐卡明细**（含已用/总数/剩余/利用率），供三判据判定。
-
+    """
+    解析空闲查询行 → **逐卡明细**（含已用/总数/剩余/利用率），供三判据判定。
     返回 ``[{"gpu_index", "used_mib", "total_mib", "free_mib", "utilization_pct"}]``。
     解析规则与失败语义（任何坏行 ⇒ ``RuntimeError`` fail-closed）见
-    :func:`parse_idle_query` 的说明——两者共用同一份实现，⛔ 不各写一份。
+    说明——两者共用同一份实现，⛔ 不各写一份。
     """
     rows: list[dict[str, Any]] = []
     header: list[str] | None = None
@@ -286,35 +233,27 @@ def parse_idle_rows(text: str) -> list[dict[str, Any]]:
 
 
 def parse_idle_query(text: str) -> list[tuple[int, float, float]]:
-    """解析空闲断言查询行 → ``(index, free_mib, utilization_pct)``（兼容视图）。
-
+    """
+    解析空闲断言查询行 → ``(index, free_mib, utilization_pct)``（兼容视图）。
     ★ B10：返回的是**剩余显存** ``free = memory.total - memory.used``（判据是
     "剩余 ≥ 头寸"，不再是"占用 ≤ 64 MiB"）。
-
     **必须同时覆盖真实输出**（目标 GPU 服务器实测原文，见工单 F-10 修复；
     机器与环境记录见 `infra` skill 与 `.local/`）：
-
     1. ``--format=csv,noheader,nounits``（守卫自用）::
-
-           0, 0, 0
-
+    0, 0, 0
     2. ``--format=csv``（带表头 + 单位）::
-
-           index, memory.used [MiB], utilization.gpu [%]
-           0, 0 MiB, 0 %
-
-    解析规则（防呆，§2.3）：
-
+    index, memory.used [MiB], utilization.gpu [%]
+    0, 0 MiB, 0 %
+    解析规则（防呆）：
     - 跳过表头行（首个字段不是数值）与空行；
     - 数值字段剥单位（``MiB`` / ``MB`` / ``W`` / ``%``）与千位逗号（含标准 CSV 引号
-      包裹的 ``"1,234.5 MiB"``），接受整数与小数；
+    包裹的 ``"1,234.5 MiB"``），接受整数与小数；
     - **有表头时按列名定位**（``index`` / ``memory.used`` / ``utilization.gpu``）；
-      无表头时按位置，字段数 ≥3（多余字段忽略）。带表头却没有目标列名 ⇒ 拒绝——
-      不猜位置（防"改了查询列顺序 ⇒ 静默错读"，例如把 ``memory.total`` 当利用率）；
-    - **任何一行非法 ⇒ 抛 :class:`RuntimeError`（fail-closed）**：空闲断言拿不到
-      可信读数时必须**拒绝**，绝不能"解析失败却当空闲通过"（那会去抢别人的卡）。
-
-    本函数是 :func:`parse_idle_rows` 的**兼容视图**（旧调用方按三元组解包）；
+    无表头时按位置，字段数 ≥3（多余字段忽略）。带表头却没有目标列名 ⇒ 拒绝——
+    不猜位置（防"改了查询列顺序 ⇒ 静默错读"，例如把 ``memory.total`` 当利用率）；
+    - **任何一行非法 ⇒ 抛（fail-closed）**：空闲断言拿不到
+    可信读数时必须**拒绝**，绝不能"解析失败却当空闲通过"（那会去抢别人的卡）。
+    本函数是的**兼容视图**（旧调用方按三元组解包）；
     判据侧请用明细版（三判据要看"已用显存"）。
     """
     return [
@@ -343,10 +282,10 @@ def parse_process_query(text: str) -> list[dict[str, Any]]:
 
 
 def build_gpu_query_command(gpu_indices: Sequence[str]) -> list[str]:
-    """构造**只查指定卡**的 nvidia-smi 命令——``-i`` 是不可省略的防线。
-
+    """
+    构造**只查指定卡**的 nvidia-smi 命令——``-i`` 是不可省略的防线。
     单一入口：采样永远经由本函数构造命令，因此"忘了带 -i"在结构上不可能发生
-    （宪法 §2 防呆：不靠调用方自觉）。
+    （防呆：不靠调用方自觉）。
     """
     if not gpu_indices:
         raise ValueError("build_gpu_query_command requires at least one GPU index")
@@ -474,7 +413,7 @@ def _assert_idle_rows(
     *,
     position_mib: float | None = None,
 ) -> None:
-    """逐行跑**单帧**双判据（剩余 ≥ 头寸 ∧ util == 0）。判据在 ``flow.guard.idle``。"""
+    """逐行跑**单帧**双判据（剩余 ≥ 头寸 ∧ util == 0）。判据在。"""
     for index, free_mib, util_pct in rows:
         assert_gpu_idle(
             index, free_mib=free_mib, utilization_pct=util_pct, position_mib=position_mib
@@ -636,8 +575,8 @@ def sample_card_frames(
     container_reader: Callable[[], dict[str, list[str]]] | None = None,
     process_name_reader: Callable[[int, str], str] | None = None,
 ) -> dict[str, CardFrame]:
-    """**采一帧**三判据输入：显存行 + compute 进程表 + 容器声明 ⇒ 逐卡 :class:`CardFrame`。
-
+    """
+    **采一帧**三判据输入：显存行 + compute 进程表 + 容器声明 ⇒ 逐卡。
     :param runner: ``nvidia-smi`` 执行器（注入点；同一注入点覆盖本帧的三条 nvidia-smi 查询）。
     :param container_reader: 容器声明读取器（注入点；默认真读 ``docker ps/inspect``）。
     :param process_name_reader: 进程补名器（注入点；默认 ``/proc`` → ``ps``）。
@@ -715,15 +654,14 @@ def evaluate_target_gpus_idle(
     interval_s: float | None = None,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> list[CardVerdict]:
-    """逐卡**三判据 + 多帧**判定，返回结论列表（**不抛错**，供 ``--json`` 消费）。
-
-    判据（唯一真相源 ``core.gpu_guard.judge_card_frames``）：
+    """
+    逐卡**三判据 + 多帧**判定，返回结论列表（**不抛错**，供 ``--json`` 消费）。
+    判据（唯一真相源）：
     ① 已用显存 ≤ ``max_used_mib``（默认 2 GiB）**且** 剩余 ≥ 本档头寸
     ② 卡上无 compute 进程 ③ 卡未被容器声明；且 **每帧**都满足。
-
     :param position_mib: 训练档头寸（MiB）；None ⇒ env / 默认 48 GiB。
     :param position_ratio: 服务档比例（如 ``0.85`` ⇒ 头寸 = 0.85 × 该卡总显存）。
-        ⛔ 与 ``position_mib`` 互斥。
+    ⛔ 与 ``position_mib`` 互斥。
     :param samples: 采样帧数（None ⇒ env / 默认 3）。
     :param interval_s: 帧间隔秒数（None ⇒ env / 默认 10）。
     :raises RuntimeError: 任何一帧读数缺失/命令失败（拿不到读数 ⇒ fail-closed）。
@@ -770,14 +708,13 @@ def assert_target_gpus_idle(
     interval_s: float | None = None,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> list[CardVerdict]:
-    """断言目标卡**起跑前可用**（三判据并取）——任一卡不满足即抛 :class:`GpuLockError`。
-
+    """
+    断言目标卡**起跑前可用**（三判据并取）——任一卡不满足即抛。
     ★ 判据（2026-10-25 起）：① 已用显存 ≤ 空闲上限 ∧ 剩余 ≥ 本档头寸
     ② 卡上无 compute 进程 ③ 卡未被容器声明；且**连续采样帧帧满足**。
     只看"剩余 ≥ 头寸 ∧ util == 0"会把"他人常驻服务占着 13–16 GiB"（远端机 GPU0/1/4/5）
     与"有宿主 compute 进程"（GPU2）的卡全部放行 —— 那正是本判据要堵的漏。
     **宁等不抢**：不 kill 他人进程、不停他人容器。
-
     :param runner: ``nvidia-smi`` 执行器注入点（本帧三条查询共用）。
     :param container_reader: 容器声明读取器注入点（默认真读 docker）。
     :param position_ratio: 服务档头寸比例（``0.85``）；⛔ 与 ``position_mib`` 互斥。
@@ -899,19 +836,17 @@ def resolve_sample_gpus(
     visible: str | None = None,
     inventory_probe: Callable[[], GpuInventory] | None = None,
 ) -> list[str]:
-    """确定采样目标卡号：只允许落在**可见集**之内。
-
+    """
+    确定采样目标卡号：只允许落在**可见集**之内。
     两条通道（F-2）：
-
     - 宿主侧（``NVIDIA_VISIBLE_DEVICES`` 是显式卡号）→ 目标 = 这些宿主卡号
-      （``--gpus`` 必须是其子集）；
+    （``--gpus`` 必须是其子集）；
     - 容器内（runtime 把取值覆写成 ``void``，且宿主卡重编号为本地 0..n-1）→
-      目标 = 容器内**实测可见卡的本地序号**（``--gpus`` 必须是其子集）。
-      旧版在这里按宿主卡号查，容器内查不到 ⇒ ``exit status 6``。
-
+    目标 = 容器内**实测可见卡的本地序号**（``--gpus`` 必须是其子集）。
+    旧版在这里按宿主卡号查，容器内查不到 ⇒ ``exit status 6``。
     fail-closed：可见集未设置 / ``all`` / 含**允许集合之外**的卡（宿主侧）→
     （★ 2026-10-17 主席令「单个作业不限制卡数」⇒ **不再判卡数**，旧的"超过 4 卡"拦截已删除）
-    抛 ``GpuLockError``，不返回任何"全卡"退路（宪法 §2.3 边界校验）。
+    抛 ``GpuLockError``，不返回任何"全卡"退路（边界校验）。
     默认允许集合 = 本机全卡 0–7（B10 2026-10-12，先到先得）。
     """
     if visible is None:
@@ -935,13 +870,12 @@ def record_gpu_memory(
     recent_limit: int,
     inventory_probe: Callable[[], GpuInventory] | None = None,
 ) -> int:
-    """采样循环：按固定间隔记录 GPU 状态到 JSONL，结束时写摘要。
-
+    """
+    采样循环：按固定间隔记录 GPU 状态到 JSONL，结束时写摘要。
     ``gpus=None`` 表示"全部可见卡"；显式取值必须是可见集的子集。容器内 runtime
     哨兵场景走实测可见卡通道（F-2），``inventory_probe`` 是它的注入点。
-
     ``output_dir`` / ``tag`` / ``interval_sec`` / ``recent_limit`` / ``pid_filter``
-    全部来自 **config**（``gpu_monitor`` 段，§10.1），本函数不再有对应的 CLI 参数。
+    全部来自 **config**（``gpu_monitor`` 段），本函数不再有对应的 CLI 参数。
     ``tag=None`` 与 ``pid_filter=None`` 表示"未提供"，落盘时写空串（保持 JSONL
     字段形状不变——读方按字符串处理，不引入 null）。
     """
@@ -1012,21 +946,19 @@ def record_gpu_memory(
 
 
 def build_gpu_monitor_parser(subparsers: Any) -> None:
-    """注册 ``record-gpu-memory`` 子命令（由 cli.app.build_parser 调用）。
-
-    **配置驱动（宪法 §10.1）**：本命令落盘 `gpu_memory.jsonl` /
-    `gpu_processes.jsonl` / `gpu_memory_summary.json` —— 一切落盘输出都由
+    """
+    注册 ``record-gpu-memory`` 子命令（由 cli.app.build_parser 调用）。
+    **配置驱动**：本命令落盘/
+    / —— 一切落盘输出都由
     ``--config`` 里的 ``gpu_monitor`` 段决定。因此**没有** ``--output-dir`` /
     ``--tag`` / ``--interval-sec`` / ``--pid-filter`` / ``--recent-limit`` 这些
     参与决定产物的参数（推论 1/2：CLI 参数与 config 字段零交集）。
-
-    留下的 CLI 参数按 §10.1 三原则归类：
-
+    留下的 CLI 参数按三原则归类：
     * ``--config``：输入定位参数（唯一明确列出的参数名）；
     * ``--gpus``：运行环境参数（在哪张卡采样，不影响落盘位置/内容）；
     * ``--duration-sec``：运行边界参数（冒烟试跑，不产生完整产物）；
     * ``--assert-idle`` / ``--idle-only``：运行边界参数，只 print 不落盘
-      （``--idle-only`` 不需要 ``--config``）。
+    （``--idle-only`` 不需要 ``--config``）。
     """
     gpu = subparsers.add_parser(
         "record-gpu-memory",
@@ -1089,7 +1021,7 @@ def cmd_record_gpu_memory(args: argparse.Namespace) -> int:
             )
             return 2
         # 延迟导入，与 cli.tools 同口径；同时避免本模块在"只做空闲断言"时
-        # 也要拉起配置栈（§6.1 简单优先）。
+        # 也要拉起配置栈（简单优先）。
         from graspo.core.schema import GraspoConfig
 
         config = GraspoConfig.from_yaml(args.config)
