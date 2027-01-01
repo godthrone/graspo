@@ -823,6 +823,16 @@ def yaml_of(row, uni, model_root, data_root, teacher=None,
         L.append(f"  per_device_train_batch_size: {uni.get('micro_batch_size')}\n")
         L.append(f"  sequence_parallel_size: {uni.get('sequence_parallel_size')}\n")
         L.append(f"  use_vllm: {uni.get('use_vllm')}\n")
+        # ★★ 2027-01-01（金丝雀 OOM 的第一刀）：ms-swift 档**必须开** `use_logits_to_keep`。
+        #    病因：SFT 的 `compute_sft_loss` → `ForCausalLMLoss` 把**整条** logits 转 fp32
+        #    （实测账 pdb=8 × 组内最长 L≈4200 × 词表 248320 × 4B ≈ 27–31 GiB/卡 ⇒ 第一步就 OOM）。
+        #    开它只对需要的位置算 logits：被裁的只有 `labels == -100`（本就不进 loss）⇒
+        #    `(labels[:, 1:] != -100).sum() / num_items_in_batch` 分子分母守恒（口径不变），
+        #    而 fp32 侧从 31.09 降到 0.26 GiB/卡。CPT 档是空操作（每个位置都有标签 ⇒ 裁成 L+1）。
+        #    ⚠ 必须**显式**写 true：schema 默认是 `False` ⇒ 映射层会恒发 `--use_logits_to_keep false`，
+        #    那就把 ms-swift 按 forward 签名的自动判定绕过了。
+        #    ⛔ 只动这一个显存开关：卡数 / 步数 / epoch / 超参 / 判据一字不动；native 侧无此键。
+        L.append("  use_logits_to_keep: true\n"); _emitted.add("use_logits_to_keep")
         # ★★ 规则①（2026-10-22，六项必改之一）：ms-swift **全参**档必须落 FSDP2 配方
         #    （DeepSpeed 已于 2026-09-27 被主席裁定禁用；此前本分支只有 deepspeed 落点、
         #     从不消费 `msswift.*` 声明 ⇒ 8 档全参无任何分片载体）。
