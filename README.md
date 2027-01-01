@@ -608,8 +608,6 @@ is only a LoRA warm-start.
 - `tp_size`: TP size (default 2).
 - `dp_size`: DP size (default 1). `world_size = dp_size × tp_size × pp_size`.
 - `pp_size`: PP size (default 1).
-- `dp_replicate_lora`: replicate LoRA across DP ranks (default `true`);
-  gradients are AVG all-reduced across `dp_group`.
 - `placement_strategy`: placement policy such as `qwen3_tp` or
   `qwen36_pp8_static` (default `auto`).
 - `layer_ranges`: manual per-stage layer distribution. Example for pp=4, 32 layers:

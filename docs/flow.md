@@ -258,7 +258,7 @@ TP 模式下，所有 rank 处理相同数据并各自计算部分梯度。完�
 
 ## DP LoRA 梯度同步
 
-DP 模式下，各 rank 处理不同数据并各自计算完整梯度。`dp_replicate_lora=true`（默认）时，每个 DP rank 有独立的 LoRA 副本，梯度需 AVG all-reduce 跨 DP group。
+DP 模式下，各 rank 处理不同数据并各自计算完整梯度，每个 DP rank 有独立的 LoRA 副本，梯度需 AVG all-reduce 跨 DP group。
 
 同步顺序：**DP(AVG) → TP(SUM) → clip_grad → optimizer.step()**。DP 先同步确保所有 DP rank 的梯度一致，TP 再修正非分片 LoRA 的部分梯度。
 

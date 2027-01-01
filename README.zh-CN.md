@@ -481,7 +481,6 @@ GRASPO 目前仅支持 LoRA 训练，不支持全参数训练。
 - `tp_size`：TP size（默认 2）。
 - `dp_size`：DP size（默认 1）。`world_size = dp_size × tp_size × pp_size`。
 - `pp_size`：PP size（默认 1）。
-- `dp_replicate_lora`：DP rank 间复制 LoRA（默认 true）；梯度跨 `dp_group` 做 AVG all-reduce。
 - `placement_strategy`：placement 策略，例如 `qwen3_tp` 或 `qwen36_pp8_static`（默认 `auto`）。
 - `layer_ranges`：手动逐 stage 层数分配。例如 pp=4, 32 层：
   `[[0,9], [9,17], [17,25], [25,32]]`。设置后覆盖 `placement_strategy`。
