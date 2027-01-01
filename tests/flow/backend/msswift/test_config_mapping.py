@@ -186,6 +186,57 @@ def test_none_fields_are_not_passed_through():
         assert flag not in argv
 
 
+# ── 落盘口径（`--save_strategy`）：每 epoch 存 优先于 save_steps ──────────────
+# ★ 2027-01-01（主席「可以开 epoch 存盘续跑」＋「错误直接修复」）：旧写法是
+#   `if save_steps > 0 … elif save_checkpoint_every_epoch …`，而矩阵 68 档的
+#   `save_steps = 推导步数 + 1` 恒 > 0 ⇒ `every_epoch` 那一支**永远走不到**，
+#   开关形同虚设。现在 every_epoch 优先，三条取值各锁一条断言。
+
+
+def _save_caliber_config(*, save_steps: int, every_epoch: bool) -> GraspoConfig:
+    return GraspoConfig.model_validate(
+        {
+            "backend": "msswift",
+            "model": {"model_path": "models/Qwen3.5-9B"},
+            "data": {"train_path": "unused.jsonl", "max_prompt_length": 2048},
+            "training": {
+                "save_steps": save_steps,
+                "save_checkpoint_every_epoch": every_epoch,
+            },
+        }
+    )
+
+
+def test_every_epoch_wins_over_save_steps():
+    """矩阵 68 档的形状（`save_steps > 0` ∧ 每 epoch 存）⇒ 必须发 `--save_strategy epoch`。
+
+    能让本测试变红的精确读法：把 `_config_mapping.py` 的分支顺序改回
+    「先判 save_steps」⇒ 这里读到 `steps`，开关又变回形同虚设。
+    """
+    argv = _to_argv(_save_caliber_config(save_steps=53, every_epoch=True), stage="sft")
+
+    assert _value_of(argv, "--save_strategy") == "epoch"
+    # ⛔ 不并发 `--save_steps`：它不是 `save_strategy=epoch` 的配套参数，
+    #    发了只会让「每 epoch 存」这个口径有两种读法。
+    assert "--save_steps" not in argv
+
+
+def test_save_steps_still_used_when_every_epoch_is_off():
+    """`every_epoch: false` ⇒ 步数口径原样保留（取值与改动前逐字节一致）。"""
+    argv = _to_argv(_save_caliber_config(save_steps=20, every_epoch=False), stage="sft")
+
+    assert _value_of(argv, "--save_strategy") == "steps"
+    assert _value_of(argv, "--save_steps") == "20"
+
+
+def test_no_save_caliber_when_both_are_off():
+    """两者都关（`every_epoch: false` 且 `save_steps <= 0`）⇒ 两个参数都不发。"""
+    argv = _to_argv(_save_caliber_config(save_steps=-1, every_epoch=False), stage="sft")
+
+    assert "--save_strategy" not in argv
+    assert "--save_steps" not in argv
+
+
 # ── §8.2 Megatron 路径 MG1-MG11 ────────────────────────────────────────────
 
 
