@@ -1,21 +1,10 @@
-"""flow.backend.native.config — ★ native 后端的**默认值唯一真相源**。
-
-宪法依据：
-- §1.4 单一真相源：同一默认值只住一处；
-- §10.1 推论 1：参与决定产物的参数必须在 config 里声明；
-- §3.3/§1.3：**backend 默认值属 flow**，``core/schema.py`` 只写契约（字段名/类型/
-  校验），默认值经 ``core.discovery`` 注册表从本模块注入 —— 这样 ``core`` 不再
-  硬编码 ``flow`` 的模块路径（X4 边界违规）。
-
-本模块**零重依赖**（不 import torch / transformers），可被无 torch 环境下的
-注册表加载器直接导入。
-"""
+"""flow.backend.native.config — ★ native 后端的**默认值唯一真相源**。"""
 
 from __future__ import annotations
 
 from typing import Any
 
-#: 默认模型适配器（native）。格式 ``module:Class``（由 ``flow/backend/native/runtime.py`` 解析）。
+#: 默认模型适配器（native）。格式 ``module:Class``（解析）。
 NATIVE_DEFAULT_ADAPTER = (
     "graspo.flow.backend.native.models.qwen35_36.model_adapter:Qwen35ModelAdapter"
 )

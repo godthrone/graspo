@@ -1,17 +1,4 @@
-"""flow.guard — 卡守卫的**设施实现**（跨 backend + eval 共用，与具体 backend 无关）。
-
-★★ 一名一物（gpu_guard 双家消除）：
-- **契约与纯策略** ⇒ ``graspo.core.gpu_guard``（允许/预留集合、``GpuPlan``、
-  ``GpuGuardError``/``GpuLockError``、``assert_gpu_lock``、``parse_gpu_plan``/
-  ``resolve_gpu_plan``、``GpuInventory``/``DeviceSource``、B10 的头寸/util 双判据与
-  运行期退让判据）；
-- **设施操作** ⇒ 本包（读环境、runtime 哨兵回落、探测实测可见卡、fail-closed 退出、
-  采样目标选择、起跑前可用断言、运行期退让检测）；
-- **评测侧采样适配** ⇒ ``graspo.eval.guard``（只留 ``nvidia-smi`` 采样）。
-
-为什么实现落 ``flow/guard/`` 而不是某个 backend：消费者包括 CLI（两个 backend 共用）
-与评测链路 —— 落进某个 backend 会让另一个 backend 与 ``eval/`` 反向依赖它，制造新越层。
-"""
+"""flow.guard — 卡守卫的**设施实现**（跨 backend + eval 共用，与具体 backend 无关）。"""
 
 from graspo.core.gpu_guard import (
     ALLOWED_INDICES,

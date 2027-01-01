@@ -1,8 +1,4 @@
-"""调度策略工厂 — 按配置构建 PP 调度器。
-
-集中管理调度策略的名称与实现映射。未来新增 interleaved / ZeroBubble 调度时，
-在此登记（并实现对应的 ``PipelineScheduler`` 子类），调用方无需改动。
-"""
+"""调度策略工厂 — 按配置构建 PP 调度器。"""
 
 from __future__ import annotations
 
@@ -27,13 +23,12 @@ def build_scheduler(
     forward: Any,
     backward: Any,
 ) -> PipelineScheduler:
-    """按名称构建调度器。默认（``name`` 为空或 ``default``）使用 1F1B。
-
+    """
+    按名称构建调度器。默认（``name`` 为空或 ``default``）使用 1F1B。
     1F1B 是 PP 的唯一调度：异步 P2P 通信层（双向进程组 + 显式 tag + 背压）消除了
     早期 1F1B 在单 peer-pair FIFO 上的消息错配死锁，实测比旧 GPipe 更快
     （PP=4 冒烟 38.50s < 45.94s）。GPipe（全 forward → 全 backward）因 bubble
-    最高且不重叠 forward/backward，已按宪法 §18.1 删除。
-
+    最高且不重叠 forward/backward，已按删除。
     :param name: 调度策略名（``one_f_one_b`` / ``1f1b`` / ``default``）
     :param pp_rank: pipeline stage rank
     :param pp_size: pipeline 总 stage 数

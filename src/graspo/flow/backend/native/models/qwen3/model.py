@@ -103,7 +103,7 @@ class Qwen3DenseModel(QwenFamilyBase):
         self.lm_head.weight.data.copy_(lm_head.to(device=device, dtype=torch_dtype))
         # 参数冻结策略：两条路径平级共存（用户要求保留 native LoRA，不弃用）。
         # - lora（默认）：只放开名字含 ``lora_`` 的适配器矩阵，基座权重冻结。
-        # - full（全参）：放开全部参数（宪法 §2.2 显式即防呆——用显式分支而不是
+        # - full（全参）：放开全部参数（显式即防呆——用显式分支而不是
         #   "不给 requires_grad 赋值"这类隐式行为）。
         if self.full_param:
             for param in self.parameters():

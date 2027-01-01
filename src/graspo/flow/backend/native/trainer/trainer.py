@@ -1,8 +1,4 @@
-"""Layer 2 — GraspoFlowTrainer：GRASPO 训练循环主类。
-
-采用类改目录模式：统计、rollout、优化、checkpoint 分别驻留在独立文件中，
-通过 mixin 组合到主类。外部使用者只 import 类名，完全不感知内部拆分。
-"""
+"""Layer 2 — GraspoFlowTrainer：GRASPO 训练循环主类。"""
 
 import json
 import logging
@@ -43,7 +39,7 @@ from graspo.ripple.monitoring.summary import round_timing_details
 from graspo.ripple.reward.reward import create_reward
 
 #: 默认进程组（WORLD）在 PyTorch/NCCL 日志里的名字，**仅用于诊断输出**。
-#: 不通过私有 API（``distributed_c10d._get_default_group()``）取名——那会把日志耦合到
+#: 不通过私有 API（distributed_c10d._get_default_group）取名——那会把日志耦合到
 #: PyTorch 内部实现；这是与 NCCL 日志逐字一致的公开叫法（``PG ID 0 PG GUID 0(default_pg)``）。
 _DEFAULT_PG_NAME = "default_pg"
 
@@ -70,14 +66,14 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         #   - `_ucd_shard_payload`：按 `id(QueuedSample)` 索引的**会合结果旁挂表**
         #     （整组 rewards/content、整组 `μ_f` 的 `(Σraw, n)`、本卡切片的标注）。
         #     为什么不塞进 `AttemptRecord`：那是 `ripple/`（算法层）的数据契约，
-        #     分卡是设施层机制（宪法 §1.1 分层）。`_finalize_sample` 每次 `pop` 自己那条
+        #     分卡是设施层机制（分层）。`_finalize_sample` 每次 `pop` 自己那条
         #     ⇒ 表长 = 未终结样本数（有界）。
         #   - `_ucd_max_pending`：本轮**全局最大**待重试条目数 = 逐 rank 一致的
         #     `all_gather` 会合长度（由 `_collective_any_pending` 的 MAX 归约写入）。
         self._ucd_shard_payload: dict[int, dict[str, Any]] = {}
         self._ucd_max_pending = 0
-        # ★ 切片开关与量子（在 `train()` 的 epoch 循环里按 `parallel_degree` 落值；
-        #   `__init__` 给的是"未切片"的安全默认 ⇒ 任何未进 `train()` 的调用点
+        # ★ 切片开关与量子（在 train 的 epoch 循环里按 `parallel_degree` 落值；
+        #   `__init__` 给的是"未切片"的安全默认 ⇒ 任何未进 train 的调用点
         #   （单测 / 诊断）都拿到 dp=1 语义）。
         self._ucd_sliced = False
         self._ucd_rollouts_per_rank = int(int(config.training.rollout_group_size) or 1)
@@ -97,25 +93,23 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         self.logger = self._build_rollout_logger()
 
     def _build_rollout_logger(self) -> NativeRolloutLogger:
-        """构造 rollout 领域日志器（副作用：在 ``{out}/logs/<run_id>/`` 建目录）。
-
+        """
+        构造 rollout 领域日志器（副作用：在 ``{out}/logs/<run_id>/`` 建目录）。
         **为什么必须是可重建的**（阻断 B 的真因，2026-09-20）：
-
         ``NativeRolloutLogger.__init__`` 会 ``mkdir`` 出 ``{out}/logs/<run_id>/``。
-        ``train()`` 里 ``prepare_output_dir(out, overwrite=True)`` 在
+        train 里 ``prepare_output_dir(out, overwrite=True)`` 在
         ``overwrite_output_dir: true`` 时执行 ``shutil.rmtree(out)``——**把刚建好的
         ``logs`` 子树一并删掉**，于是随后 ``run_start`` 事件写
-        ``{out}/logs/<run_id>/events.jsonl`` 时 ``open(..., "a")`` 抛
+        时 ``open(..., "a")`` 抛
         ``FileNotFoundError``（T028 实测：0 个 optimizer step，``exit_code=1``）。
-
-        修法（阻断 B 选项 a）：**顺序对齐**——``train()`` 把
-        ``prepare_output_dir`` 提到日志目录创建**之前**（见 ``train()`` 里的
+        修法（阻断 B 选项 a）：**顺序对齐**——train 把
+        ``prepare_output_dir`` 提到日志目录创建**之前**（见 train 里的
         "顺序对齐"注释），并在它之后用本方法重建日志器。这样：
         - ``overwrite_output_dir: true``（清掉上次产物）语义**不变**：``rmtree``
-          仍然删掉整棵输出目录（含上次的 ``logs``），只是本轮的 ``logs`` 在
-          ``rmtree`` 之后才建，因此本轮日志正常落盘；
+        仍然删掉整棵输出目录（含上次的 ``logs``），只是本轮的 ``logs`` 在
+        ``rmtree`` 之后才建，因此本轮日志正常落盘；
         - ``overwrite_output_dir: false`` 语义**不变**：非空目录仍抛
-          ``FileExistsError``（fail-closed），本轮 ``logs`` 只会在空目录上建。
+        ``FileExistsError``（fail-closed），本轮 ``logs`` 只会在空目录上建。
         """
         gf = self.config.native
         return NativeRolloutLogger(
@@ -128,19 +122,19 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
 
     @property
     def adapter(self) -> Any:
-        """当前运行时已 setup 的模型适配器（DP 分片等逻辑访问）。
-
-        与 SFT 路径（``self.runtime._adapter``）一致；此属性让 mixin 无需各自
+        """
+        当前运行时已 setup 的模型适配器（DP 分片等逻辑访问）。
+        与 SFT 路径一致；此属性让 mixin 无需各自
         探测 runtime 的私有字段。
         """
         return self.runtime._require_adapter()
 
     @property
     def parallel_degree(self) -> Any | None:
-        """本进程并行度（``flow/backend/parallel_degree.py::ParallelDegree``）。
-
+        """
+        本进程并行度。
         ★ 单一真相源在后端（runtime），**不再**从模型适配器上读 ``dp_size``/
-        ``dp_rank``（adapter 一名三义消歧，宪法 §1.4）。取不到 ⇒ ``None``。
+        ``dp_rank``（adapter 一名三义消歧）。取不到 ⇒ ``None``。
         """
         degree = getattr(self.runtime, "parallel_degree", None)
         if degree is not None:
@@ -159,14 +153,14 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         self.runtime.validate()
         # ── 建模前播种（DP 副本初值一致性；与 SFT 路径同一类管道问题）────────────
         #
-        # ``runtime.setup()`` 里会构造模型并随机初始化 LoRA ``lora_a``
-        # （``kaiming_uniform_``，``lora/lora_linear.py:131``）。DP 只同步
+        # runtime.setup 里会构造模型并随机初始化 LoRA ``lora_a``
+        # （``kaiming_uniform_``）。DP 只同步
         # **更新量**、不同步初值 ⇒ 各副本若从不同 RNG 状态建模，``lora_a`` 的初值差
         # 会被**永久保留**，训练完各副本仍不一致、产物不可合并。
         #
         # 此前建模发生在**任何播种之前** ⇒ 建模读的是 torch 进程默认种子（取自 OS
         # 熵、逐进程不同）。这里在建模**之前**用**与 rank 无关**的种子播种
-        # （``_set_model_init_seed``，与 SFT 路径 `sft_trainer.py:154` 复用**同一个**
+        # （``_set_model_init_seed``，与 SFT 路径复用**同一个**
         # helper，⛔ 不新增第二份实现——"权重初始化"与"数据打散"是两种语义，
         # 不得共用一个旋钮）。
         #
@@ -175,7 +169,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         # （鲁棒打散另用显式 ``random.Random(seed + epoch)``，本就不受此影响）。
         #
         # ⛔ 本处只改"建模之前的播种"：loss / advantage / 采样 rollout / 优化器实体 /
-        #    DP 梯度同步机制一律零改动（见工位 report.md §4 红线证明）。
+        #    DP 梯度同步机制一律零改动（见工位红线证明）。
         _set_model_init_seed(int(self.config.training.seed))
         self.runtime.setup()
         # ── 输出目录身份先定下来（阻断 B 修复：顺序对齐）────────────────────
@@ -184,7 +178,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         # ``{out}/logs/<run_id>/``。旧顺序把它放在 ``prepare_output_dir`` **之前**，
         # 于是 ``overwrite_output_dir: true`` 时 ``prepare_output_dir`` 的
         # ``shutil.rmtree(out)`` 会连本轮刚建好的 ``logs`` 子树一起删掉 ⇒ 随后
-        # 所有写 ``logs/<run_id>/events.jsonl`` 的事件（``run_start``、``train_step``）
+        # 所有写的事件（``run_start``、``train_step``）
         # 全部 ``FileNotFoundError``（T028 实测：0 个 optimizer step，``exit_code=1``）。
         #
         # 现在把"清掉上次产物 / 建出空输出目录"提到**任何日志目录创建之前**：
@@ -222,7 +216,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
                 "dependency_boundary": (
                     "PyTorch distributed TP/PP only; no NeMo/vLLM/Ray/DeepSpeed/FSDP/DDP/Accelerate"
                 ),
-                # §10.1：日志不含宿主机路径（config.yaml 备份为唯一真相源），只留文件名
+                # ：日志不含宿主机路径（备份为唯一真相源），只留文件名
                 "model_path": Path(self.config.model.model_path).name,
                 "train_path": Path(self.config.data.train_path).name,
                 "completion_parser": self._completion_parser_name(),
@@ -240,13 +234,13 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         # 「题目构成比例」旋钮（2026-12-22 主席裁定）：按题目 id 的重复次数展开**题表**
         # （下面 ``epoch_samples = list(samples)`` 用的就是它）。缺省/空 ⇒ 题表逐项不变
         # ⇒ 默认行为与改动前逐位一致。⛔ 只改"谁进题表、各进几次"，不动 advantage /
-        # 门控 / loss 分母 / 组级谓词；配置校验与报错都在 ``core/schema.py`` 加载期做完。
+        # 门控 / loss 分母 / 组级谓词；配置校验与报错都在加载期做完。
         samples = expand_samples_by_repeat_count(samples, self.config.data.sample_repeat_counts)
         self.total_samples = len(samples)
         # 多模态训练启动预检（防线）：数据含图时验证视觉链路完整、
         # visual LoRA 可训练，失败即拒绝启动，避免 v13 式静默丢图空跑。
         self._preflight_multimodal(samples)
-        # ``output_dir`` 已在 ``train()`` 开头准备完毕（见该处的"顺序对齐"注释）：
+        # ``output_dir`` 已在 train 开头准备完毕（见该处的"顺序对齐"注释）：
         # 这里不再第二次调用 ``prepare_output_dir``——第二次调用时输出目录里已有
         # 本轮 ``logs/``，非空 ⇒ 会走进 rmtree 分支，正是阻断 B 的成因。
         self._resume_if_requested()
@@ -259,7 +253,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
                 save_period_min,
             )
         # 将当前配置备份到输出目录，确保可完整复现。resume 时也刷新——
-        # 否则输出目录内的 config.yaml 停留在旧配置，误导复现（§1.4 单一真相源）
+        # 否则输出目录内的停留在旧配置，误导复现（单一真相源）
         _backup_config(self.config, output_dir)
         _log.info(
             "Run config: rollout_group_size=%d micro_batch_size=%d "
@@ -277,7 +271,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
                 "backend": self.backend_name,
                 "samples_total": self.total_samples,
                 "resume": self.resume_info,
-                # §1.4 单一真相源：config 全量以落盘备份 config.yaml 为准（§8.5），
+                # 单一真相源：config 全量以落盘备份为准，
                 # 事件只引用文件名，不再内嵌人工子集（防子集漂移）
                 "config_backup": "config.yaml",
             }
@@ -324,9 +318,9 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
                         1 if not sliced else int(parallel.dp_size),
                     )
                 )
-                # ★ 运行期守卫（§11.2 第 4 条 / A-8）：`ReplayBuffer.limit != 0` 会**本地
+                # ★ 运行期守卫（第 4 条 / A-8）：`ReplayBuffer.limit != 0` 会**本地
                 #   drop** 最旧的 experience ⇒ 逐卡条数不再严格相等 ⇒ 本机制的前提被破坏。
-                #   框架硬编码 `ReplayBuffer()`（limit=0），此处**机核**该前提，
+                #   框架硬编码 ReplayBuffer（limit=0），此处**机核**该前提，
                 #   而不是等它静默漂移成死锁。⛔ 只在切片模式（dp≥2）判。
                 if sliced and int(getattr(self.replay_buffer, "limit", 0) or 0) != 0:
                     raise RuntimeError(
@@ -341,7 +335,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
                 pending_samples = epoch_samples[resume_sample_offset:]
                 queue_size = max(1, int(self.config.training.rollout_queue_batch_size))
                 # ★ U-A：dp ≥ 2 时走"固定轮数 + 每轮补门"的对齐路径（见
-                #   `_run_aligned_sample_queues` 的 docstring 与工位 plan.md §1）。
+                #   `_run_aligned_sample_queues` 的 docstring 与工位）。
                 if self._world_gate_alignment_enabled():
                     # ⚠ 本分支**不做** `if not pending_samples: continue`：本地无样本的
                     #   rank 也必须进循环（以空队列参与轮次判定与补门），否则 WORLD
@@ -359,9 +353,9 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
                         return
                 else:
                     # ── dp ≤ 1：原路径**逐字保留**（A-1 回归锚）─────────────────────
-                    #   `_world_gate_alignment_enabled()` 在 dp_size ≤ 1（含单卡与
+                    #   _world_gate_alignment_enabled 在 dp_size ≤ 1（含单卡与
                     #   dp==1 的 PP 档）时恒 False ⇒ 本分支就是改动前的代码，零新增
-                    #   集合、行为逐位不变（见工位 plan.md §1.5 与 A-1b 文本级对照）。
+                    #   集合、行为逐位不变（见工位A-1b 文本级对照）。
                     if not pending_samples:
                         continue
                     for start in range(0, len(pending_samples), queue_size):
@@ -405,8 +399,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
             # 下某一 stage 抛错时，另一 stage 通常正阻塞在 PP P2P / pp_group 集合上——
             # 退出路径上的 WORLD barrier 永远等不到对端，只能等满 600s
             # ``nccl_collective_timeout``，把**首个异常**掩盖成
-            # ``c10::DistBackendError`` + SIGABRT（首错取证链断裂）。
-            # 详见 :meth:`_abort_distributed` 与 :meth:`_teardown_after_train_loop`。
+                        # SIGABRT（首错取证链断裂）。
             aborted = True
             self._abort_distributed(aborted=aborted)
             raise
@@ -416,11 +409,11 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
                 self._teardown_after_train_loop()
 
     def _teardown_after_train_loop(self) -> None:
-        """训练循环**正常退出**路径的收口：先 WORLD 对齐，再销毁进程组。
-
-        防呆（§2.1）原语义，逐字保留：不同 dp_rank 的 rollout 相互独立、跑速不同，
-        最快/最慢 rank 需在销毁进程组前收敛——``self.runtime.close()`` 内部的
-        ``destroy_parallel_state``（``flow/backend/native/parallel/state.py``）本身也带一道 WORLD
+        """
+        训练循环**正常退出**路径的收口：先 WORLD 对齐，再销毁进程组。
+        防呆原语义，逐字保留：不同 dp_rank 的 rollout 相互独立、跑速不同，
+        最快/最慢 rank 需在销毁进程组前收敛——self.runtime.close 内部的
+        ``destroy_parallel_state``本身也带一道 WORLD
         barrier，两者同源同义（因此本方法在 pp_size==1 与既有 46 档上的行为不变）。
         """
         if dist.is_available() and dist.is_initialized():
@@ -428,29 +421,27 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         self.runtime.close()
 
     def _abort_distributed(self, *, aborted: bool) -> None:
-        """训练循环**异常退出**路径的收口：先记 WARNING，再非阻塞销毁进程组。
-
-        **为什么不走 ``self.runtime.close()``**：它内部的 ``destroy_parallel_state``
-        会再做一次 WORLD barrier（``state.py:273``）——在"一侧 stage 已失败、另一侧
+        """
+        训练循环**异常退出**路径的收口：先记 WARNING，再非阻塞销毁进程组。
+        **为什么不走 self.runtime.close**：它内部的 ``destroy_parallel_state``
+        会再做一次 WORLD barrier——在"一侧 stage 已失败、另一侧
         stage 仍阻塞在 pipeline 集合里"时同样等不到对端，会把首错再一次掩盖成 600s
-        NCCL 超时。异常路径只做 NCCL abort 语义的 ``destroy_process_group()``：
+        NCCL 超时。异常路径只做 NCCL abort 语义的 destroy_process_group：
         对端阻塞中的集合会立刻失败，两端一起快速退出，首个异常的完整 Python 栈得以
         打印，torchrun 随即回收其余 rank。
-
         **abort 前必须留下一条 WARNING（可观测性，2026-09-22 裁定 1）**：这条日志是
         "本 rank 是否进入了异常退出路径"的**直接判据**。实测教训（T035，GPU0/1 单档）：
         当时没有这条日志，只能靠"rank1 的 3 个 NCCL 通信组是否仍存活"**间接反推**它
         从未进入本方法——错误可见性本身就是可靠性的一部分。
-
-        :param aborted: ``train()`` 的退出标志（调用点恒为 ``True``）；显式传入使日志
-            自带该标志，便于事后按日志重建判定链。
+        :param aborted: train 的退出标志（调用点恒为 ``True``）；显式传入使日志
+        自带该标志，便于事后按日志重建判定链。
         :raises: 不抛出——清理失败只记 WARNING（异常路径的二次失败绝不能替换首错）。
         """
         if not (dist.is_available() and dist.is_initialized()):
             return
         try:
             # ``self.runtime`` 是鸭子类型（单测用 fake）；诊断取数失败绝不能替换首错，
-            # 故此处显式兜住取数异常并退化为 "?"（§2.2：不用 hasattr 探测业务接口）。
+            # 故此处显式兜住取数异常并退化为 "?"：不用 hasattr 探测业务接口）。
             rank: object = self.runtime.rank
         except Exception:  # noqa: BLE001 —— 诊断取数失败不得掩盖正在传播的首错
             rank = "?"
@@ -478,19 +469,17 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         return self._sample_queue([sample], epoch=epoch)
 
     def _collective_any_pending(self, n_pending: int) -> bool:
-        """跨 rank 一致的“是否还有待重试样本”判定（**WORLD `all_reduce(MAX)` 标量**）。
-
+        """
+        跨 rank 一致的“是否还有待重试样本”判定（**WORLD `all_reduce(MAX)` 标量**）。
         为什么必须集合化（2026-10-07 探针实测）：`should_retry` 是各 rank 本地判断
         （各 rank 数据分片不同 ⇒ 重试需求天然不同），而重试循环之后紧跟
-        `default_pg(WORLD)` 的集合（`optimize.py:59` 的 `want`）⇒ **轮数不一致**
+        `default_pg(WORLD)` 的集合（`want`）⇒ **轮数不一致**
         ⇒ 先跑完的 rank 在上游 WORLD 集合上死等。实测（T041）：rank0 只 1 轮、
         rank1 跑 5 轮；两者进入同一个 `all_reduce(MAX, numel=1)` 错开 **3 分 23 秒**；
-        修复后 **9 秒**（`native-restore/REPORT.md` §13.2）。
-
+        修复后 **9 秒**。
         为什么用 WORLD 而不是 `dp_group`：下游要等的那个集合就在 `default_pg` 上，
         必须让**同一通信域内的所有 rank** 对齐轮次。
         ⛔ 只读一个标量、只做 MAX，不改变任何判定语义。
-
         ★ **U-C（rollout 分卡）复用**：本方法现在归约的是**计数**（不是 0/1 标志），
         返回**计数本身**，并把全局最大计数写进 ``self._ucd_max_pending``
         —— 那是"决策前 ``all_gather`` 的会合长度必须逐 rank 相同"的**唯一来源**
@@ -504,7 +493,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
             self._ucd_max_pending = int(n_pending)
             return n_pending > 0
         adapter = self.runtime._require_adapter()
-        # ★ 守卫（2026-10-08 追加，指挥部裁决 2）：与 SFT 先例 `sft_trainer.py:255` 的
+        # ★ 守卫（2026-10-08 追加，指挥部裁决 2）：与 SFT 先例的
         #   `adapter.dp_size > 1` 同款判据。本战役授权范围 = T041/T042（dp=2/4）；
         #   dp_size == 1（T035 tp1/dp1/pp2、T036 tp1/dp1/pp4，world_size>1）时**不得**新增集合
         #   —— 那会落在 PP 线上，越出「不动 PP 线」的边界，且本机无法证伪。
@@ -528,16 +517,15 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
     # ── ★ U-A：WORLD 门（`_maybe_optimize`）节奏对齐 ───────────────────────────
 
     def _world_gate_alignment_enabled(self) -> bool:
-        """本 rank 是否走「WORLD 门节奏对齐」路径（U-A）。
-
+        """
+        本 rank 是否走「WORLD 门节奏对齐」路径（U-A）。
         **为什么需要**：`_maybe_optimize` 在 `local_wants_train` 判定**之前**无条件发一次
-        WORLD `all_reduce(MAX)`（`optimize.py:75-82`，无 `group=` ⇒ `default_pg`，与 K-会合
+        WORLD `all_reduce(MAX)`，无 `group=` ⇒ `default_pg`，与 K-会合
         的 `dp_group` **不是同一个 communicator**），而它是**每终结一条 prompt 调用一次**
-        （`trainer.py` 的 `for state in finished:` → `_finalize_sample` → `rollout.py:434`）。
+        （`for state in finished:` → `_finalize_sample` ）。
         各 rank 分到的 prompt 数可差 1（`assign_whole_groups` 只保证**组数**差 ≤ 1，
-        `assignment.py:104-130`）⇒ 门次数不等 ⇒ 集合调用次数不等 ⇒ **静默自旋**（无超时兜底）。
-
-        **判据 = 「进程组已初始化 ∧ dp_size > 1」**，与**分片判据同源**（`train()` 里只有
+        ）⇒ 门次数不等 ⇒ 集合调用次数不等 ⇒ **静默自旋**（无超时兜底）。
+        **判据 = 「进程组已初始化 ∧ dp_size > 1」**，与**分片判据同源**（train 里只有
         `parallel.dp_size > 1` 才切分片）：不切分片 ⇒ 逐 rank prompt 数必然相同 ⇒ 无需对齐。
         `dp_size <= 1`（含单卡与 `dp==1` 的 PP 档）⇒ **恒 False** ⇒ 走原路径、**零新增集合**
         —— 与 `_collective_any_pending`（本类上方）的短路口径同族，⛔ 不新增 PP 线上的集合。
@@ -582,37 +570,32 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
     def _run_aligned_sample_queues(
         self, pending_samples: list[Any], *, epoch: int, queue_size: int
     ) -> bool:
-        """dp≥2：把队列循环跑成**固定轮数**，并把每轮的 WORLD 门补齐到 `queue_size` 次（U-A）。
-
-        **机制**（真值与逐行证据见工位 `plan.md` §0/§1）：门次数 = 本 rank 终结的 prompt 数；
+        """
+        dp≥2：把队列循环跑成**固定轮数**，并把每轮的 WORLD 门补齐到 `queue_size` 次（U-A）。
+        **机制**（真值与逐行证据见工位）：门次数 = 本 rank 终结的 prompt 数；
         分片长度可差 1 ⇒ 门次数不等 ⇒ 集合调用次数不等 ⇒ 静默自旋。本方法（= 设计件
-        §8-U-A 的**候选 (a)**）只做两件**节奏**上的事，⛔ 不动门本体（`optimize.py`）、
-        ⛔ 不动门的调用点（`rollout.py:434`）：
-
+        -U-A 的**候选 (a)**）只做两件**节奏**上的事，⛔ 不动门本体、
+        ⛔ 不动门的调用点：
         ① **轮数对齐**：轮数由 `_collective_any_queues_pending` 的 `go_on` 决定（= 全局 max
-           队列数）；本地已无队列的 rank 以**空队列**参与（`_sample_queue([])` 只走那次轮次
-           判定，不发门）。
+        队列数）；本地已无队列的 rank 以**空队列**参与（`_sample_queue([])` 只走那次轮次
+        判定，不发门）。
         ② **每轮门数补齐到 `queue_size`**：`_sample_queue` 本轮实际发 `len(queue)` 次**真门**
-           （= 本轮终结 prompt 数，见 `_sample_queue` 收尾的 fail-closed 校验），此处再补
-           `queue_size - len(queue)` 次**空门**（`_maybe_optimize`：本地缓冲不达阈值时只是
-           参与那次 MAX 归约，不训练）。
-
+        （= 本轮终结 prompt 数，见 `_sample_queue` 收尾的 fail-closed 校验），此处再补
+        `queue_size - len(queue)` 次**空门**（`_maybe_optimize`：本地缓冲不达阈值时只是
+        参与那次 MAX 归约，不训练）。
         ⇒ 每个 rank 每轮恰好 `queue_size` 次门、每 epoch 恰好 `轮数 × queue_size` 次门
         ⇒ **逐 rank 次数相等**；且每次门的布尔由**同一次** WORLD MAX 归约产生
-        ⇒ `global_step` / `optimized_steps` **逐 rank 一致**（`optimize.py:134-135`）。
-
+        ⇒ `global_step` / `optimized_steps` **逐 rank 一致**。
         **空门为什么安全**：空门就是同一个门，语义零变化；它与真门的差别只是"发它时本 rank
         缓冲有多少条"，而这正是**既有**语义（任一 rank 达阈值 ⇒ 所有 rank 一起进 `train_batch`，
-        含本地缓冲为空的 rank，见 `optimize.py:60-92`）。等分片时（既有一切能跑通的 dp≥2 档）
+        含本地缓冲为空的 rank）。等分片时（既有一切能跑通的 dp≥2 档）
         各 rank 每轮终结数相同 ⇒ 空门只与空门配对、之间不新增样本 ⇒ 布尔与最后一次真门相同
         ⇒ **空门恒为 no-op**；满轮（`len(queue)==queue_size`）时补 0 次 ⇒ 逐位不变。
-
         ⛔ **禁止**改成"按本 rank 应欠的步数发门"：那会让 `global_step`/`optimized_steps`
-           逐 rank 分叉，污染 time-based checkpoint 门（`optimize.py:148-155`）、周期保存与
-           smoke 边界。本方法发的是**同一个固定次数**，不是"各 rank 各自的欠数"。
+        逐 rank 分叉，污染 time-based checkpoint 门、周期保存与
+        smoke 边界。本方法发的是**同一个固定次数**，不是"各 rank 各自的欠数"。
         ⛔ **不改算法**：advantage / loss / clip / 决策 / 采样 / 阈值 / epoch / lr 全不动；
-           本方法只决定**门发几次**。
-
+        本方法只决定**门发几次**。
         :returns: 是否触发 smoke 提前终止（与 `_sample_queue` 的返回值同义）。
         """
         rounds = 0
@@ -644,7 +627,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         #   ⛔ 不改 `should_retry` 语义、不改 `max_attempts`、不改采样域与阈值。
         #   ⚠ 已知残余：`retry_count` 仍在本 rank 累加 ⇒ 若某 rank 先撞 `max_attempts`，
         #     它在 `:381-382` 抛 RuntimeError 时其它 rank 正阻塞在轮次集合上 ⇒ **首错仍以
-        #     "集合超时"形态出现，直到 `_abort_distributed` 的 `destroy_process_group()` 生效**
+        #     "集合超时"形态出现，直到 `_abort_distributed` 的 destroy_process_group 生效**
         #     （既有路径未变，非新增失败面；须在回执中登记，防被误读成"C 没生效"）。
         go_on = True
         _round = 0
@@ -666,7 +649,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
             go_on = self._collective_any_pending(len(next_active))
             # ★ 只读探针（诊断跑，与生成器版本的 round-collective 探针同风格 ⇒ 可对账）。
             #   取 rank 用**模块级** `dist`（= `torch.distributed`，本文件 `:15` 已导入）的
-            #   `dist.get_rank()`（硬规矩 15：⛔ 不得用分维度 rank 字段冒充全局 rank）。
+            #   dist.get_rank（硬规矩 15：⛔ 不得用分维度 rank 字段冒充全局 rank）。
             if dist.is_available() and dist.is_initialized():
                 print(
                     f"[DPSYNC] site=retry_round rank={dist.get_rank()} "
@@ -724,7 +707,7 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
                 "visual-link preflight before training starts",
                 image_token_id,
             )
-        # 配置期防线（§2.3）：视觉模型 + 语言-only 的 LoRA 目标 = 视觉塔永远冻结，
+        # 配置期防线：视觉模型 + 语言-only 的 LoRA 目标 = 视觉塔永远冻结，
         # 运行期预检也会拦，但那时模型已加载完。这里提前到不触 GPU 的判定。
         # ★ 判据按 ``tuner_type`` 分派（全参下不存在 LoRA 矩阵 ⇒ 该判据不适用，
         #   同一风险点由下方 run_multimodal_preflight 的可训视觉参数/梯度判据覆盖）。
@@ -744,9 +727,9 @@ class GraspoFlowTrainer(RolloutMixin, OptimizeMixin, CheckpointMixin):
         )
 
     def _print_json(self, payload: dict[str, Any]) -> None:
-        """主 rank 输出结构化 JSON 事件（§13.3 易读/原始分离）。
-
-        落盘到 ``logs/events.jsonl``（机器分析通道），同时打印到 stdout
+        """
+        主 rank 输出结构化 JSON 事件（易读/原始分离）。
+        落盘到（机器分析通道），同时打印到 stdout
         （部署端 nohup.out 兼容）；training.log 只保留人类可读文本。
         """
         if self._is_primary():

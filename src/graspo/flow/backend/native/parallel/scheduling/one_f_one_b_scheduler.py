@@ -1,20 +1,4 @@
-"""OneFOneBScheduler — 标准 1F1B 调度（fill → steady → drain）。
-
-调度时序（与当前 ``training.py`` / ``training_sft.py`` 手写 1F1B 一致，但
-抽为可插拔策略）：
-
-- **fill**：前向 ``warmup`` 个 microbatch（尚未开始反向）
-- **steady**：交错前向/反向
-- **drain**：反向收尾
-
-其中：:
-
-    warmup = min(pp_size - pp_rank - 1, num_chunks)
-
-**死锁提醒**：本调度要求调用方提供**异步 P2P 通信**（``AsyncPipe``）。若用
-阻塞式 ``dist.send``/``dist.recv``，fill 阶段上游 stage 的发送会阻塞等待下游
-stage 尚未到达的 receive，导致时序死锁（详见 ``docs/flow.md`` 设计决策记录）。
-"""
+"""OneFOneBScheduler — 标准 1F1B 调度（fill → steady → drain）。"""
 
 import time
 from typing import Any

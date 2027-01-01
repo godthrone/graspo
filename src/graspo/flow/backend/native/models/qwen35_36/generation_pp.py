@@ -264,7 +264,7 @@ class _Qwen35GenerationPPMethods:
         top_p: float,
         chat_template_kwargs: dict[str, Any] | None = None,
     ) -> list[NativeGeneration]:
-        """Pipeline-parallel generate for multimodal :class:`Sample` batches (PP decode)."""
+        """Pipeline-parallel generate for multimodal batches (PP decode)."""
         assert self.model is not None
         assert self.tokenizer is not None
         self.model.eval()

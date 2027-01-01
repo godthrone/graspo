@@ -1,10 +1,4 @@
-"""Qwen3.5/3.6 adapter — hybrid attention + visual tower + multimodal.
-
-Class-directory pattern: model loading/construction lives in this file;
-generation/training/logprobs methods live in generation.py / training.py /
-logprobs.py. External users import only the class name and never see the
-internal split.
-"""
+"""Qwen3.5/3.6 adapter — hybrid attention + visual tower + multimodal."""
 
 from pathlib import Path
 from typing import Any
@@ -62,7 +56,7 @@ class Qwen35ModelAdapter(  # type: ignore[misc]  # mixin 组合点的多基类�
         full_param = self.config.effective_tuner_type == "full"
         # ★ 全参档**不解析** LoRA 正则（缺陷 N1）：``lora.target_modules`` 是 LoRA 专用键，
         #   全参档既不需要也不得要求它。旧实现在 tuner 模式分支之外无条件解析 ⇒ 全参档报
-        #   ``ValueError: lora.target_modules is required``（``core/lora.py:170``；远端机实测
+        #   ``ValueError: lora.target_modules is required``；远端机实测
         #   M011：9B/SFT/全参/native/1 卡，334 s 崩溃）。LoRA 档逐字不变：同一正则、
         #   同一可用域、同一 ``resolved`` 集合。
         lora_targets = (
@@ -158,7 +152,7 @@ class Qwen35ModelAdapter(  # type: ignore[misc]  # mixin 组合点的多基类�
             )
         self.model.train(False)
         # 全参模式下 ``lora.adapter_path`` 已被配置层拒绝（``GraspoConfig`` 校验），
-        # 因此这里不需要第二道判断——单一真相源（宪法 §1.4）。
+        # 因此这里不需要第二道判断——单一真相源。
         if self.config.lora.adapter_path:
             load_peft_adapter_into_native_model(
                 self.model,

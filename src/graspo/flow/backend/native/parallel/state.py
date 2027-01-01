@@ -1,21 +1,4 @@
-"""TP/DP/PP 分布式状态容器：GraspoFlowState 数据类及进程组管理（设施层）。
-
-rank 拓扑（3D: dp × tp × pp）::
-
-    rank = dp_rank × (tp_size × pp_size) + pp_rank × tp_size + tp_rank
-    dp_rank  = rank // (tp_size × pp_size)
-    tp_rank  = (rank // pp_size) % tp_size
-    pp_rank  = (rank % (tp_size × pp_size)) // tp_size
-    world_size = dp_size × tp_size × pp_size
-
-进程组:
-    - tp_group: 同 dp、同 pp 的所有 rank → all_reduce(SUM)
-    - dp_group: 同 tp、同 pp 的所有 rank → all_reduce(AVG)
-    - pp_group: 同 dp、同 tp 的所有 rank → send/recv
-    - pp_group_fwd / pp_group_bwd: 与 pp_group 同 rank 序列的两个独立进程组，
-      分别承担 forward-hidden 与 backward-grad 的 P2P，隔离 1F1B 交错下的
-      peer-pair 单 FIFO 错配。
-"""
+"""TP/DP/PP 分布式状态容器：GraspoFlowState 数据类及进程组管理（设施层）。"""
 
 from __future__ import annotations
 
@@ -65,12 +48,11 @@ class GraspoFlowState:
             torch.cuda.set_device(device)
         if world_size > 1 and not dist.is_initialized():
             backend = "nccl" if torch.cuda.is_available() else "gloo"
-            # 防呆（§2.1 契约即防呆 / §2.3 边界校验即防呆）：PCIe 拓扑下强制
-            # NCCL_P2P_DISABLE=1，防止 NCCL 子通信组 hang（参照 run.sh 的
-            # _p2p_disable_required() 逻辑）。
+            # 防呆（契约即防呆 /边界校验即防呆）：PCIe 拓扑下强制
+            # NCCL_P2P_DISABLE=1，防止 NCCL 子通信组 hang。
             if backend == "nccl" and os.environ.get("NCCL_P2P_DISABLE") != "1":
                 _ensure_nccl_p2p_disabled()
-            # 防呆（§2.3 边界校验即防呆）：init_process_group 不传 device_id 时，
+            # 防呆（边界校验即防呆）：init_process_group 不传 device_id 时，
             # NCCL 世界通信组不会按 rank 绑定到各自卡；容器暴露全部 GPU 时会在每个
             # 可见设备上建 CUDA/NCCL context，默认组缓冲集中到 cuda:0，造成卡间显存
             # 不均衡（GP0 多扛 ~2.7GB×N）。传 device_id=local_rank 让每个 rank 的
@@ -82,7 +64,7 @@ class GraspoFlowState:
                         backend=backend, device_id=torch.device(f"cuda:{local_rank}")
                     )
                 else:
-                    # 防呆（§2.3 边界校验 / §3.4 不做静默坏退路）：请求的 rank 数超过
+                    # 防呆（边界校验 /不做静默坏退路）：请求的 rank 数超过
                     # 可见 GPU 数时，绝不静默回退到不带 device_id 的初始化——那会让
                     # NCCL 默认组缓冲集中到 cuda:0（显存不均）并让多个 rank 挤同一卡
                     # （每 GPU 多进程）。这是配置/资源边界错误，应在边界拒绝而非带病运行。
@@ -134,7 +116,7 @@ class GraspoFlowState:
                     # 每个 PP group 另建 fwd/bwd 两个独立进程组（同 rank 序列）：
                     # 1F1B 的 forward-hidden 与 backward-grad 在交错时序下共享同一
                     # peer-pair 的单 FIFO 会错配死锁；拆成独立 group 各得一条独立
-                    # NCCL P2P channel，从机制上隔离（§2.1 契约即防呆）。
+                    # NCCL P2P channel，从机制上隔离（契约即防呆）。
                     # 仅在 pp_size>1 时创建（pp=1 走非 PP 路径，无需双通道）。
                     if pp_size > 1:
                         fwd_group = dist.new_group(ranks=ranks)
@@ -200,8 +182,8 @@ def _parse_gpu_topo(topo: str) -> dict[int, dict[int, str]]:
 
 
 def _p2p_disable_required() -> bool:
-    """返回当前可见 GPU 拓扑是否必须禁用 NCCL P2P（对齐 ``run.sh`` 判定语义）。
-
+    """
+    返回当前可见 GPU 拓扑是否必须禁用 NCCL P2P（对齐判定语义）。
     - 任意两 GPU 路径含 ``PXB`` / ``PHB`` / ``SYS``（跨 PCIe bridge / 跨 NUMA）→ True；
     - 全 NVLink（``NV#``）→ False；
     - ``nvidia-smi`` 不可用、拓扑解析失败或无 GPU 行 → True（安全优先，避免 hang）。
@@ -245,18 +227,16 @@ def _p2p_disable_required() -> bool:
 
 
 def _ensure_nccl_p2p_disabled() -> None:
-    """PCIe 拓扑下强制 ``NCCL_P2P_DISABLE=1``，防止 NCCL 子通信组 hang（防呆 §2.1）。
-
-    必须在 ``dist.init_process_group`` 之前调用：NCCL 在初始化时读取该环境变量，
-    因此需在此之前设好。逻辑对齐 ``run.sh::_p2p_disable_required()``：
-
+    """
+    PCIe 拓扑下强制 ``NCCL_P2P_DISABLE=1``，防止 NCCL 子通信组 hang（防呆）。
+    必须在之前调用：NCCL 在初始化时读取该环境变量，
+    因此需在此之前设好。逻辑对齐：
     - 以 ``nvidia-smi topo -m`` 检测可见 GPU 拓扑，任意两 GPU 路径含
-      ``PXB`` / ``PHB`` / ``SYS``（跨 PCIe bridge / 跨 NUMA）→ 强制 ``=1``；
+    ``PXB`` / ``PHB`` / ``SYS``（跨 PCIe bridge / 跨 NUMA）→ 强制 ``=1``；
     - ``nvidia-smi`` 不可用或拓扑解析失败 → 安全回退为禁用（避免 hang）；
     - 全 NVLink（``NV#``）→ 不干预（保留 P2P，避免非对称显存 / 效率损耗）。
-
-    透明退路说明（§3.2）：禁用 P2P 不改变训练结果，仅引入 <0.1% 的效率损耗，
-    并以 WARNING 告知用户；它不是 §2.3 中"静默降级为更差结果"的坏退路。
+    透明退路说明：禁用 P2P 不改变训练结果，仅引入 <0.1% 的效率损耗，
+    并以 WARNING 告知用户；它不是中"静默降级为更差结果"的坏退路。
     """
     if _p2p_disable_required():
         os.environ["NCCL_P2P_DISABLE"] = "1"

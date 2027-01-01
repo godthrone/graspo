@@ -1,9 +1,4 @@
-"""Layer 2 — GraspoFlowRuntime: tensor-parallel runtime boundary.
-
-Delegates all work to a model-specific adapter.  The adapter class path is
-configured via ``native.adapter`` in the YAML config (default:
-``graspo.flow.backend.native.models.qwen35_36.model_adapter:Qwen35ModelAdapter``).
-"""
+"""Layer 2 — GraspoFlowRuntime: tensor-parallel runtime boundary."""
 
 from __future__ import annotations
 
@@ -28,13 +23,12 @@ from graspo.ripple.parsing.completion import ParsedCompletion
 
 
 class TrainBatchMetrics(TypedDict, total=False):
-    """train_batch / train_batch_sft 返回的指标载荷（RL 与 SFT 共有的核心键）。
-
-    权重范数与梯度计数是**模式感知**的（``flow/progress_metrics.py``）：
-
+    """
+    train_batch / train_batch_sft 返回的指标载荷（RL 与 SFT 共有的核心键）。
+    权重范数与梯度计数是**模式感知**的：
     - ``tuner_type == "lora"``：``lora_norm_*`` 有值、``trainable_norm_*`` 缺省/None；
     - ``tuner_type == "full"``：``lora_norm_*`` 为 ``None``（该指标**不适用**——全参下
-      不存在 lora 参数，恒 0 会被误读成"权重没变"），改用等价的 ``trainable_norm_*``。
+    不存在 lora 参数，恒 0 会被误读成"权重没变"），改用等价的 ``trainable_norm_*``。
     """
 
     optimized: bool
@@ -93,9 +87,9 @@ class NativeGeneration(BaseModel):
 
 
 class GraspoFlowRuntimeBase(ABC):
-    """GraspoFlow 运行时抽象基类——所有 runtime 实现的契约。
-
-    Trainer 混合类通过此 ABC 调用 runtime，无需任何 ``getattr``/``callable()``
+    """
+    GraspoFlow 运行时抽象基类——所有 runtime 实现的契约。
+    Trainer 混合类通过此 ABC 调用 runtime，无需任何 ``getattr``/callable
     探测（防呆）。子类必须实现所有抽象方法。
     """
 
@@ -205,9 +199,9 @@ class GraspoFlowRuntimeBase(ABC):
 
     @property
     def parallel_degree(self) -> Any | None:
-        """本进程的并行度（dp/tp/pp 的规模与秩）；未 setup 时为 ``None``。
-
-        ★ 并行度的**单一真相源**在 ``flow/backend/parallel_degree.py::ParallelDegree``。
+        """
+        本进程的并行度（dp/tp/pp 的规模与秩）；未 setup 时为 ``None``。
+        ★ 并行度的**单一真相源**在。
         这里是**后端对外**的读取口：训练循环据此分片，不再直接读模型适配器上的
         ``dp_size`` / ``dp_rank``（那是"adapter 一名三义"的第 2 义，已消歧）。
         """
@@ -441,26 +435,23 @@ def validate_native_runtime_config(config: GraspoConfig, native_config: Any | No
 
 
 def validate_rollout_sharding_config(config: GraspoConfig, native: Any | None = None) -> None:
-    """★ rollout 分卡（U-C）的**启动期 fail-closed 清单**（§11.2 / A-8）。
-
-    每条失败都**点名该改哪个键**（宪法 §2.3 边界校验即防呆）；⛔ 绝不静默启动一个
+    """
+    ★ rollout 分卡（U-C）的**启动期 fail-closed 清单**/ A-8）。
+    每条失败都**点名该改哪个键**（边界校验即防呆）；⛔ 绝不静默启动一个
     "切片拼不齐 / 有卡恒空 / 步边界不整除 / 本地 drop"的组合。
-
     | # | 条件 | 违反时 |
     |:--:|---|---|
     | 1 | ``G % m == 0`` | 各卡切片并集 ≠ 整组 G 条 ⇒ 决策输入不再是整组 |
     | 2 | ``G // m >= 1`` | 有 dp rank 一条 rollout 都不生成 ⇒ 日程必然不等 |
-    | 3 | ``(Q · (G // m)) % micro_batch_size == 0`` | ``training.py`` 的 micro-batch 循环会**静默丢尾**（X-08） |
-
+    | 3 | ``(Q · (G // m)) % micro_batch_size == 0`` | 该条件下的 micro-batch 循环会**静默丢尾** |
     ★ ``ReplayBuffer.limit``（本地 drop 会破坏"逐卡等长"）**不在此处校验**：它不是配置键
-    —— ``trainer.py`` 硬编码 ``ReplayBuffer()``（``limit=0``）。该前提由 **trainer 侧**
-    的运行期守卫机核（见 ``trainer.py::train`` 的 ``replay_buffer.limit`` 断言），
+    ——硬编码 ``limit=0``）。该前提由 **trainer 侧**
+    的运行期守卫机核（见 ``replay_buffer.limit`` 断言），
     本函数只负责**配置面**的 fail-closed。
     ★ 第 5 条（``m == dp_size``）在本函数里**天然恒真**（``native.dp_size`` 就是 ``m``）
     ⇒ 不另设校验（写了也只是同义反复）。★ ``G % m != 0`` 与 ``G // m < 1`` 由
-    :func:`~graspo.flow.backend.native.assignment.rollouts_per_rank` 统一抛出
-    （单一真相源，§1.4 —— ⛔ 配置层不再复制这条算式）。
-
+    统一抛出
+    （单一真相源，—— ⛔ 配置层不再复制这条算式）。
     ★ **dp_size <= 1 ⇒ 全部短路**（单卡与 ``dp==1`` 的 PP 档行为逐位不变）。
     """
     native = native or config.native
@@ -474,7 +465,7 @@ def validate_rollout_sharding_config(config: GraspoConfig, native: Any | None = 
     # ① + ②：量子合法性 —— 由配置层的**单一真相源**抛出（消息已点名两个键）。
     quantum = int(rollouts_per_rank(group_size, dp_size))
 
-    # ③ 步边界整批量：`training.py` 的循环 `range(0, len(indices)-batch_size+1, batch_size)`
+    # ③ 步边界整批量：循环 `range(0, len(indices)-batch_size+1, batch_size)`
     #    会**丢尾**；`micro_batch_size == 1`（当前全部 RL 配方）时无影响，>1 时丢尾比例
     #    随 m 放大 ⇒ 显式失败。
     lane = queue_size * quantum
@@ -489,18 +480,16 @@ def validate_rollout_sharding_config(config: GraspoConfig, native: Any | None = 
 
 
 def _validate_native_pp_rollout_gate(config: GraspoConfig, native: Any) -> None:
-    """未验证组合 ``native + pp_size>1 + rollout`` 的**启动期**显式闸门（P6 c1）。
-
+    """
+    未验证组合 ``native + pp_size>1 + rollout`` 的**启动期**显式闸门（P6 c1）。
     为什么放在这里而不是配置加载（pydantic）：闸门要求的是"**启动期**拒绝"，
     且它只在 native 运行链路上有意义（``GraspoConfig`` 的加载期契约被既有 46 档
-    与多个测试依赖，不动它 = 不改既有契约面，§2.3 收紧而非放宽）。
-
+    与多个测试依赖，不动它 = 不改既有契约面，收紧而非放宽）。
     为什么默认拒绝而不是"先跑着看"：该组合**从未有一档端到端通过**
     （矩阵 54 档里只有 T035/T036 命中，T036 从未跑、T035 两次实测分别被
     600s 超时掩盖与无界挂死）；默认放行等于把"能力缺口"伪装成"偶发 bug"。
-
-    为什么不用环境变量/SKIP：那正是 §3.4 说的坏退路（让档位看起来通过）。
-    这里是**显式配置预授权**：开关名、默认值、消费点各只有一处（§1.4）。
+    为什么不用环境变量/SKIP：那正是说的坏退路（让档位看起来通过）。
+    这里是**显式配置预授权**：开关名、默认值、消费点各只有一处。
     """
     if not (native_pp_size := int(native.pp_size)) > 1:
         return
@@ -545,9 +534,9 @@ _logger = logging.getLogger(__name__)
 def estimate_pp_rollout_logits_bytes(
     *, batch: int, positions: int, vocab_size: int, dtype_bytes: int
 ) -> int:
-    """末 stage 在 rollout prefill 要物化的 logits 字节数（b3，**纯计算**、可单测）。
-
-    ``positions`` 由 ``core.schema.PP_ROLLOUT_PREFILL_LAST_ONLY`` 决定：
+    """
+    末 stage 在 rollout prefill 要物化的 logits 字节数（b3，**纯计算**、可单测）。
+    ``positions``决定：
     ``True`` ⇒ 1（b1 之后的实际行为），``False`` ⇒ ``data.max_prompt_length``
     （整条序列）。**同一个常量同时驱动行为与估算** ⇒ 不可能漂移。
     """
@@ -565,7 +554,7 @@ def estimate_pp_rollout_logits_bytes(
 
 
 def read_model_vocab_size(model_path: str | Path) -> int | None:
-    """从模型目录的 ``config.json`` 读词表大小；读不到返回 ``None``（不猜）。"""
+    """从模型目录的读词表大小；读不到返回 ``None``（不猜）。"""
     path = Path(model_path) / "config.json"
     try:
         import json
@@ -620,15 +609,13 @@ def resolve_pp_rollout_logits_budget_bytes(native: Any) -> int | None:
 
 
 def _validate_pp_rollout_logits_budget(config: GraspoConfig, native: Any) -> None:
-    """PP rollout prefill 的末 stage logits 显存预算闸门（b3，§2.3 启动期 fail-closed）。
-
-    形状口径（与代码行为共用常量，§1.4）：
-
+    """
+    PP rollout prefill 的末 stage logits 显存预算闸门（b3，启动期 fail-closed）。
+    形状口径（与代码行为共用常量）：
     * ``batch = training.rollout_queue_batch_size × training.rollout_group_size``
-      —— 与 ``ReplayBuffer`` 口径同一个乘积（trainer 每批 rollout 的样本数 × G）；
+    —— 与 ``ReplayBuffer`` 口径同一个乘积（trainer 每批 rollout 的样本数 × G）；
     * ``positions = 1``（``PP_ROLLOUT_PREFILL_LAST_ONLY``）否则 ``data.max_prompt_length``；
-    * ``vocab`` 取自 ``{model.model_path}/config.json``（Qwen3.5-VL 嵌在 ``text_config`` 下）。
-
+    * ``vocab``（Qwen3.5-VL 嵌在 ``text_config`` 下）。
     **为什么要有它**（实测事故）：末 stage 曾对整条序列做 ``norm+lm_head`` ⇒
     T035 形状 `(64, 8192) × 248320 × 2B ≈ 232 GiB`（即便按实测 prompt 2382 也有 ~75 GiB），
     80GB 卡物理不可能 ⇒ OOM 死（被 WORLD barrier 掩盖成 600s）或卡在分配器路径

@@ -1,41 +1,4 @@
-"""PP 会合点看门狗 — 把"无界挂死"变成"有界失败 + 线程栈取证"（设施层）。
-
-**为什么需要它（缺陷 P6，2026-09-22 在远端机实测）**
-
-native + PP 的 rollout 在**首个 prefill 之后**无界挂死：两端 rank 都停在会合点上，
-两卡 GPU util 恒 0%，而**>18 min 没有任何 NCCL watchdog 超时**。原因是卡点落在
-NCCL watchdog 的**结构性盲区**里：
-
-* NCCL watchdog 只对"**已入队、未完成**"的 work 计时；
-* 当阻塞发生在 ``cudaStreamWaitEvent``（CUDA 流/事件依赖）或"下一次会合尚未入队"
-  的 host 侧等待上时，**队列里根本没有可计时的 work** ⇒ 永不超时。
-
-所以"有界失败"必须由**通信层之外的第三只眼**提供。本模块是那一只眼，只做两件事：
-
-1. **心跳**（:func:`beat`）：主流程每跨过一个会合点就 beat 一次（由
-   ``pipeline_forward`` / ``generation`` 的会合点探针调用，探针本身零行为改动）；
-2. **看门狗线程**：armed 期间若连续 ``no_progress_sec`` 秒无 beat ⇒ 判定停滞，
-   触发 :meth:`RendezvousWatchdog._default_on_stall`：
-   ``faulthandler`` 全线程栈落盘 → ``threading.interrupt_main()``（让 Python 侧
-   阻塞有机会走既有的 ``except BaseException`` 收尾路径）→ 宽限期后
-   ``os._exit(EXIT_CODE_NO_PROGRESS)``（**保证有界、fail-closed**）。
-
-另提供 :func:`install_sigusr1_handler`：人工现场取证（容器内
-``kill -USR1 <pid>`` 即落一份全线程栈，含 C 栈）。
-
-**边界（§1.1 设施层 / §1.3 计算与设施分离）**
-
-* 本模块**不 import torch**，纯 stdlib ⇒ 可在无 GPU、无 torch 的机器上单测；
-* 本模块**不改变任何控制流**：只有 heartbeat 记录、日志落盘与"停滞时才介入"的动作；
-* 数值/训练语义零影响（不碰张量、不碰进程组）。
-
-**单一真相源（§1.4）**
-
-* 触发阈值来自配置 ``native.pp_rollout_no_progress_sec``（唯一的取值来源，见
-  :func:`configure`）；本模块内**不出现**第二个默认阈值字面量；
-* 退出码只有 :data:`EXIT_CODE_NO_PROGRESS` 一个定义点；
-* 进程内只有一个心跳实例（:data:`PP_RENDEZVOUS`），不在别处复制。
-"""
+"""PP 会合点看门狗 — 把"无界挂死"变成"有界失败 + 线程栈取证"（设施层）。"""
 
 from __future__ import annotations
 
@@ -52,10 +15,10 @@ from typing import Any
 
 #: 停滞看门狗触发后的进程退出码（**唯一真相源**）。
 #: 取值远离 0/1/2/126/127/128+n（shell 语义）与 137（SIGKILL/`docker stop`），
-#: 便于 runner、`collect_results.py` 与人工判读一眼区分"看门狗判定停滞"与其它失败。
+#: 便于 runner、与人工判读一眼区分"看门狗判定停滞"与其它失败。
 EXIT_CODE_NO_PROGRESS = 86
 
-#: 判定停滞后的宽限期（秒）：先 ``interrupt_main()``，给 Python 侧异常收尾留时间；
+#: 判定停滞后的宽限期（秒）：先 interrupt_main，给 Python 侧异常收尾留时间；
 #: 宽限期内进程自行退出就不走 ``os._exit``。
 STALL_GRACE_SEC = 10.0
 
@@ -67,10 +30,10 @@ DUMP_FILENAME = "pp_rendezvous_watchdog.txt"
 
 
 def _dump_all_threads(path: Path | None, banner: str) -> None:
-    """把 banner + 全线程栈（含 C 栈）同时写到 stderr 与 ``path``。
-
+    """
+    把 banner + 全线程栈（含 C 栈）同时写到 stderr 与 ``path``。
     任一路径失败都**不得**吞掉/替换调用方正在处理的首错——与
-    ``flow/backend/native/trainer/trainer.py:_abort_distributed`` 同一口径（§3.4）。
+    同一口径。
     """
     handle = None
     if path is not None:
@@ -98,12 +61,12 @@ def _dump_all_threads(path: Path | None, banner: str) -> None:
 
 
 class RendezvousWatchdog:
-    """PP 会合点心跳 + 停滞看门狗。
-
+    """
+    PP 会合点心跳 + 停滞看门狗。
     :param no_progress_sec: 连续多少秒无 beat 判为停滞（必须 > 0）。
     :param dump_path: 全线程栈落盘路径；``None`` 表示只写 stderr。
     :param on_stall: 停滞回调（收到人类可读的 reason）；**测试用注入点**，
-        默认实现为 :meth:`_default_on_stall`（转储 + interrupt + 有界退出）。
+    默认实现为（转储 + interrupt + 有界退出）。
     :param clock: 单调时钟注入点（测试用）。
     :param sleeper: 休眠注入点（测试用）。
     """
@@ -234,7 +197,7 @@ class RendezvousWatchdog:
         os._exit(EXIT_CODE_NO_PROGRESS)
 
 
-# ── 进程内唯一入口（§1.4）───────────────────────────────────────────────────
+# ── 进程内唯一入口───────────────────────────────────────────────────
 _WATCHDOG: RendezvousWatchdog | None = None
 _CONFIGURED_SEC: float | None = None
 _HANDLERS_INSTALLED = False
@@ -247,9 +210,9 @@ def configure(
     dump_path: Path | None = None,
     on_stall: Callable[[str], None] | None = None,
 ) -> RendezvousWatchdog:
-    """进程内唯一配置点（幂等）。
-
-    值来自 ``native.pp_rollout_no_progress_sec``（§1.4：阈值只有这一个来源）。
+    """
+    进程内唯一配置点（幂等）。
+    值来自 ``native.pp_rollout_no_progress_sec``：阈值只有这一个来源）。
     重复调用必须给同一个阈值；不一致直接报错，避免"两处阈值"的静默分叉。
     """
     global _WATCHDOG, _CONFIGURED_SEC  # noqa: PLW0603 — 进程级单例
@@ -317,7 +280,7 @@ def install_sigusr1_handler(dump_path: Path | None = None) -> None:
         try:
             previous = signal.signal(signal.SIGUSR1, _handler)
         except (ValueError, OSError, AttributeError) as exc:
-            # 非主线程 / 平台不支持：如实告警，不静默（§2.2）
+            # 非主线程 / 平台不支持：如实告警，不静默
             print(
                 f"[pp-watchdog] SIGUSR1 handler not installed ({exc}); "
                 "on-demand thread-stack forensics unavailable",
@@ -334,13 +297,13 @@ def install_sigusr1_handler(dump_path: Path | None = None) -> None:
         _HANDLERS_INSTALLED = True
 
 
-#: 进程内唯一的会合点心跳实例即模块级 ``_WATCHDOG``：探针只经 :func:`beat` 上报，
-#: 不各自记时间戳（§1.4：会合点进展只有一个真相源）。
+#: 进程内唯一的会合点心跳实例即模块级 ``_WATCHDOG``：探针只经上报，
+#: 不各自记时间戳：会合点进展只有一个真相源）。
 def configure_for_run(*, output_dir: str | Path, no_progress_sec: float) -> RendezvousWatchdog:
-    """按 run 的输出目录配置看门狗并装好 SIGUSR1（PP rollout 入口唯一调用点）。
-
-    落盘路径 = ``{output_dir}/logs/<run_id>/pp_rendezvous_watchdog.txt``。
-    与 ``pipeline_forward._pp_debug_log`` 用同一个 ``run_log_dir``（§1.4），
+    """
+    按 run 的输出目录配置看门狗并装好 SIGUSR1（PP rollout 入口唯一调用点）。
+    落盘路径 。
+    与 ``pipeline_forward._pp_debug_log`` 用同一个 ``run_log_dir``，
     因此取证文件与 ``pp_debug.log`` 永远在同一个目录里。
     """
     from graspo.flow.logging import run_log_dir

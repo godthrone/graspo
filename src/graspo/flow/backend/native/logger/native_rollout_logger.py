@@ -23,7 +23,7 @@ class NativeRolloutLogger:
         self.logs_dir = run_log_dir(self.output_dir)
         self.readable_enabled = readable_enabled
         self.raw_enabled = raw_enabled
-        # run_id 统一来源：logging.get_run_id()（§1.4 单一真相源）
+        # run_id 统一来源：logging.get_run_id（单一真相源）
         self.run_id = get_run_id()
         self.readable_path = self.logs_dir / "rollouts.readable.jsonl"
         self.raw_path = self.logs_dir / "rollouts.raw.jsonl"

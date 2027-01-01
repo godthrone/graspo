@@ -64,14 +64,13 @@ class RolloutMixin:
     # ── 生成 ──────────────────────────────────────────────────────────────────
 
     def _rollouts_per_rank(self, prompt_count: int) -> int:
-        """本 step 每卡对**每条 prompt**生成/训练的 rollout 数（★ 切片量子 ``G//m``）。
-
-        ⛔ **不复用** ``config.training.rollout_group_size`` 作为生成入参（W-1「一名两义」）：
+        """
+        本 step 每卡对**每条 prompt**生成/训练的 rollout 数（★ 切片量子 ``G//m``）。
+        ⛔ **不复用**作为生成入参（W-1「一名两义」）：
         `rollout_group_size` 是**算法组大小 G**（决策 / ``μ_f`` 的定义域），切片后
         **生成入参**变成 ``G//m``。两者由本方法显式分开。
-
-        ★ 取值优先用 ``train()`` 的 epoch 循环落下的 ``_ucd_rollouts_per_rank``
-        （与**步边界量子 / 读数除数 / 配置阈值**同源）；未进 ``train()`` 的调用点
+        ★ 取值优先用 train 的 epoch 循环落下的 ``_ucd_rollouts_per_rank``
+        （与**步边界量子 / 读数除数 / 配置阈值**同源）；未进 train 的调用点
         （单测 / 诊断）⇒ 现算一次。``dp_size <= 1`` ⇒ 返回 ``G``（**恒等**）
         ⇒ dp=1 路径逐位不变（A-1 回归锚）。
         """
@@ -96,13 +95,13 @@ class RolloutMixin:
     def _generate_groups(
         self, samples: list[Any], *, rollouts_per_rank: int | None = None
     ) -> list[Any]:
-        """为 samples 生成 rollout groups。
-
+        """
+        为 samples 生成 rollout groups。
         :param rollouts_per_rank: ★ rollout 分卡下每卡对**每条** prompt 的 rollout 数
-            （``G//m``）。``None`` ⇒ 用 ``training.rollout_group_size``（= 未切片口径）。
-            ⚠ **这是行为变更**：生成微批形状 ``min(micro_batch_size, 该值)`` 与
-            ``torch.multinomial`` 的 philox 消费序列随之变 ⇒ dp≥2 的产出是**新的
-            realization**（统计等价、逐位不等价，见 `report.md` §7.7 / X-10）。
+        （``G//m``）。``None`` ⇒ 用 ``training.rollout_group_size``（= 未切片口径）。
+        ⚠ **这是行为变更**：生成微批形状 ``min(micro_batch_size, 该值)`` 与
+        ``torch.multinomial`` 的 philox 消费序列随之变 ⇒ dp≥2 的产出是**新的
+        realization**（统计等价、逐位不等价）。
         """
         message_batches = [sample.messages for sample in samples]
         tool_batches = [sample.tools for sample in samples]
@@ -131,10 +130,10 @@ class RolloutMixin:
     def _generate_sample_groups(
         self, samples: list[Any], *, rollouts_per_rank: int | None = None
     ) -> list[Any]:
-        """为 samples 生成 rollout groups（支持多模态）。
-
-        :param rollouts_per_rank: 同 :meth:`_generate_groups`（★ 多模态路径**也必须**切片，
-            否则该路径下分卡不生效、逐卡条数仍会不等 ⇒ 死锁面回归）。
+        """
+        为 samples 生成 rollout groups（支持多模态）。
+        :param rollouts_per_rank:（★ 多模态路径**也必须**切片，
+        否则该路径下分卡不生效、逐卡条数仍会不等 ⇒ 死锁面回归）。
         """
         group_size = (
             int(self.config.training.rollout_group_size)
@@ -174,13 +173,13 @@ class RolloutMixin:
     def _rollout_queue_attempt(
         self, active: list[QueuedSample], *, epoch: int
     ) -> list[AttemptRecord]:
-        """对一组 active samples 执行一次 rollout 尝试。
-
+        """
+        对一组 active samples 执行一次 rollout 尝试。
         ★ **rollout 分卡（U-C）**：本方法在 ``classify_group`` **之前**做一次
         ``dp_group`` 上的 ``all_gather`` 把**整组 G 条**的决策输入凑齐
         （``rewards`` / ``content_scores`` / parse-error 标志；**载荷无文本、无标注**），
         再把整组喂给 ``classify_group`` ⇒ 组决策 / retry / perfect-skip 在 m 张卡上
-        **逐字段同判**（`report.md` §4-②）。``dp_size <= 1`` ⇒ **0 次新增集合**（A-1）。
+        **逐字段同判**（-②）。``dp_size <= 1`` ⇒ **0 次新增集合**（A-1）。
         """
         rollout_started_at = time.monotonic()
         # ★ 会合长度：本卡活跃条目数**可能少于全局**（某 rank 的条目已在本轮终结）
@@ -190,7 +189,7 @@ class RolloutMixin:
         #     ⛔ 不复用"上一轮结束时"的 `_ucd_max_pending` —— 那是**上一轮**的待重试数，
         #     与本轮 `active` 数**语义不同**，一旦不等就会发出不同形状的 `all_gather`
         #     （集合失配 ⇒ 死锁，而不是一条清晰的报错）。多一个标量集合换来形状确定，
-        #     按宪法 §2.3「边界校验即防呆」是划算的。
+        # 「边界校验即防呆」是划算的。
         #   ★ dp≤1 ⇒ `_collective_any_pending` 直接返回 `n_real > 0`、
         #     `_ucd_max_pending = n_real` ⇒ `cutoff == n_real` ⇒ **零新增集合**（A-1）。
         n_real = len(active)
@@ -272,10 +271,10 @@ class RolloutMixin:
         group_structure_slots: list[tuple[frozenset[int], frozenset[int]]] | None = None
         group_value_field_counts: list[dict[str, tuple[int, int]]] | None = None
         if sharded:
-            # ``μ_f`` 是组内**唯一**的跨条耦合量（`report.md` §4-③）⇒ 决策前把各卡切片的
+            # ``μ_f`` 是组内**唯一**的跨条耦合量（-③）⇒ 决策前把各卡切片的
             # `(Σraw, n)` 合并成整组统计，`_finalize_sample` 再把整组 μ 注入
             # `compute_group_advantages`。⛔ 载荷只有标量与其计数（**无文本、无标注**）；
-            # ⛔ 不在本层重写 μ 的算术（走 `ripple` 的 `group_field_stats`，§1.4）。
+            # ⛔ 不在本层重写 μ 的算术（走 `ripple` 的 `group_field_stats`）。
             # ⛔ 非可训路径：`μ_f` 只在可训时用 ⇒ 下面的可训性由**整组** decision 判定，
             #    而 decision 逐卡同判 ⇒ m 张卡在本分支上同进同出（不会集合失配）。
             per_prompt = [
@@ -336,7 +335,7 @@ class RolloutMixin:
             parsed_completions = entry["parsed_completions"]
             attempt_started_at = time.monotonic()
             # ★ 决策输入 = **整组**（会合后）；`decision` 用整组 rewards/content/标志 ⇒
-            #   逐卡同判，retry / perfect-skip 天然同步（`report.md` §4-②）。
+            #   逐卡同判，retry / perfect-skip 天然同步（-②）。
             decision_rewards = [float(v) for v in whole_rewards[index].tolist()]
             decision_content = [float(v) for v in whole_content[index].tolist()]
             decision_flags = [int(v) for v in whole_flags[index].tolist()]
@@ -446,15 +445,13 @@ class RolloutMixin:
     # ── ★ rollout 分卡（U-C）的辅助：切片相关的标量与统计 ─────────────────────
 
     def _ucd_payload_store(self) -> dict[int, dict[str, Any]]:
-        """分卡会合结果的**旁挂表**（按 ``id(QueuedSample)`` 索引；懒初始化）。
-
+        """
+        分卡会合结果的**旁挂表**（按 ``id(QueuedSample)`` 索引；懒初始化）。
         为什么不塞进 ``AttemptRecord``：那是 ``ripple/``（算法层）的数据契约，
-        分卡是**设施层**机制（宪法 §1.1 分层）⇒ ⛔ 不得把设施字段塞进算法层容器。
-
+        分卡是**设施层**机制（分层）⇒ ⛔ 不得把设施字段塞进算法层容器。
         为什么**懒**初始化：U-A 的判别测试用 ``__new__`` 绕过 ``__init__``
-        直接搭 trainer（`tests/flow/backend/native/trainer/test_world_gate_rhythm.py`）
+        直接搭 trainer
         ⇒ 不能假设 ``__init__`` 一定跑过。
-
         ⚠ 有界性：``_finalize_sample`` 每次 ``pop`` 掉自己那条 ⇒ 表长 = 未终结样本数。
         """
         store = getattr(self, "_ucd_shard_payload", None)
@@ -509,11 +506,11 @@ class RolloutMixin:
     def _prompt_structure_gate_payload(
         self, state: QueuedSample, generation: Any, annotations: list[Any]
     ) -> tuple[frozenset[int], frozenset[int]]:
-        """单条 prompt **本卡切片**的 P5 结构门控载荷 ``(读到, 写错)`` 槽位集合。
-
-        走 ``ripple`` 的 :func:`structure_gate_payload` —— ⛔ 本层不自己数「谁读到/谁写错」
+        """
+        单条 prompt **本卡切片**的 P5 结构门控载荷 ``(读到, 写错)`` 槽位集合。
+        走 ``ripple`` 的—— ⛔ 本层不自己数「谁读到/谁写错」
         （末尾 EOS 后处理是算法层语义，重写即双真相源）。``truncated_by_max`` 与
-        ``_finalize_sample`` 共用 :meth:`_truncated_by_max` ⇒ 会合出的「写错」集合与算法层
+        ``_finalize_sample`` 共用⇒ 会合出的「写错」集合与算法层
         实际用的**同一口径**。
         """
         format_type = "tool_call" if state.sample.expects_tool_calls else "json"
@@ -532,9 +529,9 @@ class RolloutMixin:
     def _prompt_value_gate_payload(
         self, state: QueuedSample, generation: Any, annotations: list[Any]
     ) -> dict[str, tuple[int, int]]:
-        """单条 prompt **本卡切片**的 P5 值门控载荷 ``{字段: (读到条数, 满分条数)}``。
-
-        走 ``ripple`` 的 :func:`value_gate_payload`（它自己再走 ``group_value_spans`` +
+        """
+        单条 prompt **本卡切片**的 P5 值门控载荷 ``{字段: (读到条数, 满分条数)}``。
+        走 ``ripple`` 的（它自己再走 ``group_value_spans`` +
         ``value_gate_counts`` 那两条唯一出处）⇒ 与 ``_finalize_sample`` 的 dp=1 路径
         **同一口径**（含 ``numeric_tolerance``）。
         """
@@ -546,9 +543,9 @@ class RolloutMixin:
         )
 
     def _truncated_by_max(self, generation: Any) -> list[bool]:
-        """逐条 completion 是否被 ``max_new_tokens`` 硬截断（★ 单一真相源）。
-
-        两处调用：attempt 阶段的 P5 门控载荷（:meth:`_prompt_structure_gate_payload`）与
+        """
+        逐条 completion 是否被 ``max_new_tokens`` 硬截断（★ 单一真相源）。
+        两处调用：attempt 阶段的 P5 门控载荷
         ``_finalize_sample`` 的 advantage 计算。两者必须拿到**同一份**标志——否则末尾 EOS
         后处理会把某个字符改判成 E（或反之），会合出的「写错」集合与实际用的错位。
         """
@@ -632,16 +629,15 @@ class RolloutMixin:
     # ── 样本最终化 ────────────────────────────────────────────────────────────
 
     def _finalize_sample(self, state: QueuedSample, *, epoch: int) -> bool:
-        """对已完成 rollout 的样本进行最终处理：决策、追加 replay buffer。
-
+        """
+        对已完成 rollout 的样本进行最终处理：决策、追加 replay buffer。
         ★ **rollout 分卡（U-C）**：决策输入（``classify_group`` 的 rewards / content_scores）
         必须是**会合后的整组**（W2）—— 否则逐卡读数不等（`【更正 X-01】`）。
         ``dp_size <= 1`` 时旁挂表里放的就是本地整组 ⇒ 逐位不变。
-
         ★★ **2026-12-22 转正**（P5 为唯一口径）：两道**组判据**都已退出：
-        ``decision.should_train`` 恒真（:func:`~graspo.ripple.group_decision.classify_group` 不再
+        恒真（不再
         产出 perfect_skip / retry / invalid ⇒ native 的 ``_sample_queue`` 重采循环也不再被它
-        触发）；唯一的跳过理由变成「该组没有任何非零 advantage 的 token」（:func:`~graspo.ripple.group_decision.has_trainable_tokens`，
+        触发）；唯一的跳过理由变成「该组没有任何非零 advantage 的 token」，
         判在 advantage 算完之后，记进 ``stats.no_trainable_token_groups``）。
         ⚠ 上面说的是 **graspo 的 RETRY 谓词**；msswift 侧的上游重采样（``std == 0``）不受影响。
         """
@@ -708,7 +704,7 @@ class RolloutMixin:
                 " in the parsing pipeline or rollout logic."
             )
         # 标注驱动链路(v0.20.0):字符级标注 → 末尾 EOS 惩罚 → token 级 advantage。
-        # 替换旧的 token_rewards/is_format_masks 链路(token_reward.py 已删除)。
+        # 替换旧的 token_rewards/is_format_masks 链路(已删除)。
         format_type = "tool_call" if state.sample.expects_tool_calls else "json"
         annotations = [
             annotate(
@@ -754,7 +750,7 @@ class RolloutMixin:
             #   ⛔ 不在本层重写一遍（与 loss 的分母「adv != 0 的 token 数」同一个判据）。
             #   记账进**自己的**桶（`no_trainable_token_groups`，指标/检查点里同名可见）：
             #   ⛔ 不污染 `invalid`（那个桶只说 classify_group 判了无效），
-            #   也保留可读 reason `no_trainable_token`（events.jsonl 里逐条可查）。
+            #   也保留可读 reason `no_trainable_token`（里逐条可查）。
             self.stats.no_trainable_token_groups += 1
             self.current_epoch_stats.no_trainable_token_groups += 1
             self._write_error_log(readable, "no_trainable_token")
@@ -809,14 +805,13 @@ class RolloutMixin:
         entry_index: int,
         slot_offset: int = 0,
     ) -> None:
-        """将单条 generation 的 experiences 追加到 replay buffer。
-
+        """
+        将单条 generation 的 experiences 追加到 replay buffer。
         ★ **rollout 分卡（U-C）**：本卡切片里第 `idx` 条 completion 的**全局槽位** =
         ``slot_offset + idx``；两者写进 ``Experience.metadata``
-        （``metadata`` 已是 ``dict`` ⇒ **零结构改动**，`buffer.py` 的 ``extra="forbid"``
+        （``metadata`` 已是 ``dict`` ⇒ **零结构改动**，``extra="forbid"``
         对**顶层**字段才生效）。A-6 的"切片互补（不丢不重）"机核就靠这两个键：
         跨 rank 的并集必须是 ``{(entry, 0..G−1)}`` **恰一次**。
-
         ⛔ 只写元数据、不碰张量 ⇒ 与"文本/标注不出卡"无关（这是**本地**落盘）。
         """
         reward_tensor = torch.tensor(
@@ -939,10 +934,10 @@ class RolloutMixin:
     # ── 错误日志汇聚 ────────────────────────────────────────────────────────────
 
     def _write_error_log(self, readable: dict[str, Any], reason: str) -> None:
-        """写 invalid group 错误。
-
-        JSON 事件进 ``logs/events.jsonl``（结构化错误事件流），
-        error.log 只保留人类可读文本（§13.3 易读/原始分离）。
+        """
+        写 invalid group 错误。
+        JSON 事件进（结构化错误事件流），
+        error.log 只保留人类可读文本（易读/原始分离）。
         """
         self.logger.write_event(
             {
@@ -967,5 +962,5 @@ class RolloutMixin:
 
 
 # ── GRASPO-Ripple 辅助函数 ──────────────────────────────────────────────────
-# compute_token_rewards_for_group 已迁入 ripple/reward/token_reward.py
+# compute_token_rewards_for_group 已迁入
 # （算法层，供 flow 与 ripple 共用，受 mypy 检查）。

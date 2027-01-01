@@ -1,4 +1,4 @@
-"""Qwen3 模型层实现（从 layers.py 按模型族拆分）。"""
+"""Qwen3 模型层实现（按模型族拆分）。"""
 
 from __future__ import annotations
 
@@ -337,7 +337,7 @@ class TensorParallelQwenMLP(nn.Module):
 
     def forward(self, hidden_states: torch.Tensor, *, use_sp: bool | None = None) -> torch.Tensor:
         """``use_sp=None`` 用构造期设定；调用方按**本次调用**是否 SP 显式传入。"""
-        # 分块前向（§2.3 边界校验）：gate/up/silu/乘/down 均为**逐 token** 操作，
+        # 分块前向（边界校验）：gate/up/silu/乘/down 均为**逐 token** 操作，
         # 故 split → compute → cat 与整块计算**逐位相同**；但峰值从
         # 4×(B,S,intermediate) 降到 4×(B,chunk,intermediate)。
         # 为什么必须分块：B=64、S=4197、intermediate=12288 时单份 6.6 GB，

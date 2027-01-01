@@ -39,7 +39,7 @@ class CheckpointMixin:
             self._export_final_checkpoint(path)
 
     def _export_final_checkpoint(self, checkpoint_dir: Path) -> None:
-        """导出最终 checkpoint 为可部署格式（唯一入口 = ``graspo.export.export_checkpoint``）。"""
+        """导出最终 checkpoint 为可部署格式（唯一入口 ）。"""
         from graspo.export import export_checkpoint
 
         for export_format in self.config.export.final_formats:
@@ -56,7 +56,7 @@ class CheckpointMixin:
                 {
                     "timestamp": self._timestamp(),
                     "event": "checkpoint_exported",
-                    # §10.1：日志不含宿主机路径（config 备份为真相源），只留目录名
+                    # ：日志不含宿主机路径（config 备份为真相源），只留目录名
                     "checkpoint": checkpoint_dir.name,
                     "format": str(export_format),
                     "output": str(export_format),
@@ -116,7 +116,7 @@ class CheckpointMixin:
         self._assert_resume_config_consistent(trainer_state)
         self._restore_trainer_state(trainer_state)
         self.resume_info = {
-            # §10.1：日志不含宿主机路径（config 备份为真相源），只留目录名
+            # ：日志不含宿主机路径（config 备份为真相源），只留目录名
             "checkpoint": checkpoint_dir.name,
             "global_step": self.global_step,
             "epoch": self.current_epoch_stats.epoch,
@@ -154,7 +154,7 @@ class CheckpointMixin:
                 "rollout_max_retries": self.config.training.rollout_max_retries,
                 "max_new_tokens": self.config.training.max_new_tokens,
                 # 训练数值超参（软键）：resume 时不拒绝启动，由
-                # transformer_adapter 按配置覆盖并 WARNING 告知（§3.2）
+                # transformer_adapter 按配置覆盖并 WARNING 告知
                 "learning_rate": self.config.training.learning_rate,
                 "weight_decay": self.config.training.weight_decay,
             },

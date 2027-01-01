@@ -1,16 +1,4 @@
-"""flow.backend.native.backend — ``NativeBackend``：native 后端的 :class:`RLBackend` 实现。
-
-**组合结构**（backend-interface.md §2.3）：``NativeBackend`` 继承 :class:`RLBackend`，
-**组合** native 运行时 ``GraspoFlowRuntime`` 与既有的成熟训练循环 ``GraspoFlowTrainer``。
-
-**行为等价声明（P3）**：本后端沿用既有循环作为执行路径（``_run`` 显式委托），
-因为该循环承载 resume / retry / smoke / 确定性 / 检查点等大量既有语义，在**没有对拍
-证据**的前提下重写成钩子骨架会改变行为。9 项能力的钩子按 ABC 契约**逐项实现/登记**
-（见 :meth:`NativeBackend.capability_matrix` 与 ``phase-3-report.md`` 的能力矩阵）；
-其中分片（能力 3）与优化步进入（能力 7）将在 **P4（β1b 均衡分配）** 接线。
-
-生命周期由既有循环内部完成，故 ``_setup`` / ``_close`` 为**显式空实现**（不是遗漏）。
-"""
+"""flow.backend.native.backend — ``NativeBackend``：native 后端的实现。"""
 
 from __future__ import annotations
 
@@ -47,7 +35,7 @@ class NativeBackend(RLBackend):
 
     # ── 能力 1：生命周期 ─────────────────────────────────────────────────────
     def validate(self) -> None:
-        """无副作用前置检查（**不代替**既有循环内部的 ``runtime.validate()``）。"""
+        """无副作用前置检查（**不代替**既有循环内部的 runtime.validate）。"""
         if self.config is None:
             raise ValueError("NativeBackend 需要 config")
 
@@ -59,38 +47,34 @@ class NativeBackend(RLBackend):
 
     # ── 训练主体（★ 行为等价的唯一执行路径）─────────────────────────────────
     def _run(self, *, smoke: bool = False) -> None:
-        """委托既有 ``GraspoFlowTrainer.train()`` —— 与 P2 及以前逐字同路径。"""
+        """委托既有 GraspoFlowTrainer.train —— 与 P2 及以前逐字同路径。"""
         self._trainer.train(smoke=smoke)
 
     # ── 能力 3：分片（★ 整组不拆；组内 rollout 可切 G//m）─────────────────────
     def _step_batches(self, epoch: Any) -> Iterator[Any]:
-        """能力 3：按 β1b **整组均衡分配**产出**本卡份额**。
-
+        """
+        能力 3：按 β1b **整组均衡分配**产出**本卡份额**。
         :param epoch: 可迭代的**全局组键**序列（分片前的口径）。
-
         ★ **两段式语义（2026-10-16 主席裁定 rollout 分卡后的真语义）**：
-
         1. **条目维（β1b，本方法实现）**：分配单位是**组**，整组不拆、全局组集合不变、
-           各分片组数差 ≤ 1（:func:`...assignment.assert_balanced_assignment` 机核）。
-           默认模式与既有 ``[dp_rank::dp_size]`` **逐位等价** ⇒ 本钩子是"把既有分片
-           收编到契约面"，而不是改变分布。
+        各分片组数差 ≤ 1（:func:机核）。
+        默认模式与既有**逐位等价** ⇒ 本钩子是"把既有分片
+        收编到契约面"，而不是改变分布。
         2. **组内 rollout 维（U-C，训练循环实现）**：切片模式下**不做条目分片**
-           （各卡持**全部条目**），只把组内 rollout 槽位切成 `G//m`
-           （:func:`...assignment.rollout_slice`）。⇒ **交给算法层之前必须装配**：
-           组的 G 条要已从**同一 dp 组**的各成员处拼齐
-           （:func:`graspo.flow.adapter.contract.assert_assembled_group_complete`），
-           拼不齐 = **显式失败**（⛔ 不允许"算法在部分组上做决策"）。
-
+        （各卡持**全部条目**），只把组内 rollout 槽位切成 `G//m`
+        （:func:）。⇒ **交给算法层之前必须装配**：
+        组的 G 条要已从**同一 dp 组**的各成员处拼齐
+        （:func:），
+        拼不齐 = **显式失败**（⛔ 不允许"算法在部分组上做决策"）。
         ⛔ 两段**不同维度**：本方法管"组整体落在哪个分片"，切片管"组内 rollout 由哪张卡
         生成/训练"。**I1（G 条齐）一个字都没放宽** —— 变的只是"它在哪一层被断言"。
-
         ★ **本钩子只实现第 1 段**（条目维 β1b；这是 P4 收编的契约面）。
-        ★ 第 2 段（组内 rollout 切片）由**训练循环**实现（``trainer.py`` 的 epoch 循环
-        ＋ ``rollout.py`` 的决策前会合）—— 本钩子**不改**它的行为：
+        ★ 第 2 段（组内 rollout 切片）由**训练循环**实现（epoch 循环
+        ＋的决策前会合）—— 本钩子**不改**它的行为：
         ``_step_batches`` 不是训练取数路径（``NativeBackend._run`` 直接委托既有
-        ``GraspoFlowTrainer.train()``，见 ``_run`` 的"行为等价"注释），
+        GraspoFlowTrainer.train，见 ``_run`` 的"行为等价"注释），
         且把"条目维是否分片"绑到本钩子上会让**能力矩阵的既有断言**（默认模式与
-        ``[dp_rank::dp_size]`` 逐位等价）失真。⇒ ⛔ 保持逐位等价。
+        逐位等价）失真。⇒ ⛔ 保持逐位等价。
         """
         from graspo.flow.backend.native.assignment import (
             assign_whole_groups,
@@ -139,7 +123,7 @@ class NativeBackend(RLBackend):
 
     # ── 能力 9：指标 ─────────────────────────────────────────────────────────
     def metrics(self) -> dict[str, Any]:
-        """逐步读数：既有循环若提供 ``metrics()`` 则转发，否则返回已归集的快照。"""
+        """逐步读数：既有循环若提供 metrics 则转发，否则返回已归集的快照。"""
         getter = getattr(self._trainer, "metrics", None)
         if callable(getter):
             return dict(getter())

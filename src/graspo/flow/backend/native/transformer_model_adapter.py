@@ -1,10 +1,4 @@
-"""Layer 1 — TransformerModelAdapter: common adapter logic for all decoder-only transformers.
-
-Extracted from the original Qwen adapter.  Every model family subclasses this and
-only implements the model-specific parts (``_load_model``,
-``generate_groups``, ``generate_sample_groups``, ``train_batch``,
-``sequence_log_probs``, ``parse_completion``).
-"""
+"""Layer 1 — TransformerModelAdapter: common adapter logic for all decoder-only transformers."""
 
 import math
 import datetime
@@ -47,13 +41,12 @@ def apply_config_optimizer_hyperparams(
     learning_rate: float,
     weight_decay: float,
 ) -> list[str]:
-    """配置优先：resume 恢复的 optimizer/scheduler 状态可能携带旧训练超参。
-
+    """
+    配置优先：resume 恢复的 optimizer/scheduler 状态可能携带旧训练超参。
     ``optimizer.load_state_dict`` 会把 checkpoint 里保存的 param_groups 整体
     替换为旧值（含 lr/weight_decay），constant 调度器（None）下没有任何机制
     再把它改回配置值——此前这是静默覆盖（配置改了不生效）。这里以配置为准
-    覆盖旧值并返回被覆盖项的描述列表，由调用方 WARNING 告知（§3.2 透明退路）。
-
+    覆盖旧值并返回被覆盖项的描述列表，由调用方 WARNING 告知（透明退路）。
     scheduler（LambdaLR）的步进曲线锚定在 ``base_lrs`` 上，必须同步到配置值；
     ``last_epoch`` 保留 checkpoint 进度，保证调度曲线连续性。
     """
@@ -81,19 +74,19 @@ def apply_config_optimizer_hyperparams(
 
 
 def _normalize_optimizer_state_to_params(optimizer: Any) -> list[str]:
-    """Relocate/cast every optimizer state tensor onto its owning parameter's
+    """
+    Relocate/cast every optimizer state tensor onto its owning parameter's
     device and dtype (defensive normalization).
-
     Each DP rank now loads its own checkpoint shard with ``map_location=self.device``,
     so optimizer state should already live on the local device.  Keep this as a
-    boundary guard (§2.3): ``optimizer.load_state_dict`` relocation behavior has
+    boundary guard : ``optimizer.load_state_dict`` relocation behavior has
     changed across PyTorch versions (modern torch moves ``exp_avg`` / ``exp_avg_sq``
     to the parameter device, but not always a non-fused ``step``), and any residual
     device/dtype mismatch would make ``AdamW.step`` fail with "Tensors of the same
     index must be on the same device and the same dtype".  This helper moves every
     state tensor to the parameter's device and casts it to the parameter's dtype
     (``step`` stays float32, the optimizer convention).  Returns the list of tensor keys
-    normalized so callers can emit a transparent WARNING (§3.2 透明退路).
+    normalized so callers can emit a transparent WARNING (透明退路).
     """
     normalized: list[str] = []
     if optimizer is None:
@@ -160,11 +153,11 @@ GRAD_NORM_MEAN_CALIBER = (
 
 
 def _l2_norm_of_rank_norms(values) -> float | None:
-    """各 rank 范数的 **L2 合成**：``sqrt(Σ‖g_r‖²)``——分片参数下的正确全局范数。
-
+    """
+    各 rank 范数的 **L2 合成**：``sqrt(Σ‖g_r‖²)``——分片参数下的正确全局范数。
     为什么不是平均：PP/TP 下每个 rank 只持有部分参数的梯度，梯度向量在**参数维度**上
     相互正交地拼成全局向量 ⇒ 全局范数是各段范数的平方和开方，**不是**算术平均。
-    只对 finite 且非 None 的读数求和；一个都没有 ⇒ 返回 ``None``（不猜，§2.2）。
+    只对 finite 且非 None 的读数求和；一个都没有 ⇒ 返回 ``None``（不猜）。
     """
     total = 0.0
     seen = False
@@ -180,8 +173,8 @@ def _l2_norm_of_rank_norms(values) -> float | None:
 
 
 class TransformerModelAdapter(BaseGraspoFlowAdapter):
-    """Common adapter for all decoder-only transformer models.
-
+    """
+    Common adapter for all decoder-only transformer models.
     Provides:
     - Distributed initialization (``_setup_distributed``)
     - Tokenizer / Processor loading (``_load_tokenizer``)
@@ -190,14 +183,13 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
     - Training-loop helpers (``_shared_training_indices``, ``_aggregate_rank_metrics``)
     - Memory events (``_emit_rank_memory_event``)
     - Generation helpers (``_generation_from_sequences``, chunk-size helpers)
-
     Subclasses must implement:
-    - ``_load_model()``
-    - ``generate_groups()``
-    - ``generate_sample_groups()``
-    - ``train_batch()``
-    - ``sequence_log_probs()``
-    - ``parse_completion()``
+    - _load_model
+    - generate_groups
+    - generate_sample_groups
+    - train_batch
+    - sequence_log_probs
+    - parse_completion
     """
 
     # ── Initialization ──────────────────────────────────────────────────────
@@ -205,7 +197,7 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
     def __init__(self, config: Any) -> None:
         self.config = config
         # ★ 并行度（dp/tp/pp 的规模与秩）是**后端设施**的量，不是模型适配器自己的量
-        #   ⇒ 单一真相源 = `flow/backend/parallel_degree.py::ParallelDegree`（§1.4）。
+        #   ⇒ 单一真相源 。
         #   旧实现把它散存成 9 个 `self.<dim>_size/_rank` 字段 —— 正是"adapter 一名
         #   三义"的第 2 义；下面用只读属性保留同名读取口，**值与旧实现逐字一致**。
         self.parallel = ParallelDegree.from_config(config)
@@ -303,8 +295,8 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
         )
         # 优化器收参路径对两种模式**是同一条**：一律只收 ``requires_grad`` 的参数。
         # 区别在模型侧——lora 模式只有 ``lora_*`` 矩阵被放开，full 模式全部参数被放开
-        # （``flow/backend/native/models/*/model.py``）。因此这里不需要按模式分支，只需把
-        # "全参却没收到参数"这种静默失败挡掉（宪法 §2.3 边界校验即防呆）。
+        # 。因此这里不需要按模式分支，只需把
+        # "全参却没收到参数"这种静默失败挡掉（边界校验即防呆）。
         trainable = [param for param in self.model.parameters() if param.requires_grad]
         if self.config.effective_tuner_type == "full" and not trainable:
             raise RuntimeError(
@@ -500,8 +492,8 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
             "lora_tensor_metadata": self.model.lora_tensor_metadata(),
             "lora_state_dict": self.model.lora_state_dict(),
             # 全参模式的训练状态不在 ``lora_state_dict`` 里（它只收 ``lora_`` 名字）。
-            # 不补这一项的话 save/load 会"静默成功但什么都没恢复"——详见 load_checkpoint
-            # 的同名分支。只存可训参数（optimizer 会改的就是这些）。
+            # 不补这一项的话 save/load 会"静默成功但什么都没恢复"——
+            # 的处理同上。只存可训参数（optimizer 会改的就是这些）。
             "full_param_state_dict": (
                 {
                     name: param.detach().cpu()
@@ -646,7 +638,7 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
         normalized_optimizer_state: list[str] = []
         if self.optimizer is not None and optimizer_state is not None:
             self.optimizer.load_state_dict(optimizer_state)
-            # 防呆（§2.3 边界校验即防呆）：即便每个 rank 用 map_location=self.device
+            # 防呆（边界校验即防呆）：即便每个 rank 用 map_location=self.device
             # 读自己的 shard，仍可能因 torch 版本差异或旧格式残留 device/dtype 不一致，
             # 统一迁回参数 device/dtype，避免 optimizer.step 报 device/dtype 不一致。
             normalized_optimizer_state = _normalize_optimizer_state_to_params(self.optimizer)
@@ -663,9 +655,9 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
         scheduler_state = payload.get("scheduler_state_dict")
         if self.scheduler is not None and scheduler_state is not None:
             self.scheduler.load_state_dict(scheduler_state)
-        # 配置优先（§2.2 显式优于隐式）：checkpoint 可能携带旧训练超参
+        # 配置优先（显式优于隐式）：checkpoint 可能携带旧训练超参
         # （lr/weight_decay），load_state_dict 整体替换后静默生效——必须按
-        # 当前配置覆盖，并 WARNING 告知用户（§3.2 透明退路，防静默坏退路）。
+        # 当前配置覆盖，并 WARNING 告知用户（透明退路，防静默坏退路）。
         overridden = apply_config_optimizer_hyperparams(
             self.optimizer,
             self.scheduler,
@@ -700,7 +692,7 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
         # load_state_dict 时拷贝到模型/优化器（这里是载荷里的原始 CUDA tensor，不再需要）。
         # 随后 empty_cache 把缓存分配器保持的 reserved 高水位归还驱动，消除“resume
         # 广播缓冲区未释放”导致的显存统计偏高。checkpoint 加载是一次性启动事件，
-        # 此处调用一次 empty_cache 成本可忽略（§3.1 同效退路）。
+        # 此处调用一次 empty_cache 成本可忽略（同效退路）。
         payload.pop("optimizer_state_dict", None)
         payload.pop("lora_state_dict", None)
         payload.pop("scheduler_state_dict", None)
@@ -811,10 +803,10 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
         if not (dist.is_available() and dist.is_initialized()):
             # ★ 单进程 / 单卡（world_size==1）：**也必须产出 global_* 键**。
             #
-            # 为什么（2026-09-20 实测缺陷）：``parallel/state.py`` 只在
+            # 为什么（2026-09-20 实测缺陷）：只在
             # ``world_size > 1`` 时 ``init_process_group``，所以单卡档走的就是这个
             # 分支。旧实现只回 ``rank_metrics``、**一个 global_* 键都不给**，于是：
-            #   ① ``flow/backend/native/trainer/sft_trainer.py`` 读 ``metrics["global_loss_mean"]``
+            #   ① ``metrics["global_loss_mean"]``
             #      拿到 None ⇒ stdout 逐步写 ``loss: null grad_norm: null`` +
             #      ``loss_scope: "global"`` —— 一个自称"全局口径"的逐行 null，
             #      被 collector 如实识别为「数值不可得」⇒ A6 fail-closed 判否；
@@ -825,8 +817,8 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
             #
             # 单卡下"局部 == 全局"在数学上平凡成立（ranks 只有 1 个，
             # ``_mean_present`` 退化为该值本身；sum 退化为该值），所以补键**不是**
-            # 放松任何断言，只是把"键名取决于分支"这个隐式契约（§2.2）改成
-            # "键名与分支无关"的显式契约（§1.4 单一真相源：全局读数的形状只有一份）。
+            # 放松任何断言，只是把"键名取决于分支"这个隐式契约改成
+            # "键名与分支无关"的显式契约（单一真相源：全局读数的形状只有一份）。
             # PP 路径（dist 已初始化）的输出逐字不变。
             return {
                 **metrics,
@@ -836,7 +828,7 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
                 "global_optimizer_steps_sum": int(local.get("optimizer_steps") or 0),
                 "global_nonzero_grad_count_sum": int(local.get("nonzero_grad_count") or 0),
                 # ★ 生产端补齐（2026-09-23）：采集层早已消费该键
-                #   （``scripts/collect_results.py::extract_skipped_nonfinite_all_ranks``
+                #   （
                 #   注释写"新落盘，若有"），但 ``src/`` 全仓此前**没有生产者** ⇒ 逐 rank
                 #   跳过只能靠 rank0 单点，rank≠0 单独跳过时会 A7 假通过。
                 #   单卡下"局部 == 全局"平凡成立，故与 ``skipped_nonfinite`` 同值。
@@ -1067,7 +1059,7 @@ class TransformerModelAdapter(BaseGraspoFlowAdapter):
             "event": "rank_memory",
             "timestamp": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "phase": phase,
-            # §10.1：日志不得含不可复现的运行环境元数据（GPU ID/local_rank 已移除）。
+            # ：日志不得含不可复现的运行环境元数据（GPU ID/local_rank 已移除）。
             # rank/tp_rank/tp_size 是 config 决定的可复现执行拓扑；memory 快照
             # 属机器负载诊断数据，显式标记为非产物。
             "kind": "diagnostic",

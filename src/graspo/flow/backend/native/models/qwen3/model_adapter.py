@@ -1,7 +1,4 @@
-"""Qwen3 adapter — dense attention, text-only.
-
-Lighter than Qwen35ModelAdapter — no visual tower, no multimodal.
-"""
+"""Qwen3 adapter — dense attention, text-only."""
 
 import time
 from pathlib import Path
@@ -50,8 +47,8 @@ class Qwen3ModelAdapter(TransformerModelAdapter):
         full_param = self.config.effective_tuner_type == "full"
         # ★ 全参档**不解析** LoRA 正则（缺陷 N1）：``lora.target_modules`` 是 LoRA 专用键，
         #   全参档既不需要也不得要求它。旧实现在 tuner 模式分支之外无条件解析 ⇒ 全参档报
-        #   ``ValueError: lora.target_modules is required``（``core/lora.py:170``）。
-        #   本适配器与 ``qwen35_36/model_adapter.py`` 是同一处缺陷（同族同判据），一并修。
+        #   ``ValueError: lora.target_modules is required``。
+        #   本适配器与是同一处缺陷（同族同判据），一并修。
         #   LoRA 档逐字不变：同一正则、同一可用域、同一 ``resolved`` 集合。
         lora_targets = (
             None
@@ -94,7 +91,7 @@ class Qwen3ModelAdapter(TransformerModelAdapter):
         if not full_param:
             # ★ 差集必须在**同一个字符串域**里做（真实 HF 模块名）：
             #   `lora_targets.resolved` 是正则命中的 HF 模块名，模型侧也必须回 HF 模块名
-            #   （旧版拿 native 规范名 `enabled_lora_target_names()` 相减 ⇒ 两个域不同⇒
+            #   （旧版拿 native 规范名 enabled_lora_target_names 相减 ⇒ 两个域不同⇒
             #    差集恒等于全部目标 ⇒ 每次都误报 ValueError）。
             # ★ PP stage 归属豁免（缺陷 N2）：``resolved`` 是**整模型**的命中集合（正则的
             #   匹配域，与 ms-swift/PEFT 逐字相同），而本 stage 只构造

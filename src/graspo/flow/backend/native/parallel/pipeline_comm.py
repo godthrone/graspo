@@ -1,81 +1,4 @@
-"""Async P2P pipeline communication (isend/irecv) — 设施层。
-
-每个 pipeline stage 通过两个**方向独立的**异步点对点通道与前后 stage 通信：
-
-- **forward 通道**（hidden 激活，自上游流到下游）：fwd_recv / fwd_send
-- **backward 通道**（梯度，自下游流到上游）：bwd_recv / bwd_send
-
-为什么拆成两个进程组（fwd_group / bwd_group）：
-1F1B 调度把 forward 与 backward 交错到同一 peer-pair 上。若两者共用同一进程组，
-NCCL 在同个 peer-pair 上是**单 FIFO 配对**的；forward-hidden（tag=chunk_idx）与
-backward-grad（tag=chunk_count+chunk_idx）按不同速率、不同方向出现，时序错配即死锁。
-GPipe 各方向"一整段递增"所以能对齐。拆成独立进程组 → 各得一条独立 NCCL P2P channel，
-从机制上隔离（§2.1 契约即防呆）。
-
-为什么用专用 CUDA stream：让通信与计算**重叠**——send 通信流等计算流的事件后再投递，
-recv 在"PG 记 start 事件时的当前流"（也就是本模块的 comm_stream）上挂起，两边都不阻塞
-计算流。重叠是 1F1B 气泡收益的前提。（注意：真正的 nccl 调用是 PG 入队到**它自己的内部
-ncclStream**上的，comm_stream 只是 PG 用来记 start 事件的那条"当前流"——所以不要指望着
-在 comm_stream 上记的完成事件能代表 nccl 的完成，见下一节。）
-
-**两侧的"数据就绪"各由谁担保（2026-12-31 定案，别再自录完成事件）**：
-
-- send 侧：通信流等计算流的事件（本模块自己 ``record`` / ``wait_event``）——要防的是
-  "发没算完的数据"。这类同步**必须显式**，绝不依赖默认流上的隐式顺序，否则会重演
-  v0.27.4 "PP=4 卡死"（§5 先正确后优化）。
-- recv 侧：**不要**在通信流上自录"完成事件"再让计算流等它。NCCL 把 P2P 的 nccl 调用
-  入队在 PG 内部的 ncclStream 上，完成事件 ``ncclEndEvent_`` 也记在那条流 ⇒ 自录在
-  comm_stream 上的事件**盖不到**它，等了等于没等，调用方读到的是未初始化 buffer
-  （PP>1 第 2 步 loss 非有限 / 梯度 1e8 就是这个）。正确做法是 ``Work.wait()``：
-  ``synchronizeStream()`` → ``ncclEndEvent_->block(currentStream)``，让**当前流**等
-  NCCL 自己的完成事件——流序同步，不阻塞 CPU 线程。
-
-背压：有界在途 send work（``max_inflight``），防止未消费的中间激活/梯度撑爆显存，
-也防止 1F1B 交错下超窗死锁。``max_inflight<=0`` 表示无界（单测/调试用），>0 为窗口上限。
-
-**有界等待（a1，缺陷 P6）**：``wait()`` / ``wait_all()`` 支持 ``timedelta`` 级别的
-超时（torch 2.11 原生 ``Work.wait(timeout)`` 语义）。**未配置超时（``None``/``<=0``）
-时行为与修复前逐字一致**（``work.wait()`` 不带参），因此既有 pp>1 档位在健康运行下
-不受影响；配置了超时后，超时会抛具名 :class:`PipelineP2PTimeoutError`，把
-"永久挂死"变成"有界失败 + 明确报错"。
-
-**★ 作用域限制（2026-09-22 指挥官裁定 3，务必遵守）**：有界等待**只准用于
-PP rollout / 生成路径**（唯一消费点 ``generation.py``，键
-``native.pp_rollout_p2p_timeout_sec``）。**禁止**用于 1F1B 训练热路径
-（``training.py`` / ``training_sft.py`` / ``logprobs.py`` 的 ``wait_all``）：
-torch 的 ``Work.wait(timeout)`` 在**设了 timeout 时会阻塞 CPU 线程**（官方文档原文
-"if timeout is set, it will block the CPU thread…"），放到热路径上就是每步末尾多一次
-CPU 同步、损失跨 step 重叠——用健康路径上永不触发的超时换热路径性能（§18 留债）。
-训练路径的有界性由 **NCCL 自己的 watchdog** 提供（它的等待对象是"已入队 work"；
-而 P6 的无界形态是 NCCL 看不见的流/事件依赖 + 尚未入队的会合，只出现在 rollout 的
-紧会合序列里）。该作用域由 ``tests/flow/backend/native/parallel/test_pp_bounded_wait_scope.py``
-的接线守卫钉住。
-
-**为什么单靠超时不够（必须配合会合点看门狗）**：若阻塞发生在 CUDA 流/事件依赖
-（``cudaStreamWaitEvent``）或"下一次会合尚未入队"的 host 侧等待上，本层根本没有
-在飞 work 可等 ⇒ 超时也无从触发。这一支由
-``graspo.flow.backend.native.parallel.rendezvous_watchdog`` 兜底。
-
-**已知契约事实（§2.2 显式即防呆）**：``dist.isend/irecv`` 的 ``tag`` **在 NCCL
-后端不生效**（PyTorch 文档原文 ``tag is not supported with the NCCL backend``）。
-因此 fwd/bwd 的隔离**只**来自两个独立进程组；P2P 配对实际按"同 peer-pair 的入队
-顺序"。:meth:`PipelineComm._validate_tag` 只保证"调用方传的 tag 与方向自洽"，
-**不是**顺序配对的保护。
-
-用法::
-
-    comm = PipelineComm(
-        device=device,
-        fwd_group=tp_state.pp_group_fwd,
-        bwd_group=tp_state.pp_group_bwd,
-        max_inflight=config.pp_max_inflight_microbatches,
-        wait_timeout_s=native.pp_rollout_p2p_timeout_sec,   # 0/None ⇒ 不设超时（旧行为）
-    )
-    recv = comm.fwd_recv(tensor, src=prev_rank, tag=chunk_idx)
-    comm.wait(recv, label="prefill.recv")   # 计算流等待 recv 完成后再读 tensor
-    send = comm.fwd_send(out, dst=next_rank, tag=chunk_idx)
-    comm.wait_all(send_works)            # 管道结束时同步所有异步发送
-"""
+"""Async P2P pipeline communication (isend/irecv) — 设施层。"""
 
 from __future__ import annotations
 
@@ -89,13 +12,11 @@ import torch.distributed as dist
 
 
 class PipelineP2PTimeoutError(RuntimeError):
-    """PP 会合点超时（**具名失败类别**，供 runner / 判据侧识别）。
-
+    """
+    PP 会合点超时（**具名失败类别**，供 runner / 判据侧识别）。
     覆盖两类会合点：
-
     * P2P（``fwd_send`` / ``fwd_recv`` / ``bwd_send`` / ``bwd_recv``）；
-    * ``pp_group`` 内的 token 广播（:func:`bounded_broadcast`）。
-
+    * ``pp_group`` 内的 token 广播。
     为什么必须有具名类型：缺陷 P6 的形态是"永久挂死且 NCCL watchdog 看不见"，
     失败时**没有任何异常**可判读。本类型把该形态收敛成一个可分类、可断言的失败。
     """
@@ -127,9 +48,9 @@ class PipelineP2PTimeoutError(RuntimeError):
 
 
 def pp_rendezvous_timeout(seconds: float | None) -> timedelta | None:
-    """``秒 → timedelta`` 的**唯一转换点**（§1.4 单一真相源）。
-
-    ``None`` / ``<= 0`` ⇒ ``None`` = **不设超时**（与修复前逐字一致：``work.wait()``
+    """
+    ``秒 → timedelta`` 的**唯一转换点**（单一真相源）。
+    ``None`` / ``<= 0`` ⇒ ``None`` = **不设超时**（与修复前逐字一致：work.wait
     不带参）。取值来源是 ``native.pp_rollout_p2p_timeout_sec``；本模块内不出现第二个
     默认阈值字面量。
     """
@@ -186,10 +107,10 @@ class PipelineComm:
 
         #: 诊断取样钩子（**默认 None ⇒ 零行为变化、零额外开销**）。
         #: 非 None 时，在**真 send/recv 张量**处（`_post_send` 的 contiguous 之后 /
-        #: `_RecvHandle.wait()` 完成之后）回调 ``hook(direction, tensor)``。
+        #: _RecvHandle.wait 完成之后）回调 ``hook(direction, tensor)``。
         self.diag_hook: Any = None
         #: 诊断专用**一次性设备同步**：置 True 后，每步第一次取样前做一次
-        #: ``torch.cuda.synchronize()``（把所有流排空 ⇒ 读写不再竞争）。
+        #: torch.cuda.synchronize（把所有流排空 ⇒ 读写不再竞争）。
         self.diag_sync_once: bool = False
         self._diag_synced: bool = False
         # 每方向的在途 send work（用于背压：超过窗口则等待最旧 work）。
@@ -222,9 +143,9 @@ class PipelineComm:
 
     # ── 方向化 send/recv ────────────────────────────────────────────────────
     def _validate_tag(self, direction: str, tag: int) -> None:
-        """边界校验（§2.3）：调用方传的 tag 必须与该方向自洽，否则提前报错。
-
-        **这不是顺序配对的保护（§2.2 显式即防呆）**：``dist.isend/irecv`` 的
+        """
+        边界校验：调用方传的 tag 必须与该方向自洽，否则提前报错。
+        **这不是顺序配对的保护（显式即防呆）**：``dist.isend/irecv`` 的
         ``tag`` 在 **NCCL 后端不生效**（PyTorch 文档原文
         ``tag is not supported with the NCCL backend``）。NCCL 的 P2P 配对按
         "同 peer-pair 的**入队顺序**"，所以 fwd/bwd 的隔离**只**来自
@@ -274,11 +195,11 @@ class PipelineComm:
         return work
 
     def _post_recv(self, tensor: torch.Tensor, src: int, *, tag: int, direction: str) -> Any:
-        """异步接收 → ``_RecvHandle``。
-
+        """
+        异步接收 → ``_RecvHandle``。
         irecv 在 comm_stream 上挂起（重叠），但 nccl 调用本身是 PG 入队到**它自己的内部
         ncclStream**上的 ⇒ comm_stream 上没有 kernel 写这个 buffer，"数据就绪"只能由
-        ``Work.wait()`` 担保（原因见模块 docstring 的"两侧的'数据就绪'各由谁担保"）。
+        Work.wait 担保（原因见模块 docstring 的"两侧的'数据就绪'各由谁担保"）。
         """
         self._validate_tag(direction, tag)
         group = self._fwd_group if direction == "fwd" else self._bwd_group
@@ -300,7 +221,7 @@ class PipelineComm:
         return self._post_send(tensor, dst, tag=tag, direction="fwd")
 
     def fwd_recv(self, tensor: torch.Tensor, src: int, *, tag: int = 0) -> _RecvHandle:
-        """异步接收 hidden（forward 通道）。返回 ``_RecvHandle``，调用 ``wait()`` 后读 tensor。"""
+        """异步接收 hidden（forward 通道）。返回 ``_RecvHandle``，调用 wait 后读 tensor。"""
         return self._post_recv(tensor, src, tag=tag, direction="fwd")
 
     def bwd_send(self, tensor: torch.Tensor, dst: int, *, tag: int = 0) -> Any:
@@ -308,18 +229,18 @@ class PipelineComm:
         return self._post_send(tensor, dst, tag=tag, direction="bwd")
 
     def bwd_recv(self, tensor: torch.Tensor, src: int, *, tag: int = 0) -> _RecvHandle:
-        """异步接收 grad（backward 通道）。返回 ``_RecvHandle``，调用 ``wait()`` 后读 tensor。"""
+        """异步接收 grad（backward 通道）。返回 ``_RecvHandle``，调用 wait 后读 tensor。"""
         return self._post_recv(tensor, src, tag=tag, direction="bwd")
 
     def diag_sample(self, direction: str, tensor: torch.Tensor | None) -> None:
-        """**诊断专用**：在真 send/recv 张量上就地取样（可选一次性设备同步）。
-
+        """
+        **诊断专用**：在真 send/recv 张量上就地取样（可选一次性设备同步）。
         **默认关**：``diag_hook is None`` ⇒ 立即返回，零行为变化、零额外开销。
         为什么放在这里（#1a，2026-09-23 裁定）：此前在训练层"事后读一个可能已被复用的引用"
         ⇒ 与通讯流上的异步写竞争（实测出现"三个不同张量同 max/sum/head 而 tail 不同"的
-        不可能读数）。现在取数点落在**真 buffer 处**：send 在 ``contiguous()`` 之后、
-        ``isend`` 之前；recv 在 ``wait()`` 完成之后（该 wait 让计算流等 **NCCL 的完成事件**）。
-        再叠加**一次性**``torch.cuda.synchronize()`` ⇒ 读数不再与任何在途写竞争。
+        不可能读数）。现在取数点落在**真 buffer 处**：send 在 contiguous 之后、
+        ``isend`` 之前；recv 在 wait 完成之后（该 wait 让计算流等 **NCCL 的完成事件**）。
+        再叠加**一次性**torch.cuda.synchronize ⇒ 读数不再与任何在途写竞争。
         """
         if self.diag_hook is None or tensor is None:
             return
@@ -333,16 +254,15 @@ class PipelineComm:
         self._diag_synced = False
 
     def wait(self, work: Any, *, label: str = "") -> None:
-        """等待一个 send/recv work 完成。
-
+        """
+        等待一个 send/recv work 完成。
         * 未配置 ``wait_timeout_s``（``None``/``<=0``）：**与修复前逐字一致** ——
-          send 与 recv 都走 ``work.wait()``（让当前流等 **NCCL 的完成事件**）；
+        send 与 recv 都走 work.wait（让当前流等 **NCCL 的完成事件**）；
         * 配置了超时：走 torch 原生的有界 ``Work.wait(timedelta)``；超时抛
-          :class:`PipelineP2PTimeoutError`（含 direction / peer / shape），
-          绝不静默继续。
-
+        （含 direction / peer / shape），
+        绝不静默继续。
         :param label: 会合点标签（由调用方给出，如 ``"pp_rollout.prefill.send"``），
-            只用于报错定位，不参与任何控制流。
+        只用于报错定位，不参与任何控制流。
         """
         if work is None:
             return
@@ -352,7 +272,7 @@ class PipelineComm:
             self._wait_work(work, label=label)
 
     def wait_all(self, works: list[Any], *, label: str = "") -> None:
-        """等待一组 work 全部完成（逐项走 :meth:`wait` 的有界语义）。"""
+        """等待一组 work 全部完成（逐项走的有界语义）。"""
         for work in works:
             self.wait(work, label=label)
 
@@ -380,7 +300,7 @@ class PipelineComm:
         self._inflight_info.pop(id(work), None)
 
     def _wait_work(self, work: Any, *, label: str = "") -> None:
-        """等待一个底层 work（send 路径；recv 由 :class:`_RecvHandle` 负责）。"""
+        """等待一个底层 work（send 路径；recv负责）。"""
         if self._wait_timeout is None:
             # 逐字旧行为：不传 timeout（让当前流挂完成事件，保留重叠）。
             work.wait()
@@ -409,11 +329,11 @@ class PipelineComm:
 
 
 class _RecvHandle:
-    """异步 recv 的句柄：封装底层 ``irecv`` work 的等待与取样。
-
-    ``wait()`` 一律走底层 ``work.wait()``（CUDA/gloo 同一形状，理由见模块 docstring 的
+    """
+    异步 recv 的句柄：封装底层 ``irecv`` work 的等待与取样。
+    wait 一律走底层 work.wait（CUDA/gloo 同一形状，理由见模块 docstring 的
     "两侧的'数据就绪'各由谁担保"）；配置了有界超时时传 ``timedelta`` 给它，超时抛
-    :class:`PipelineP2PTimeoutError`。
+    。
     """
 
     __slots__ = ("_work", "_comm", "_info", "_tensor")
@@ -429,7 +349,7 @@ class _RecvHandle:
         self._work = work
         self._comm = comm
         self._info = dict(info or {})
-        #: 诊断专用：本次 recv 写入的那个 buffer（`wait()` 完成后才安全读）
+        #: 诊断专用：本次 recv 写入的那个 buffer（wait 完成后才安全读）
         self._tensor = tensor
 
     def wait(self, timeout: timedelta | None = None, *, label: str = "") -> None:
@@ -477,16 +397,14 @@ _TIMEOUT_PHRASES = (
 
 
 def _is_timeout(exc: BaseException, *, elapsed: float, timeout_s: float) -> bool:
-    """判定一个异常是否"有界等待超时"。
-
+    """
+    判定一个异常是否"有界等待超时"。
     两条判据（任一命中即算）：
-
-    1. **特征短语**：消息含 :data:`_TIMEOUT_PHRASES` 之一（torch/NCCL 的措辞）；
+    1. **特征短语**：消息含之一（torch/NCCL 的措辞）；
     2. **墙钟兜底**：异常抛出时已经等了 ``>= 0.9 * timeout_s``。
-
     为什么需要兜底：不同后端（gloo / NCCL）与不同 torch 版本的超时消息不统一，
     但"等了整整一个 timeout 才抛错"这一事实与措辞无关。两条都不命中时**原样
-    重抛**，绝不把无关错误包装成超时（§3.4：不替换首错）。
+    重抛**，绝不把无关错误包装成超时：不替换首错）。
     """
     text = str(exc).lower()
     if any(phrase in text for phrase in _TIMEOUT_PHRASES):
@@ -495,11 +413,11 @@ def _is_timeout(exc: BaseException, *, elapsed: float, timeout_s: float) -> bool
 
 
 def wait_all(works: list[Any]) -> None:
-    """等待一组 work 全部完成。
-
+    """
+    等待一组 work 全部完成。
     兼容旧调用（模块级、无 ``PipelineComm`` 上下文 ⇒ 无超时语义）。**新代码应优先
-    走** :meth:`PipelineComm.wait_all`，才能拿到 ``native.pp_rollout_p2p_timeout_sec`` 的
-    有界语义（§1.4：有界性是设施层的单一契约）。
+    走**，才能拿到 ``native.pp_rollout_p2p_timeout_sec`` 的
+    有界语义：有界性是设施层的单一契约）。
     """
     for work in works:
         if work is not None:
@@ -514,11 +432,10 @@ def bounded_broadcast(
     timeout_s: float | None,
     label: str,
 ) -> None:
-    """``group`` 内广播的**有界**版本（a2，缺陷 P6 的 C1 候选会合点）。
-
+    """
+    ``group`` 内广播的**有界**版本（a2，缺陷 P6 的 C1 候选会合点）。
     ``timeout_s`` 为 ``None``/``<=0`` 时退化为逐字旧行为（同步 ``dist.broadcast``）；
-    否则用 ``async_op=True`` + 有界 ``wait``，超时抛 :class:`PipelineP2PTimeoutError`。
-
+    否则用 ``async_op=True`` + 有界 ``wait``，超时抛。
     为什么需要：``dist.broadcast`` 是同步集合，**没有 API 级超时**；PP rollout 的
     首个 decode step 正是本进程**第一次使用 ``pp_group``** 的集合，实测挂死即在
     这一带，而同步集合的 host 侧阻塞对 NCCL watchdog 不可见。

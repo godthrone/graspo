@@ -1,19 +1,4 @@
-"""flow.guard.containers — **容器声明的卡占用**读取（取卡判据 ③ 的设施侧）。
-
-为什么需要它（远端机实测缺陷，2026-10-25）：取卡闸门此前只看 ``docker ps/inspect``
-得到的"我方占卡台账"（``run_guards cards-busy``），而**判定"这张卡能不能用"的
-断言**（``gpu_idle_assert``）压根不读容器面 ⇒ 一张卡**显存 0 MiB、util 0**、但已被
-他人容器 ``--gpus``/``NVIDIA_VISIBLE_DEVICES`` **声明预留**（远端机上 GPU7 就是
-``pf-remote-transform-worker-1`` 预留）时，断言会把它判成"可用"⇒ 我们起跑就撞车。
-
-本模块只做**读**：``docker ps`` 取名 → ``docker inspect`` 取
-``HostConfig.DeviceRequests.DeviceIDs`` 与 ``Config.Env`` 里的
-``NVIDIA_VISIBLE_DEVICES``。⛔ 不 stop/rm/kill 任何容器、⛔ 不启容器。
-
-判据（单一真相源）在 ``graspo.core.gpu_guard``；本模块只负责把 docker 的原始输出
-归一成"卡号 → 容器名列表"。被 ``graspo.cli.gpu_monitor`` 与 ``scripts/gpu_idle_assert.py``
-共用。
-"""
+"""flow.guard.containers — **容器声明的卡占用**读取（取卡判据 ③ 的设施侧）。"""
 
 from __future__ import annotations
 

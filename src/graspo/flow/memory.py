@@ -1,11 +1,4 @@
-"""Layer 1 — Memory budget: compute max in-flight microbatches from available VRAM.
-
-The memory budget is the bridge between Flink-style backpressure and GPU
-resource limits: it converts "how much free memory do I have?" into "how many
-microbatches can I safely keep in-flight at once?"
-
-All numbers are estimates (not exact) — we always apply a safety factor.
-"""
+"""Layer 1 — Memory budget: compute max in-flight microbatches from available VRAM."""
 
 import logging
 
@@ -51,21 +44,20 @@ def compute_max_inflight(
     gradient_checkpointing: bool = True,
     safety_factor: float = 0.8,
 ) -> int:
-    """Compute the maximum number of in-flight microbatches.
-
+    """
+    Compute the maximum number of in-flight microbatches.
     Args:
-        gpu_memory_free_bytes: Free GPU memory in bytes (e.g. from
-            ``torch.cuda.mem_get_info()``).
-        batch_size: Microbatch batch size (sequences per microbatch).
-        seq_len: Maximum sequence length.
-        hidden_size: Model hidden dimension.
-        dtype_bytes: Bytes per element (2 for bf16/fp16, 4 for fp32).
-        gradient_checkpointing: Whether gradient checkpointing is enabled.
-        safety_factor: Fraction of free memory we're willing to use (0.0-1.0).
-
+    gpu_memory_free_bytes: Free GPU memory in bytes (e.g. from
+    torch.cuda.mem_get_info).
+    batch_size: Microbatch batch size (sequences per microbatch).
+    seq_len: Maximum sequence length.
+    hidden_size: Model hidden dimension.
+    dtype_bytes: Bytes per element (2 for bf16/fp16, 4 for fp32).
+    gradient_checkpointing: Whether gradient checkpointing is enabled.
+    safety_factor: Fraction of free memory we're willing to use (0.0-1.0).
     Returns:
-        Integer >= 1, the maximum number of microbatches that can be
-        in-flight simultaneously without risking OOM.
+    Integer >= 1, the maximum number of microbatches that can be
+    in-flight simultaneously without risking OOM.
     """
     per_mb = estimate_per_microbatch_activation_bytes(
         batch_size=batch_size,

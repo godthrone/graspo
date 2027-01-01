@@ -1,12 +1,4 @@
-"""Qwen 家族模型构建器 —— 设施层（flow.backend.native.models.common）。
-
-- load_native_qwen_config: 从 config.json 加载并规范化 Qwen 家族配置
-- build_native_qwen_model: 按 family 分派构建原生 TP 模型（qwen3 / qwen3_5_text）
-- build_qwen35_visual_tower: 构建 Qwen3.5 视觉塔（HF weights + LoRA 替换 + RoPE 精度修复）
-
-从 qwen3/model.py 拆出：修复 qwen35_36 家族反向依赖 qwen3 的错位
-（视觉塔/配置加载是家族共享能力，不属于任何单一家族）。
-"""
+"""Qwen 家族模型构建器 —— 设施层（flow.backend.native.models.common）。"""
 
 from __future__ import annotations
 

@@ -1,13 +1,4 @@
-"""flow.guard.inventory — 容器内**实测可见卡**的探测（设施操作）。
-
-★ 一名一物（P2 落位）：探测是**卡守卫的设施实现**，故住 `flow/guard/`，
-而不是 `cli/gpu_monitor.py`。这样 `flow/guard/lock.py` 不再需要 import `cli`
-—— 那正是 `tests/test_ast_boundary.py` 里最后 1 条跨层循环 `cli ↔ flow` 的根因。
-
-口径（F-1/F-2 实测确证）：
-- 用 ``nvidia-smi -L``：它天然只列**可见**卡，行首序号 = 容器命名空间里的本地 index；
-- runtime 重编号后宿主卡号在这里看不到，因此**不得**拿宿主卡号去查容器内的卡。
-"""
+"""flow.guard.inventory — 容器内**实测可见卡**的探测（设施操作）。"""
 
 import subprocess
 from collections.abc import Callable
@@ -42,13 +33,12 @@ def parse_visible_device_indices(text: str) -> tuple[int, ...]:
 def probe_gpu_inventory(
     runner: Callable[[list[str]], str] | None = None,
 ) -> GpuInventory:
-    """实测容器内**可见卡**（F-1/F-2 的设施层入口）。
-
+    """
+    实测容器内**可见卡**（F-1/F-2 的设施层入口）。
     用 ``nvidia-smi -L``（结构稳定：每个可见卡一行）数卡并取容器内本地序号。
     ``-L`` 不接受 ``-i``，但它天然只列**可见**卡——这正是我们要的口径
     （不要 ``--query-gpu`` 的全卡枚举语义）。带 ``-i`` 的查询仍由
-    :func:`build_gpu_query_command` 唯一构造（采样路径）。
-
+    唯一构造（采样路径）。
     :param runner: 命令执行器（接收 argv、返回 stdout）；默认走 ``subprocess``。
     :raises RuntimeError: ``nvidia-smi`` 不在或执行失败——调用方必须 fail-closed。
     """

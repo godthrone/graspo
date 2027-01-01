@@ -1,18 +1,4 @@
-"""多模态训练启动预检（防线）。
-
-在训练启动时（数据含图时）验证视觉链路完整性，把 v13 式的"跑 19.5 小时
-才发现视觉 LoRA 从未训练"提前到启动 30 秒内拦截：
-
-1. 数据含图但模型不支持视觉 → 报错（数据/模型不匹配）
-2. encode → attach → resolve 契约链路必须完整（resolve 非 None）
-3. 视觉塔必须有可训参数（载体按模式分派：LoRA ⇒ ``visual.*`` target 命中，
-   全参 ⇒ 塔内至少一个 ``requires_grad=True`` 的参数）
-4. fake 1-step 前向必须让视觉参数产生非零梯度
-
-预检只验证**消费侧**链路与视觉可训练性；**生成侧**断链
-（generation metadata 未 attach rows）由 ``ripple/multimodal/contract``
-在训练 forward 时拦截（阶段 3 接线）。
-"""
+"""多模态训练启动预检（防线）。"""
 
 import logging
 from typing import Any
@@ -51,52 +37,46 @@ def assert_vision_tower_trainable(
     model_name: str,
     tuner_type: TunerType | None = None,
 ) -> None:
-    """纯逻辑防线：模型声明了视觉，本 rank 又持有 embedding 层，则视觉塔必须真的建出来**且可训**。
-
-    这是缺陷②（``adapter.py`` 的 fail-open 豁免）的**唯一真相源判据**，
-    同时被 native adapter 的加载期校验与 SFT 训练入口复用（宪法 §1.4）。
-
+    """
+    纯逻辑防线：模型声明了视觉，本 rank 又持有 embedding 层，则视觉塔必须真的建出来**且可训**。
+    这是缺陷②（fail-open 豁免）的**唯一真相源判据**，
+    同时被 native adapter 的加载期校验与 SFT 训练入口复用。
     **为什么需要它（真因）**：`resolve_lora_target_modules` 只在
     ``native_qwen_lora_available_targets`` 暴露的 target 里解析，而该函数
-    **仅在 ``has_vision_config=True`` 时才暴露 ``visual.*``**（``lora_helpers.py:44``）
+    **仅在 ``has_vision_config=True`` 时才暴露 ``visual.*``**
     ⇒ ``resolved`` 里出现 ``visual.*`` **蕴含"模型声明了视觉"**。
-
-    而视觉塔属性（``model.py:96-111``）为 ``None`` 当且仅当
+    而视觉塔属性``None`` 当且仅当
     ``not include_embeddings or not has_vision_config``，其中
-    ``include_embeddings = (pp_rank == 0)``（``placement_plan.py:135``）。于是：
-
+    ``include_embeddings = (pp_rank == 0)``。于是：
     - **模型无视觉**（``has_vision_config=False``）：``visual.*`` 不可能出现在
-      ``resolved`` 里 ⇒ 本函数直接放行（**纯文本模型零开销、不误伤**）；
+    ``resolved`` 里 ⇒ 本函数直接放行（**纯文本模型零开销、不误伤**）；
     - **模型有视觉 + 本 rank 不是 embedding rank**（PP>1）：该 rank 上视觉塔
-      按设计不存在，工具层亦无法持有（不合法情形）⇒ 放行；
+    按设计不存在，工具层亦无法持有（不合法情形）⇒ 放行；
     - **模型有视觉 + 本 rank 持有 embedding 层**：视觉塔**必须在**。缺失即
-      "视觉塔被静默跳过" ⇒ ``RuntimeError``，**fail-closed**。
-
-    **"可训"判据按训练模式分派（宪法 §2.3，两种模式各自 fail-closed）**：
+    "视觉塔被静默跳过" ⇒ ``RuntimeError``，**fail-closed**。
+    **"可训"判据按训练模式分派，两种模式各自 fail-closed）**：
     视觉塔"存在"是模型结构事实，与模式无关，故上面的判据不分支；但"可训"
     的**载体**不同：
-
     - ``tuner_type="lora"``（含缺省 ``None`` ⇒ ``lora``，见
-      :func:`graspo.core.schema.resolve_tuner_type`）：可训载体是 LoRA 矩阵 ⇒
-      判据 = 注册了 ``visual.*`` 的 enabled LoRA target（**逐字保持原语义**）；
-    - ``tuner_type="full"``：不构造任何 LoRA 矩阵（``model.py`` 传
-      ``lora_r=0`` ⇒ ``LoRALinear.lora_enabled=False``，
-      ``lora_linear.py:123``），``enabled_lora_target_names()`` **结构性恒空** ⇒
-      沿用 LoRA 判据必然误报。全参的可训载体是**参数自身**（
-      ``model_builders.py:173-177`` 在全参下统一解开视觉塔 ``requires_grad``）
-      ⇒ 判据 = 视觉塔至少有**一个** ``requires_grad=True`` 的参数。
-      这不是放松校验，而是把"视觉塔必须真的在训练"这一**同一风险点**换成与
-      该模式等价的判据（穷举式：塔内零个可训参数 = 视觉塔被冻结，照旧 fail-closed）。
-
-    :param model: 已构建的模型实例（只读 ``visual`` 属性、``visual.parameters()``
-        与 ``enabled_lora_target_names()``）
+    :func:）：可训载体是 LoRA 矩阵 ⇒
+    判据 = 注册了 ``visual.*`` 的 enabled LoRA target（**逐字保持原语义**）；
+    - ``tuner_type="full"``：不构造任何 LoRA 矩阵（传
+    ``lora_r=0`` ⇒ ``LoRALinear.lora_enabled=False``，
+    ），enabled_lora_target_names **结构性恒空** ⇒
+    沿用 LoRA 判据必然误报。全参的可训载体是**参数自身**（
+    在全参下统一解开视觉塔 ``requires_grad``）
+    ⇒ 判据 = 视觉塔至少有**一个** ``requires_grad=True`` 的参数。
+    这不是放松校验，而是把"视觉塔必须真的在训练"这一**同一风险点**换成与
+    该模式等价的判据（穷举式：塔内零个可训参数 = 视觉塔被冻结，照旧 fail-closed）。
+    :param model: 已构建的模型实例（只读 ``visual`` 属性、visual.parameters
+    与 enabled_lora_target_names）
     :param config: 模型配置（含 ``has_vision_config`` / ``image_token_id``）
     :param owns_embeddings: 本 rank 是否持有 embedding 层（PP 的 stage 0）
     :param model_name: 模型名（错误消息用）
     :param tuner_type: ``config.effective_tuner_type``。缺省 ``None`` ⇒ ``lora``
-        （缺省调用行为逐字不变）。
+    （缺省调用行为逐字不变）。
     :raises RuntimeError: 声明了视觉、持有 embedding、却不存在视觉塔；或视觉塔
-        在该模式下没有任何可训参数（LoRA 目标未覆盖视觉塔 / 全参下塔被冻结）
+    在该模式下没有任何可训参数（LoRA 目标未覆盖视觉塔 / 全参下塔被冻结）
     """
     view = _ModelConfigView(config)
     if not view.has_vision_config:
@@ -129,7 +109,7 @@ def assert_vision_tower_trainable(
     enabled_target_names = getattr(model, "enabled_lora_target_names", None)
     if enabled_target_names is None:
         return  # 非原生 LoRA 模型（无该接口）：不适用
-    # ★ 判据域 = ``enabled_lora_target_names()`` 的**native 规范名**（视觉侧仍以
+    # ★ 判据域 = enabled_lora_target_names 的**native 规范名**（视觉侧仍以
     #   ``visual.`` 开头）；与 ``lora.target_modules`` 正则的匹配域（真实 HF 名
     #   ``model.visual.*``）**不是同一个域**——这里查的是"模型里到底注册了哪些视觉
     #   LoRA 目标"，不是"配置选了哪些"，两者各自内部同域即正确（不混用）。
@@ -153,51 +133,48 @@ def assert_lora_vision_targets_trainable(
     has_vision_config: bool | None = None,
     tuner_type: TunerType | None = None,
 ) -> None:
-    """纯逻辑校验：**LoRA 模式下**多模态训练时 LoRA 目标必须真的包含视觉塔（可单测，不触 GPU）。
-
+    """
+    纯逻辑校验：**LoRA 模式下**多模态训练时 LoRA 目标必须真的包含视觉塔（可单测，不触 GPU）。
     **为什么需要它（实测 T028，2026-09-19）**：目标只覆盖语言侧时
     ``build_qwen35_visual_tower`` 先把视觉塔全部参数 ``requires_grad=False``，
     再做 LoRA 替换时**没有任何视觉模块命中** ⇒ 视觉塔零可训参数。
     原防线（``run_multimodal_preflight`` 第 3 步）能拦，但它要等模型加载完、
     起好分布式之后才执行（T028 实测在加载后才炸）；本函数把同一判据提前到
     **配置期**判定，不需要 GPU、不需要权重，报错直接给出该改哪个键。
-
-    判据与运行期防线**同源**（宪法 §1.4）：用的就是
-    ``core/lora.py::lora_target_modules_cover_visual``——它拿
+    判据与运行期防线**同源**：用的就是
+    ——它拿
     ``VISUAL_MODULE_PROBES``（真实 ``model.visual.*`` 模块名）对**同一条**
     ``lora.target_modules`` 正则做 ``re.fullmatch``，与 native 建模时对
     ``hf_module_path`` 的判定、以及 ms-swift/PEFT 的判定是**同一语义**。
     不另立一套"这里认得、那边不认得"的规则。
-
-    **适用范围按训练模式收窄（宪法 §2.3，修 2026-09-22 的 T017/T018/T035/T036）**：
+    **适用范围按训练模式收窄，修 2026-09-22 的 T017/T018/T035/T036）**：
     本判据的前提是"视觉塔的可训载体 = LoRA 矩阵"。``tuner_type="full"`` 下
     ``build_native_qwen_model`` 传 ``lora_r=0`` ⇒ 不构造 LoRA 矩阵
-    （``lora_linear.py:123`` ``lora_enabled = lora_enabled and r > 0``），视觉塔是
-    由 ``model_builders.py:173-177`` **直接解开 ``requires_grad``** 的：
+    （``lora_enabled = lora_enabled and r > 0``），视觉塔是
+    **直接解开 ``requires_grad``** 的：
     "LoRA 目标是否覆盖视觉塔"在全参下**无对象可判**，照判必误报（全参档
     按生成器设计不写 ``lora`` 段）。因此非 ``lora`` 模式在此直接返回——**这不是放松，
     是同一风险点换判据**：全参的等价判据在
-    :func:`assert_vision_tower_trainable`（``tuner_type="full"`` 分支：
+    （``tuner_type="full"`` 分支：
     塔内至少一个 ``requires_grad=True`` 的参数）；GRASPO 路径另有
-    :func:`run_multimodal_preflight` 的"可训视觉参数存在 + fake 前向梯度非零"
+    "可训视觉参数存在 + fake 前向梯度非零"
     运行期防线兜底。**"声明了视觉塔却没有可用视觉占位 token"这条与模式无关的
     配置不一致校验保留在最前面**，不被模式分支跳过。
-
     :param lora_target_modules: ``lora.target_modules``（**一条**真实 HF 模块名正则）。
-        ``None`` = 未提供 ⇒ 本判据判否（fail-closed：没有任何目标能覆盖视觉塔）。
+    ``None`` = 未提供 ⇒ 本判据判否（fail-closed：没有任何目标能覆盖视觉塔）。
     :param image_token_id: 模型视觉占位 token id；None = 模型无视觉塔（不判）
     :param model_name: 模型名（错误消息用）
     :param has_vision_config: 模型是否**声明**视觉塔（``config.has_vision_config``）。
-        默认 ``None`` = 未提供，此时保持既有语义（只按 ``image_token_id`` 判定，
-        缺省调用行为逐字不变）。显式传入 ``True`` 而 ``image_token_id`` 为 None，
-        是"模型有视觉塔但占位 token 缺失"的配置不一致 ⇒ **fail-closed 报错**
-        （此前的 fail-open 会让视觉塔被静默跳过、无声退回语言-only）。
+    默认 ``None`` = 未提供，此时保持既有语义（只按 ``image_token_id`` 判定，
+    缺省调用行为逐字不变）。显式传入 ``True`` 而 ``image_token_id`` 为 None，
+    是"模型有视觉塔但占位 token 缺失"的配置不一致 ⇒ **fail-closed 报错**
+    （此前的 fail-open 会让视觉塔被静默跳过、无声退回语言-only）。
     :param tuner_type: ``config.effective_tuner_type``。缺省 ``None`` ⇒ ``lora``
-        （``resolve_tuner_type`` 归一，缺省调用行为逐字不变）；非 ``lora`` ⇒
-        本判据不适用，直接返回。
+    （``resolve_tuner_type`` 归一，缺省调用行为逐字不变）；非 ``lora`` ⇒
+    本判据不适用，直接返回。
     :raises ValueError: 模型有视觉塔、且 **LoRA 模式**下 ``lora.target_modules``
-        这条正则命中不了任何视觉模块；或声明了视觉塔却没有可用的视觉占位 token
-        （配置不一致）
+    这条正则命中不了任何视觉模块；或声明了视觉塔却没有可用的视觉占位 token
+    （配置不一致）
     """
     if has_vision_config is True and image_token_id is None:
         raise ValueError(

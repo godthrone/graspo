@@ -1,9 +1,4 @@
-"""PP 调度策略基类（PipelineScheduler）—— 调度层契约。
-
-调度层只关注"何时执行 forward/backward"，与通信层（AsyncPipe）和计算层
-（adapter）解耦。新增调度（interleaved 1F1B / V-shape / ZeroBubble）只需
-实现本接口并注册，不改通信或计算层——满足宪法 §1.2（对扩展开放，对修改关闭）。
-"""
+"""PP 调度策略基类（PipelineScheduler）—— 调度层契约。"""
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable

@@ -1,8 +1,4 @@
-"""Layer 2 — BaseGraspoFlowAdapter: abstract protocol for all model adapters.
-
-Every model-family adapter must implement this interface.  The Trainer and
-Runtime only see this ABC, so they are completely model-agnostic.
-"""
+"""Layer 2 — BaseGraspoFlowAdapter: abstract protocol for all model adapters."""
 
 from __future__ import annotations
 
@@ -17,7 +13,7 @@ if TYPE_CHECKING:
     # ★ 契约层只允许**类型**引用具体后端的返回形状，⛔ 不得在运行时依赖具体实现。
     # 收口前：本行在模块级 ⇒ `flow.adapter → flow.backend.native`（契约层直取实现）。
     # 收口后：注解是字符串（`from __future__ import annotations` + `TYPE_CHECKING`），
-    # 运行时零导入；`tests/test_ast_boundary.py::test_adapter_does_not_import_backend_at_runtime`
+    # 运行时零导入；
     # 是这条边界的守卫（注入模块级 import ⇒ 必红）。
     from graspo.flow.backend.native.runtime import NativeGeneration
 
@@ -79,8 +75,8 @@ class BaseGraspoFlowAdapter(ABC):
         chat_template_kwargs: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> list[NativeGeneration]:
-        """Generate completions for multimodal :class:`Sample` objects.
-
+        """
+        Generate completions for multimodal objects.
         Subclasses may accept additional keyword arguments via ``**kwargs``:
         ``max_prompt_length``, ``temperature``, ``top_p``,
         and backend-specific multimodal generation parameters.
@@ -131,7 +127,7 @@ class BaseGraspoFlowAdapter(ABC):
 
     @abstractmethod
     def parse_completion(self, completion: str, sample: Any | None = None) -> ParsedCompletion:
-        """Convert raw model output into a canonical :class:`ParsedCompletion`."""
+        """Convert raw model output into a canonical."""
         ...
 
     @abstractmethod

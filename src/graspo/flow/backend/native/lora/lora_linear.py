@@ -247,7 +247,7 @@ class LoRALinear(nn.Module):
 
 #: 复制类 LoRA 矩阵的**唯一判据**：``lora_shard_kind`` → 该 kind 下哪些 LoRA 矩阵在
 #: 每个 TP rank 上持有**完整副本**（⇒ 其梯度必须跨 TP 同步/在范数里只计一次）。
-#: 与 :meth:`LoRALinear.from_hf` 的切分语义互为补集：
+#:切分语义互为补集：
 #:
 #: - ``"none"``：权重整块复制（如视觉塔，TP 不切它）⇒ a、b 都复制；
 #: - ``"out"`` / ``"rows"``：权重按输出行切 ⇒ 只有 lora_a 复制，lora_b 随行切分；
@@ -288,27 +288,23 @@ def _iter_lora_modules(model: nn.Module) -> Iterable[LoRALinear]:
 
 
 def _sync_nonsharded_lora_grads(model: nn.Module, tp_group: Any) -> None:
-    """All-reduce (sum) the gradient of the non-sharded LoRA matrix across TP ranks.
-
+    """
+    All-reduce (sum) the gradient of the non-sharded LoRA matrix across TP ranks.
     In TP-sharded layers, the non-sharded LoRA matrix receives different gradients
     per rank because the input/output gradient is partial.  All-reducing the
     gradient BEFORE the optimizer step ensures that every rank computes the same
     weight update, keeping both the weights AND the Adam optimizer state in sync.
-
     Uses SUM (not AVG) because TP ranks process the SAME data and compute PARTIAL
     gradients.  The full gradient = sum of partial gradients across ranks.
     This differs from DDP where each rank processes DIFFERENT data and AVG is
     the correct reduction.
-
-    覆盖范围由 :data:`TP_REPLICATED_LORA_MATRICES` 单点定义（本函数不写死 kind 列表）：
-
+    覆盖范围由单点定义（本函数不写死 kind 列表）：
     - ``"none"``（整块复制的层，如视觉塔 LoRA）：a、b 都求和——视觉塔输入在 rank 间
-      复制，但反向是经 SP 序列切分回流的（``parallel/tensor_utils.py::_scatter_sp``
-      的前向切片在反向是"只保留自己那段"），故每个 rank 只拿到**部分**梯度；
-      缺此分支时两 rank 各走各的 Adam ⇒ 复制类参数静默分叉（缺陷①）。
+    复制，但反向是经 SP 序列切分回流的
+    的前向切片在反向是"只保留自己那段"），故每个 rank 只拿到**部分**梯度；
+    缺此分支时两 rank 各走各的 Adam ⇒ 复制类参数静默分叉（缺陷①）。
     - ``"rows"`` / ``"out"``：lora_a 求和；
     - ``"in"``：lora_b 求和。
-
     **Collective safety**: every rank must call the same number of all_reduce
     operations on the same communicator.  When a rank has no gradient for a
     parameter, it still participates by all-reducing a zero tensor of the same
@@ -328,14 +324,13 @@ def _sync_nonsharded_lora_grads(model: nn.Module, tp_group: Any) -> None:
 def lora_grad_norm_sq_parts(
     model: nn.Module, trainable_params: Iterable[nn.Parameter]
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """把可训参数的梯度平方和拆成 ``(复制桶, 切片桶)``——**无集合调用**（纯本地）。
-
-    - 复制桶：:data:`TP_REPLICATED_LORA_MATRICES` 判定的 LoRA 矩阵。它们的梯度已被
-      :func:`_sync_nonsharded_lora_grads` 归约成跨 rank 逐位相同 ⇒ 全模型范数里
-      **只能计一次**（每 rank 都有一份完整副本）。
+    """
+    把可训参数的梯度平方和拆成 ``(复制桶, 切片桶)``——**无集合调用**（纯本地）。
+    - 复制桶：判定的 LoRA 矩阵。它们的梯度已被
+    归约成跨 rank 逐位相同 ⇒ 全模型范数里
+    **只能计一次**（每 rank 都有一份完整副本）。
     - 切片桶：其余可训参数——LoRA 里被 TP 切开的矩阵，以及全参档的权重本体。
-      每个 rank 只持有自己那份（互不重叠）⇒ 跨 TP **求和**才是全量。
-
+    每个 rank 只持有自己那份（互不重叠）⇒ 跨 TP **求和**才是全量。
     两个桶都按 fp32 累加（bf16 累加会引入与 rank 相关的量化误差，正是缺陷② 的放大器）。
     """
     params = [param for param in trainable_params if param is not None]
@@ -380,12 +375,11 @@ def clip_grads_tp_invariant(
     max_grad_norm: float,
     tp_group: Any,
 ) -> torch.Tensor:
-    """按跨 TP 不变量的全局范数裁剪梯度，返回**裁剪前**范数（fp32 标量张量）。
-
+    """
+    按跨 TP 不变量的全局范数裁剪梯度，返回**裁剪前**范数（fp32 标量张量）。
     阈值语义不变（仍是 ``max_grad_norm``），改的只是范数的**域**：从「本 rank 分片」
-    换成「全模型」，与 1 卡语义对齐——同 ``training.py`` 里 E-84 对 PP 的做法，
+    换成「全模型」，与 1 卡语义对齐——同里 E-84 对 PP 的做法，
     本函数把同一口径补齐到 TP。
-
     ⛔ 只在 ``tp_size > 1`` 时调用：tp=1 的调用点保持原 ``clip_grad_norm_`` 路径，
     保证单卡产物逐字节不变（golden）。
     """

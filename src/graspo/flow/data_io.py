@@ -1,7 +1,4 @@
-"""JSONL 文件 I/O：加载训练数据、写入样本。
-
-设施层（flow）负责文件系统操作，算法层（ripple）负责数据变换。
-"""
+"""JSONL 文件 I/O：加载训练数据、写入样本。"""
 
 import json
 from pathlib import Path

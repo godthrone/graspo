@@ -1,10 +1,4 @@
-"""GraspoFlowTrainer 纯函数工具（设施层）。
-
-不依赖 self 状态，可独立测试。仅含设施层函数：时间戳、随机种子、配置备份、
-tensor 提取、元数据格式化。
-算法层函数（advantage 计算、统计序列化、group_stats、reward_detail）已迁入
-ripple/ 对应模块。
-"""
+"""GraspoFlowTrainer 纯函数工具（设施层）。"""
 
 import logging
 import random
@@ -24,12 +18,11 @@ def _timestamp() -> str:
 
 
 def _set_random_seed(seed: int, *, rank: int = 0) -> None:
-    """设置所有随机数生成器的种子，确保可复现性。
-
+    """
+    设置所有随机数生成器的种子，确保可复现性。
     ★ 逐 rank 语义：种子 = ``seed + rank``。用于**数据打散 / 训练期随机性**
     （dropout 等），这些量本来就该逐 rank 不同。
-
-    ⛔ **不得**用于模型权重初始化——见 :func:`_set_model_init_seed`。
+    ⛔ **不得**用于模型权重初始化。
     """
     import numpy as np
     import torch
@@ -42,19 +35,17 @@ def _set_random_seed(seed: int, *, rank: int = 0) -> None:
 
 
 def _set_model_init_seed(seed: int) -> None:
-    """模型初始化专用播种：**与 rank 无关**（DP 组内所有副本同一初值）。
-
-    为什么必须与 :func:`_set_random_seed` 分开（两种语义不能共用一个旋钮）：
+    """
+    模型初始化专用播种：**与 rank 无关**（DP 组内所有副本同一初值）。
+    为什么必须与分开（两种语义不能共用一个旋钮）：
     LoRA 的 ``lora_a`` 由 ``kaiming_uniform_`` **随机初始化**、``lora_b`` 恒 0
-    （``lora/lora_linear.py:127-131``）。DP 同步只同步**更新量**，不同步初值
+    。DP 同步只同步**更新量**，不同步初值
     ⇒ 各副本 ``lora_a`` 的初值差会被**永久保留**，训练结束时各副本权重仍不一致
     （实测 dp=4：``lora_a`` 110/110 键互不相同，``lora_b`` 110/110 逐位相同）。
-
     因此在**建模之前**用本函数播种（种子 = ``seed``，**不加 rank**），DP 组内
     每个副本从同一 RNG 状态构造模型 ⇒ 初值逐位相同；建模**之后**再按原逻辑用
-    :func:`_set_random_seed`（``seed + rank``）重新播种，数据打散等逐 rank 随机性
+    （``seed + rank``）重新播种，数据打散等逐 rank 随机性
     的行为保持不变。
-
     rank=0 时与 ``_set_random_seed(seed, rank=0)`` 逐位等价（单卡路径不变）。
     """
     import numpy as np
@@ -160,7 +151,7 @@ def experience_metadata_for_row(
 
 # ── tool-call 辅助 ─────────────────────────────────────────────────────────────
 # tool_call_count_mismatch_count / _target_tool_call_counts 已迁入
-# ripple/parsing/classification.py（算法层，供 flow 与 ripple 共用）。
+# （算法层，供 flow 与 ripple 共用）。
 
 
 # ── 生成数据提取 ──────────────────────────────────────────────────────────────
@@ -188,26 +179,24 @@ def prepare_output_dir_once(
     overwrite: bool,
     is_primary: bool,
 ) -> Any:
-    """准备输出目录：**只有 primary rank 清目录，其余 rank 等它做完**（§1.4 唯一入口）。
-
-    缺陷（远端机实测 `T030` run2）：每个 rank 在 ``train()`` 开头各自调用
+    """
+    准备输出目录：**只有 primary rank 清目录，其余 rank 等它做完**（唯一入口）。
+    缺陷（远端机实测 `T030` run2）：每个 rank 在 train 开头各自调用
     ``prepare_output_dir(overwrite=True)`` ⇒ 4 个 rank **并发** ``shutil.rmtree``
     同一个目录，rank3 在 ``shutil._rmtree_safe_fd`` 里 ``os.lstat`` 到已被别的
     rank 删掉的目录 ⇒ ``FileNotFoundError: PosixPath('/out/T030')``。
-
     修法（**不是**"各 rank 各删一次"，那只是把竞态窗口缩窄）：
-    - 只由 primary rank（``is_primary``，即全局 rank 0）执行破坏性清目录（§2.4）；
+    - 只由 primary rank（``is_primary``，即全局 rank 0）执行破坏性清目录；
     - 其余 rank 在 ``dist.broadcast`` 上等待它完成——广播本身就是"清目录已完成"
-      的同步点，因此没有任何 rank 会在 ``rmtree`` 窗口内建目录（阻断 B 的老问题
-      也不会以多 rank 形态复发）；
+    的同步点，因此没有任何 rank 会在 ``rmtree`` 窗口内建目录（阻断 B 的老问题
+    也不会以多 rank 形态复发）；
     - 单卡或进程组未初始化时退化为直接调用 ``prepare_output_dir``，行为与旧实现
-      逐字相同；
+    逐字相同；
     - primary 的失败（含 ``overwrite=False`` 且目录非空）连同**原始报错文本**
-      一起广播，全体 rank 抛同类异常 ⇒ fail-closed，且非主 rank **不会**在集合点
-      上干等到 NCCL 看门狗超时（§2.3 边界校验即防呆）。
-
+    一起广播，全体 rank 抛同类异常 ⇒ fail-closed，且非主 rank **不会**在集合点
+    上干等到 NCCL 看门狗超时（边界校验即防呆）。
     语义不变：``overwrite=True`` 仍然清掉上次的全部产物；``overwrite=False`` 且
-    目录非空仍然 ``FileExistsError``（预授权退路 §3.3）。
+    目录非空仍然 ``FileExistsError``（预授权退路）。
     """
     from graspo.export.paths import prepare_output_dir
 

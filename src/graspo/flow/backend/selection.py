@@ -1,14 +1,4 @@
-"""后端注册表 + ABC 工厂：``select_backend`` / ``create_backend``（entry_points 自动发现）。
-
-★ P3（backend-interface.md §2）：注册表的公开面由 :class:`RLBackend` 工厂吸收 ——
-``graspo.backends`` 的每个条目都返回 :class:`RLBackend` 实现；新增 backend =
-``flow/backend/<name>/`` 加一个包 + 注册表加一行，**现有代码 0 行改动**（§1.2）。
-
-★ Phase 1b 边界收口：``cli/`` ⛔ 不得 import ``flow.backend.{native,msswift}``
-（具体 backend 实现的知识只许住在 ``flow.backend`` 内）。入口层需要 backend 相关
-能力时，走本模块的 facade：``select_backend`` / ``create_backend`` /
-``create_runtime`` / ``launcher_env``。守卫：``tests/test_ast_boundary.py``。
-"""
+"""后端注册表 + ABC 工厂：``select_backend`` / ``create_backend``（entry_points 自动发现）。"""
 
 from __future__ import annotations
 
@@ -56,13 +46,12 @@ def select_backend(config: GraspoConfig, requested: str | None = None) -> Backen
 
 
 def create_backend(config: GraspoConfig, selection: BackendSelection) -> "RLBackend":
-    """按 ``selection.name`` 从 ``graspo.backends`` 注册表发现并构造后端（**ABC 类型**）。
-
-    返回 :class:`graspo.flow.backend.base.RLBackend`；具体实现由各 backend 包的
+    """
+    按 ``selection.name`` 从 ``graspo.backends`` 注册表发现并构造后端（**ABC 类型**）。
+    返回 :class:；具体实现由各 backend 包的
     ``create_<name>_backend`` 提供（native / msswift）。新增 backend 时本函数 0 行改动。
-
     Raises:
-        ValueError: 该 backend 名未注册任何工厂。
+    ValueError: 该 backend 名未注册任何工厂。
     """
     backends = _discover("graspo.backends")
     factory_loader = backends.get(selection.name)
@@ -76,7 +65,7 @@ def create_backend(config: GraspoConfig, selection: BackendSelection) -> "RLBack
 
 
 def create_trainer(config: GraspoConfig, selection: BackendSelection) -> Any:
-    """兼容别名：旧名 ``create_trainer`` ⇒ 转发 :func:`create_backend`（同一实现，§1.4）。"""
+    """兼容别名：旧名 ``create_trainer`` ⇒ 转发（同一实现）。"""
     return create_backend(config, selection)
 
 
@@ -84,21 +73,20 @@ def create_trainer(config: GraspoConfig, selection: BackendSelection) -> Any:
 
 #: 生成/评测 runtime 的提供者表（backend 名 → ``module:Class``，**唯一真相源**）。
 #: 现状登记：只有 native 提供 runtime（``evaluate-checkpoint --checkpoint`` 也是 native
-#: 产物）。新增 backend 要提供 runtime ⇒ 本表加一行，入口层 0 行改动（§1.2）。
+#: 产物）。新增 backend 要提供 runtime ⇒ 本表加一行，入口层 0 行改动。
 _RUNTIME_PROVIDERS: dict[str, str] = {
     "native": "graspo.flow.backend.native.runtime:GraspoFlowRuntime",
 }
 
 
 def create_runtime(config: GraspoConfig, selection: BackendSelection | None = None) -> Any:
-    """按 ``selection.name`` 构造生成/评测 runtime（入口层唯一入口，§1.4）。
-
-    ★ 边界：``cli/`` 不再直取 ``flow.backend.native.runtime.GraspoFlowRuntime``；
-    具体 backend 的模块路径只住在本模块的 :data:`_RUNTIME_PROVIDERS` 表里。
-
+    """
+    按 ``selection.name`` 构造生成/评测 runtime（入口层唯一入口）。
+    ★ 边界：``cli/`` 不再直取；
+    具体 backend 的模块路径只住在本模块的表里。
     Raises:
-        ValueError: 该 backend 未注册 runtime 提供者 —— **fail-closed**，
-            ⛔ 不静默回落到 native 栈（否则 msswift 配置会跑 native runtime）。
+    ValueError: 该 backend 未注册 runtime 提供者 —— **fail-closed**，
+    ⛔ 不静默回落到 native 栈（否则 msswift 配置会跑 native runtime）。
     """
     selection = selection or select_backend(config)
     provider = _RUNTIME_PROVIDERS.get(selection.name)

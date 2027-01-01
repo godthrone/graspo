@@ -1,34 +1,4 @@
-"""flow.backend.native.assignment — ★ β1b **整组均衡分配**（替代 R5 的设施层越界）。
-
-## 为什么需要它（D3 裁定 + P4 口径）
-
-R5（2026-10-08 在役本地补丁）在设施层把每步训练集缩到 **dp 组裸 MIN**、余量延后、
-终端清场 ⇒ **改了每步样本集合与步数** ⇒ 违反设施层契约 ⇒ **P4 退役**。
-替代机制 = **β1b 整组均衡分配**：分配发生在 **Ripple 调用边界之外**，组**始终完整**
-交给 Ripple（宪法 §1.1 / I1），且**不新增跨卡会合**（会合只在既有批次边界）。
-
-## 三条不变量（与 `flow/adapter/contract.py::assert_group_partition` 同源，§1.4）
-
-1. **整组不拆**：分配的单位是**组**，不存在"半个组"落在一个分片上；
-2. **全局组集合不变**：分片后各组恰好出现一次（不丢、不重、不新增）；
-3. **按工作量均衡**：各分片组数差 ≤ 1（默认模式）；给权重时按工作量做 LPT 贪心。
-
-## 边界
-
-- 本模块**纯函数**：零 IO / 零 torch / 零通信（可在 CPU 独立机核，§1.3）；
-- **不做**生成、评分、算法判定（那是 backend / ripple 的活）；
-- 跨 rank 的**搬组执行**（真正把整组从一个 rank 挪到另一个 rank 的那次会合）属
-  **待跑次阶段**（`native.group_balance_max_move_groups` 默认 0 = 不搬 ⇒ 无新增通信）。
-
-## ★ 新增：**rollout 分卡**（2026-10-16 主席裁定「必须做 rollout 分卡…只有这个才能治本」）
-
-第二条分配单位——**组内 rollout 维的切片**（本模块后半部分：`rollouts_per_rank` /
-`rollout_slice` / `assembled_slot_order` / `assert_rollout_slices`）。
-β1b 的「整组不拆」在这里**不被放宽**：β1b 管的是"组整体落在哪个分片"，
-切片管的是"**同一条 prompt 的各 rollout 由哪张卡生成/训练**"；
-交给算法层之前仍必须**拼齐整组 G 条**（装配点契约，
-`flow/adapter/contract.py::assert_assembled_group_complete`）。
-"""
+"""flow.backend.native.assignment — ★ β1b **整组均衡分配**（替代 R5 的设施层越界）。"""
 
 from __future__ import annotations
 
@@ -46,20 +16,17 @@ def assign_whole_groups(
     *,
     weights: Mapping[K, float] | None = None,
 ) -> dict[K, int]:
-    """把**整组**键分配到 ``n_shards`` 个分片（确定性）。
-
+    """
+    把**整组**键分配到 ``n_shards`` 个分片（确定性）。
     :param keys: 全局组键（顺序即"确定性种子"）。
     :param n_shards: 分片数（= 参与本次优化的 rank 数）。
     :param weights: 可选工作量（如组内条数 / token 数）；给出时按 **LPT 贪心**
-        （重者先放、放当前最轻的分片）做**工作量均衡**；不给时按**组数均衡**。
-
+    （重者先放、放当前最轻的分片）做**工作量均衡**；不给时按**组数均衡**。
     Returns:
-        ``{key: shard_index}`` —— 每个组恰好出现一次。
-
+    ``{key: shard_index}`` —— 每个组恰好出现一次。
     Raises:
-        AssignmentError: 组键重复 / ``n_shards < 1``。
-
-    ★ 不变量（:func:`assert_balanced_assignment` 可机核）：整组不拆 + 组集合不变；
+    AssignmentError: 组键重复 / ``n_shards < 1``。
+    ★ 不变量（可机核）：整组不拆 + 组集合不变；
     默认模式额外保证**各分片组数差 ≤ 1**。
     """
     if n_shards < 1:
@@ -207,20 +174,19 @@ def plan_group_rebalance(
 #
 # **为什么这不是 β2 复活**：β2 是「每卡只看本卡的 `G/m` 条就做组决策」；
 # 本机制在**决策之前**把整组凑齐（一次 ~300 B 的 `all_gather`）⇒ **算法可见输入仍是整组 G 条**。
-# 决定性的差别在**会合**，不在切片本身（`report.md` §4-②）。
+# 决定性的差别在**会合**，不在切片本身（-②）。
 #
-# **切片是"连续"口径**（= 主席原话「卡一 0–3、卡二 4–7」），⛔ 不是 `[rank::m]` 轮转：
+# **切片是"连续"口径**（= 主席原话「卡一 0–3、卡二 4–7」），⛔ 不是轮转：
 # 连续切片才让「按 rank 序拼接」与「单卡槽位序」逐元素对齐（`assembled_slot_order`）。
 
 
 def validate_rollout_slicing(group_size: int, dp_size: int) -> None:
-    """切片参数合法性（**fail-closed**，消息点名该改哪个键 —— 宪法 §2.3 防呆）。
-
+    """
+    切片参数合法性（**fail-closed**，消息点名该改哪个键 ——防呆）。
     两条：① ``G % m == 0``（否则各卡切片并集 ≠ 整组 G 条）；
     ② ``G // m >= 1``（否则有卡一条都不生成 ⇒ 该卡恒空、日程必然不等）。
-
     Raises:
-        AssignmentError: 任一不成立。
+    AssignmentError: 任一不成立。
     """
     if int(group_size) < 1:
         raise AssignmentError(
@@ -249,16 +215,14 @@ def validate_rollout_slicing(group_size: int, dp_size: int) -> None:
 
 
 def rollouts_per_rank(group_size: int, dp_size: int) -> int:
-    """每卡对**每条 prompt**生成/训练的 rollout 数 ``G // m``（★ 切片量子）。
-
-    ★ **单一真相源**（§1.4）：生成入参（``rollout.py``）、步边界量子（``optimize.py``）、
-    落盘读数除数（``optimize.py``）、配置阈值口径（``schema.py``）**全部**从这里取，
+    """
+    每卡对**每条 prompt**生成/训练的 rollout 数 ``G // m``（★ 切片量子）。
+    ★ **单一真相源**：生成入参、步边界量子、
+    落盘读数除数、配置阈值口径**全部**从这里取，
     ⛔ 任何调用方**不得**自己写 ``G // dp_size``。
-
     ``m == 1`` ⇒ 返回 ``G``（**恒等**）⇒ dp=1 全路径逐位不变（A-1 回归锚）。
-
     Raises:
-        AssignmentError: ``G % m != 0``（切片拼不齐整组）或 ``G // m < 1``。
+    AssignmentError: ``G % m != 0``（切片拼不齐整组）或 ``G // m < 1``。
     """
     validate_rollout_slicing(group_size, dp_size)
     return int(group_size) // int(dp_size)
@@ -292,34 +256,30 @@ def rollout_slice(
 
 
 def assembled_slot_order(group_size: int, dp_size: int) -> tuple[int, ...]:
-    """跨卡**按 rank 序**拼齐后的槽位序列（★ 会合的加序契约）。
-
+    """
+    跨卡**按 rank 序**拼齐后的槽位序列（★ 会合的加序契约）。
     机制：``all_gather`` 按 rank 序返回各卡切片，沿**槽位维**拼接 ⇒ 槽位序列
     恰为 ``(0, 1, …, G−1)`` —— 与**单卡整组**的槽位序**逐元素相同**。
-
     ★ 这条等式是「``μ_f`` 能按槽位序确定地求和、与单卡同加序」的**唯一依据**
-    （`report.md` §4-③ / A-5）。⛔ 若切片改成轮转 ``[rank::m]``，本等式**不成立**。
-
+    （-③ / A-5）。⛔ 若切片改成轮转，本等式**不成立**。
     Raises:
-        AssignmentError: 切片参数非法。
+    AssignmentError: 切片参数非法。
     """
     validate_rollout_slicing(group_size, dp_size)
     return tuple(range(int(group_size)))
 
 
 def assert_rollout_slices(prompt_count: int, group_size: int, dp_size: int) -> None:
-    """机核四条切片不变量（A-8a / A-6）—— 违反即 :class:`AssignmentError`。
-
+    """
+    机核四条切片不变量（A-8a / A-6）—— 违反即。
     1. **条目集合不变**：每卡的条目集合都 = 全体条目（切片**不切条目维**）；
     2. **槽位互斥且完备**：同一 entry 的各卡槽位两两不交，并集 = ``0..G−1``；
     3. **等长**：每卡条数 = ``prompt_count · (G/m)``（⇒ 逐卡条数**严格相等**）；
     4. **``m == 1`` 恒等**：单卡时槽位序列 = ``0..G−1``（逐位不变）。
-
     ★ 这是「能失败的断言」：把 `rollout_slice` 改成"整组给每卡"或"轮转切片"，
-    #2 或 #4 立即判红（阳性对照见 ``tests/flow/backend/native/test_assignment.py``）。
-
+    # 2立即判红（阳性对照见）。
     Raises:
-        AssignmentError: 任一不变量被违反。
+    AssignmentError: 任一不变量被违反。
     """
     validate_rollout_slicing(group_size, dp_size)
     P, G, m = int(prompt_count), int(group_size), int(dp_size)

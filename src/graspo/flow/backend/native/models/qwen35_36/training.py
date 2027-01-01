@@ -33,17 +33,17 @@ from graspo.ripple.multimodal.contract import assert_rl_training_has_multimodal
 
 
 # ── K-会合（step 内分段梯度同步；K 默认 4）──────────────────────────────────
-# ★ 语义（证明见 `task-d3-escalation-design/viability.md` §1.2）：
+# ★ 语义（证明）：
 #   把「每步一次 DP 梯度同步（R-B）」拆成 K 段，段末对**同一个累积缓冲**
 #   （``param.grad`` 本身）做一次 ``all_reduce(AVG)``。AVG 是线性算子，且段间
 #   **不清零** ⇒ K 次归约与 1 次归约在实数算术下逐元素相等：
 #       Σ_k AVG(L_k) == AVG(Σ_k L_k)
-#   五个必要条件（违反任一条即落入 viability.md §1.3 的反例 A–E，且判据看不见）：
+#   五个必要条件（违反任一条即落入的反例 A–E，且判据看不见）：
 #     ① 段间不清零/不重置  —— 本实现只在循环**前** ``zero_grad`` 一次；
 #     ② 不再除以 K        —— ``loss / num_micro_batches`` 的分母恒为**全步**条数；
 #     ③ 缩放恒为 1/n_total —— 同上，不按段改分母；
 #     ④ 裁剪只在末段之后一次 —— ``clip_grad_norm_`` 仍在 R-B 之后、只执行一次；
-#     ⑤ 归约算子必须是 AVG —— ``lora_linear.py::_sync_dp_lora_grads``（未改动）。
+#     ⑤ 归约算子必须是 AVG ——（未改动）。
 #   K=1 ⇒ 切点为空 ⇒ 与未分段版本**行为等价**（零新增集合、数值一致）。
 #: 段数的配置来源（环境变量）：>=1 的整数；未设置时用默认值。
 DP_SYNC_SEGMENTS_ENV = "GRASPO_DP_SYNC_SEGMENTS"
@@ -52,9 +52,9 @@ DEFAULT_DP_SYNC_SEGMENTS = 4
 
 
 def _resolve_dp_sync_segments(env: "Mapping[str, str] | None" = None) -> int:
-    """解析**生效的段数 K**：配置优先，未配置回落默认值；非法取值 fail-loud。
-
-    ⛔ 不静默回落：一个手误的配置会让"每步同步几次"不可预期（宪法 §2.4 操作防呆）。
+    """
+    解析**生效的段数 K**：配置优先，未配置回落默认值；非法取值 fail-loud。
+    ⛔ 不静默回落：一个手误的配置会让"每步同步几次"不可预期（操作防呆）。
     """
     source = os.environ if env is None else env
     raw = source.get(DP_SYNC_SEGMENTS_ENV)
@@ -121,7 +121,7 @@ def _dp_k_meeting_sync_dp_grads(
     from graspo.flow.backend.native.lora.lora_linear import _sync_dp_lora_grads  # noqa: PLC0415
 
     # ★ 只读探针（诊断跑）：段末同步是否发生、在第几条 micro-batch 之后。
-    #   ⛔ 取 rank 必须用 `dist.get_rank()`（硬规矩 15），不得用分维度 rank 字段冒充（E-97）。
+    #   ⛔ 取 rank 必须用 dist.get_rank（硬规矩 15），不得用分维度 rank 字段冒充（E-97）。
     print(
         f"[DPSYNC] site=dp_seg_sync rank={dist.get_rank() if dist.is_initialized() else 0} "
         f"t={time.monotonic():.3f} seg_after={iter_index} n_micro={n_total}",
@@ -132,21 +132,19 @@ def _dp_k_meeting_sync_dp_grads(
 
 
 def _dp_consistent_has_valid_micro_batches(tp_state: Any, valid_micro_batches: int) -> bool:
-    """跨 ``dp_group`` 一致的“本步是否做 clip + ``optimizer.step()``”判定。
-
+    """
+    跨 ``dp_group`` 一致的“本步是否做 clip + optimizer.step”判定。
     **为什么必须集合化**（缺陷：副本一致性）：R-B（``_sync_dp_lora_grads(dp_group)``，AVG）
     完成后两个 DP 副本的 ``param.grad`` 已**逐位相同**，但“是否 step”若仍取**本地**
     ``valid_micro_batches``，则“本 rank 全部 micro-batch 非有限”的那个副本会跳过
-    ``optimizer.step()``/``scheduler.step()`` ⇒ 权重、AdamW 一/二阶矩、per-param step 计数、
+    optimizer.step/scheduler.step ⇒ 权重、AdamW 一/二阶矩、per-param step 计数、
     LR、以及逐 rank 独立保存的 checkpoint 分片全部静默分叉（破坏“产物唯一”）。
     ⇒ 判据必须与 ``grad`` 的域**同域**：任一 rank 有有效微批 ⇒ **所有** dp rank 一起 step；
     全都为 0 ⇒ **所有** dp rank 一起跳过。⛔ 只改“是否 step”的判定域，不改 loss/advantage/
     采样/优化器实体/更新规则。
-
-    守卫与 :func:`_dp_k_meeting_sync_dp_grads` **逐字同款**（同域 + ``dp_size <= 1`` 短路）：
+    守卫与**逐字同款**（同域 + ``dp_size <= 1`` 短路）：
     ``tp_state`` 为 ``None``、``dp_group`` 为 ``None``、``dp_size <= 1``（含单卡与
     ``dp_size==1`` 的 PP 档）⇒ 直接回落本地判据、**0 次新增集合** ⇒ 单卡行为逐位不变。
-
     ⛔ 调用点必须**无条件**抵达（各 dp rank 同一次数、同一位置），否则集合失配。
     """
     if tp_state is None or getattr(tp_state, "dp_group", None) is None:
@@ -163,7 +161,7 @@ def _dp_consistent_has_valid_micro_batches(tp_state: Any, valid_micro_batches: i
     return bool(flag.item())
 
 
-#: 日程三量的字段名（报错文案与逐 rank 明细的**单一真相源**，宪法 §1.4）。
+#: 日程三量的字段名（报错文案与逐 rank 明细的**单一真相源**）。
 _DP_SCHEDULE_FIELDS = ("num_micro_batches", "dp_sync_segments", "micro_batch_size")
 
 
@@ -249,17 +247,16 @@ class _Qwen35TrainingMethods:
         max_grad_norm: float,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        """RL 训练：对一批 ``Experience`` 执行 forward → GRPO loss → backward。
-
+        """
+        RL 训练：对一批 ``Experience`` 执行 forward → GRPO loss → backward。
         支持梯度累积：每个 micro_batch 处理 ``micro_batch_size`` 个 experience，
-        所有 micro-batch 的梯度累加后统一 ``optimizer.step()``。
+        所有 micro-batch 的梯度累加后统一 optimizer.step。
         有效 batch size = ``micro_batch_size × gradient_accumulation_micro_batches``。
-
-        ★ 口径注（E-80/E-84，2026-10-05）：上述"累积后统一 ``optimizer.step()``"的描述
+        ★ 口径注（E-80/E-84，2026-10-05）：上述"累积后统一 optimizer.step"的描述
         **修复前仅对非 PP 路径成立**；PP 路径原先每处理 1 条 experience 即 clip+step 一次
         （T035 实测 ``optimizer_steps_per_rank`` = 31/53/55）。**E-80 起 PP 路径亦按
         ``gradient_accumulation_micro_batches`` 分组累积**（``G=1`` 时为恒等变换，见 E-80 补注）；
-        **E-84 另将 PP 的梯度裁剪改为跨 PP rank 归约的全局范数**。详见 ``CORRECTIONS.md``
+        **E-84 另将 PP 的梯度裁剪改为跨 PP rank 归约的全局范数**。
         E-77/E-78/E-80/E-84。
         """
         self._require_ready()
@@ -305,7 +302,7 @@ class _Qwen35TrainingMethods:
         #   （理由见 `_assert_dp_schedule_consistent` 的 docstring）。
         #   ⛔ 只读本 rank 的日程量；dp_size <= 1 / 无 dp_group ⇒ 短路、0 次新增集合。
         #   ⛔ 不动 loss/advantage/clip/决策/采样/阈值/epoch/lr，也不动 PP 路径
-        #      （PP 在上面的 `_is_pipeline_parallel()` 早退，本守卫只进非 PP 路径）。
+        #      （PP 在上面的 _is_pipeline_parallel 早退，本守卫只进非 PP 路径）。
         _dp_sync_segments = _resolve_dp_sync_segments()
         _assert_dp_schedule_consistent(
             self.tp_state,
@@ -529,10 +526,10 @@ class _Qwen35TrainingMethods:
         comm: PipelineComm | None = None,
         tag: int = 0,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, Any | None]:
-        """PP forward for RL training — delegates to the unified PP forward.
-
-        SP / async-P2P / position_ids / tag 语义由 :meth:`_pipeline_forward_hidden`
-        （pipeline_forward.py）集中维护，避免多套 PP forward 漂移。
+        """
+        PP forward for RL training — delegates to the unified PP forward.
+        SP / async-P2P / position_ids / tag 语义由
+        集中维护，避免多套 PP forward 漂移。
         """
         assert isinstance(self.model, Qwen35HybridTextModel)
         assert self.tp_state is not None
@@ -655,9 +652,9 @@ class _Qwen35TrainingMethods:
                 continue
             # ── R1（2026-09-23）：梯度有限性 / 填充度判据 ─────────────────────────
             # ``result["finite"]`` 只反映末 stage 的 loss 是否有限；梯度是否有限此前
-            # 完全不判 ⇒ NaN 梯度会被下面的 ``optimizer.step()`` 写进权重（T018 实测：
+            # 完全不判 ⇒ NaN 梯度会被下面的 optimizer.step 写进权重（T018 实测：
             # rank2 在 loss 仍有限时梯度已 NaN，照常 step）。判据是纯函数，见
-            # ``models/common/grad_probe.py::grad_gate_verdict``。
+            # 。
             local_grad = self.model.gradient_finiteness_report()
             grad_nonfinite_any, grad_unpopulated_any = reduced_grad_flags(
                 local_report=local_grad, distributed=dist, device=self.device
@@ -927,7 +924,7 @@ class _Qwen35TrainingMethods:
                 # 累积权重按**样本数**占比：与 RL loss 自身的口径一致，故正确。
                 # ``GRASPORippleLoss`` 是"batch 内逐样本 token 均值再取未加权平均"
                 # （每条的 token 均值分母 = 该条 ``advantage != 0`` 的 token 数，见
-                # ``ripple/loss.py`` 的缺陷 A；整条没有参与 token 的样本**被跳过**），
+                # 缺陷 A；整条没有参与 token 的样本**被跳过**），
                 # 即每个**参与**样本权重恒为 1/N，与 chunk 内样本数无关 ⇒ 逐 chunk 权重
                 # n_i/N 恰好合成同一口径（Σ_i (L_i·mean_i)·n_i/N == mean over all samples）。
                 # ⚠️ 残余近似：某 chunk 里"整条被跳过"的样本多于别的 chunk 时，n_i/N 会

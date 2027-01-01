@@ -41,56 +41,50 @@ from graspo.flow.progress_metrics import grad_count_event, training_norm_event
 from graspo.ripple.data import SFTTokenized
 from graspo.ripple.multimodal.contract import assert_sft_batch_has_multimodal
 
-#: 旧的预授权开关名——**已删除**（§18.1 不留负债，v0.25.0 起）。
+#: 旧的预授权开关名——**已删除**（不留负债，v0.25.0 起）。
 #:
 #: 历史：非有限梯度"跳过并继续"曾是**环境变量** ``GRASPO_ALLOW_NONFINITE_GRAD_SKIP``
-#: 通道。它违反 §7.1（环境变量不得承载配置）与 §10.1（决定产物的参数必须在 config
-#: 里、且 config 备份必须能复现本 run），并且与 §3.3"部署前显式声明"不符——环境变量
+#: 通道。它违反（环境变量不得承载配置）（决定产物的参数必须在 config
+#: 里、且 config 备份必须能复现本 run），并且与"部署前显式声明"不符——环境变量
 #: 随启动命令消失，无从留痕。现已迁移为配置字段
 #: ``native.allow_nonfinite_grad_skip``（默认 false，行为与基线逐位一致）。
 #:
-#: 本常量只为让"旧通道确实已断开"可被测试断言（防呆 §2.3：删掉的入口要能被验证
+#: 本常量只为让"旧通道确实已断开"可被测试断言（防呆：删掉的入口要能被验证
 #: 删掉了）。**生产代码不得再读它。**
 _REMOVED_NONFINITE_SKIP_ENV = "GRASPO_ALLOW_NONFINITE_GRAD_SKIP"
 
 
 def _nonfinite_skip_preauthorized(allow_nonfinite_grad_skip: bool) -> bool:
-    """是否被显式预授权"非有限梯度跳过并继续"（§3.3，默认关闭）。
-
-    唯一真相源是配置字段 ``native.allow_nonfinite_grad_skip``（§1.4/§7.1），由调用点
-    从 ``self.config`` 显式传入——本函数**不读进程环境**（防呆 §2.2：依赖显式）。
+    """
+    是否被显式预授权"非有限梯度跳过并继续"，默认关闭）。
+    唯一真相源是配置字段 ``native.allow_nonfinite_grad_skip``，由调用点
+    从 ``self.config`` 显式传入——本函数**不读进程环境**（防呆：依赖显式）。
     """
     return bool(allow_nonfinite_grad_skip)
 
 
 def _normalized_accumulation_weights(valid_token_counts: list[int]) -> list[float]:
-    """把"各分块有效 token 数"归一为梯度累积权重（纯 math，§1.3 计算层可单测）。
-
+    """
+    把"各分块有效 token 数"归一为梯度累积权重（纯 math，计算层可单测）。
     为什么必须是 token 数而不是样本数（F-13'，2026-09-19）：每个分块单独调
-    :meth:`_Qwen35SFTTrainingMethods._compute_sft_loss`，而那**已经**是该分块内部的
+    ，而那**已经**是该分块内部的
     token 均值 ``m_i``。要让 C 个分块的加权和等于整批 token 均值
     ``Σ_i S_i / Σ_i L_i``（``S_i`` = 分块内 log-prob 之和，``L_i`` = 有效 token 数），
     唯一正确的累积权重是 **该分块有效 token 数占全批有效 token 数的比例**
     （``w_i = L_i / Σ_j L_j``）：
-
-        ``Σ_i w_i · m_i = Σ_i (L_i / Σ_j L_j) · (S_i / L_i) = Σ_i S_i / Σ_j L_j``
-
+    ``Σ_i w_i · m_i = Σ_i (L_i / Σ_j L_j) · (S_i / L_i) = Σ_i S_i / Σ_j L_j``
     用**样本数**占比（``n_i / Σ_j n_j``）只有在"每个分块的有效 token 数都相等"时才
     恰好等价——micro-batch 里各样本 response 长度不同时并不成立，误差可达
     ``max(L_i) / min(L_i)``（长 chunk 被系统性高估）。
-
     权重和恒为 1.0（C 个分块各算一次），因此 C=1 时分块路径与整批路径**逐位等价**，
     也不再依赖调用方传入的 ``full_batch_size``。
-
     Args:
-        valid_token_counts: 每个分块的有效 label token 数（非负；0 表示该分块无监督 token）。
-
+    valid_token_counts: 每个分块的有效 label token 数（非负；0 表示该分块无监督 token）。
     Returns:
-        与输入等长的权重表；全批有效 token 数为 0 时返回**全 0**（由调用方按明确的
-        边界行为处置——不得静默、不得除零）。
-
+    与输入等长的权重表；全批有效 token 数为 0 时返回**全 0**（由调用方按明确的
+    边界行为处置——不得静默、不得除零）。
     Raises:
-        ValueError: 任一计数为负（防呆：调用方统计口径写错时立即暴露）。
+    ValueError: 任一计数为负（防呆：调用方统计口径写错时立即暴露）。
     """
     negatives = [count for count in valid_token_counts if count < 0]
     if negatives:
@@ -102,26 +96,25 @@ def _normalized_accumulation_weights(valid_token_counts: list[int]) -> list[floa
 
 
 def _count_sft_valid_tokens(labels: torch.Tensor) -> int:
-    """micro-batch 的有效 label token 数（与 :meth:`_compute_sft_loss` 的分母同一口径）。
-
-    :meth:`_compute_sft_loss` 内部做因果 shift（``labels[:, 1:]``）并只统计
+    """
+    micro-batch 的有效 label token 数（分母同一口径）。
+    内部做因果 shift（``labels[:, 1:]``）并只统计
     ``!= -100`` 的位置，这里必须用**同样的 shift 与同样的忽略值**统计，否则权重与
-    分母不同源（§1.4 单一真相源）。
+    分母不同源（单一真相源）。
     """
     return int((labels[:, 1:] != -100).sum().item())
 
 
 def _updated_negative_loss_count(count: int, loss_value: float) -> int:
-    """``loss_value < 0`` 时计数 +1，否则原样返回（纯 math，§1.3 计算层可单测）。
-
+    """
+    ``loss_value < 0`` 时计数 +1，否则原样返回（纯 math，计算层可单测）。
     为什么负 loss 只计数、不阻断：这是**防御性计数**，不是"负读数属正常"的许可。
-    ``ripple/loss.py`` 的 ``masked_token_log_probs_from_hidden`` 已改为**目标 token 的
+    ``masked_token_log_probs_from_hidden`` 已改为**目标 token 的
     logit 与 logsumexp 同源**（同一个数），因此 ``log_p <= 0`` 由构造保证、SFT loss
     ``>= 0`` 也是构造保证；本计数留着只为"万一哪天又冒出负读数"时能立刻看见——
     它一旦非零就说明共享 loss 实现的非负性前提被破坏了，值得查，不是可以忽略的噪声。
     把"读数不雅"升级成"训练失败"仍然是错的判据：NaN/Inf 由 ``skipped_nonfinite``
     单独管，本计数只补上"有限但为负"这个落在两者口径之外的读数。
-
     边界：``-0.0`` 不是负读数（全 -100 的 batch 真实返回 ``-0.0``，不得记成负）；
     ``-inf`` 也不算——调用方只传**已确认有限**的值（非有限归 ``skipped_nonfinite``）。
     """
@@ -140,16 +133,15 @@ _COMM_DIAG_LABEL_TO_DIRECTION = {
 
 class _Qwen35SFTTrainingMethods:
     def _build_optimizer(self) -> None:
-        """``_build_optimizer`` 扩展点：接线 native 优化器态 CPU offload（WP-X2）。
-
+        """
+        ``_build_optimizer`` 扩展点：接线 native 优化器态 CPU offload（WP-X2）。
         **默认关闭**（``native.offload_optimizer_state=false``）⇒ 直接走基类实现，
         行为与基线逐位一致；只有显式开启时才把基类建好的 AdamW 换成 CPU-offload
-        变体（宪法 §3.3 预授权退路）。基类的收参逻辑、``tuner_type=full`` 却收不到
+        变体（预授权退路）。基类的收参逻辑、``tuner_type=full`` 却收不到
         参数的 fail-closed、以及超参装配**一字未改**——这里只换"状态放在哪"。
-
         替换后必须**重建调度器**：基类是在建完优化器之后立刻建的 ``LambdaLR``，
-        它持有的是那个已被丢弃的旧优化器；不重建的话 ``scheduler.step()`` 会去更新
-        一个没人用的对象，学习率静默不变（§1.4 单一真相源）。
+        它持有的是那个已被丢弃的旧优化器；不重建的话 scheduler.step 会去更新
+        一个没人用的对象，学习率静默不变（单一真相源）。
         """
         super()._build_optimizer()
         if not bool(self.config.native.offload_optimizer_state):
@@ -166,14 +158,14 @@ class _Qwen35SFTTrainingMethods:
         self.scheduler = self._build_scheduler()
 
     def _compute_sft_loss(self, hidden_states: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
-        """从 hidden states 计算 SFT cross-entropy loss（设施层不持有算法分派）。
-
-        复用 RL 的共享实现 ``masked_token_log_probs_from_hidden``（宪法 §1.4 单一真相源）：
+        """
+        从 hidden states 计算 SFT cross-entropy loss（设施层不持有算法分派）。
+        复用 RL 的共享实现 ``masked_token_log_probs_from_hidden``（单一真相源）：
         分块 logsumexp，不物化 (B,S,V) 全量 logits（v0.24.0 修复——此前 SFT 物化
         全词表 logits 导致显存不随 TP 分摊、TP=4 仍 OOM）。
         语义与 ``F.cross_entropy(ignore_index=-100, reduction="mean")`` 一致（**本分块内**的
         token 均值）。整批语义由调用方用**有效 token 数**做累积加权（见
-        :func:`_normalized_accumulation_weights` 与 F-13'）——**不得**用样本数加权，
+        F-13'）——**不得**用样本数加权，
         否则多 micro-batch 且各 chunk 有效 token 数不等时与整批 token 均值不等价。
         无有效 token 时返回 0（由 ``mask.sum().clamp_min(1)`` 防除零）；调用方须显式
         处置该情形，不得让 0 权重块静默参与累积。
@@ -299,12 +291,11 @@ class _Qwen35SFTTrainingMethods:
         round_secs: list[float] | None = None,
         **pipeline_extras,
     ) -> dict[str, Any]:
-        """构建统一的 SFT 训练指标字典。
-
+        """
+        构建统一的 SFT 训练指标字典。
         PP 路径通过 ``**pipeline_extras`` 注入 PP 特有字段（pp_size,
         pp_schedule, pipeline_stage_timing 等）。
-
-        权重范数与梯度计数是**模式感知**的（``flow/progress_metrics.py``）：
+        权重范数与梯度计数是**模式感知**的：
         lora 模式键名/数值逐字不变；full 模式把结构性恒为 0 的 ``lora_norm_*``
         显式置 ``None``（不适用），并给出等价的 ``trainable_norm_*``。
         """
@@ -314,7 +305,7 @@ class _Qwen35SFTTrainingMethods:
             "sft_batch_count": sft_batch_count,
             "optimizer_steps": optimizer_steps,
             "skipped_nonfinite": skipped_nonfinite,
-            # 有限但为负的 loss 读数（bf16 舍入的合法结果，见 ripple/loss.py 的说明）——
+            # 有限但为负的 loss 读数（bf16 舍入的合法结果，说明）——
             # 落在「NaN/Inf 检查」与「A6 数值健康」两个口径之外，故单独计数、不阻断。
             "negative_loss_count": negative_loss_count,
             "loss_mean": loss_sum / micro_batch_count if micro_batch_count else None,
@@ -360,15 +351,14 @@ class _Qwen35SFTTrainingMethods:
         detail: str,
         rank_grad_norms: list[float] | None = None,
     ) -> None:
-        """非有限梯度的事后处置：审计 WARNING +（非预授权时）硬失败。
-
+        """
+        非有限梯度的事后处置：审计 WARNING +（非预授权时）硬失败。
         F-4（2026-09-18）实测的缺陷形态：SFT 路径既不告警也不中止，继续跑完全部
         步、写 ``final`` checkpoint、``exit_code=0``，于是"权重自第 2 步起完全冻结"
-        的 run **看起来成功**。宪法 §3.4：边界校验拒绝非法数据是**防线**，不是退路
+        的 run **看起来成功**——边界校验拒绝非法数据是**防线**，不是退路
         ——"继续跑完并落盘"不是同效退路（它改变了结果且没有告知）。
-
         因此默认行为是 **raise**：进程非零退出、不写 final、判定层拿到显式标记。
-        只有显式预授权（§3.3，配置字段 ``native.allow_nonfinite_grad_skip``，默认关闭）
+        只有显式预授权，配置字段 ``native.allow_nonfinite_grad_skip``，默认关闭）
         才允许"跳过并继续"，此时必须打出用户可读的声明，并把 ``skipped_nonfinite``
         一路带到 rank_metrics 与判定层（A2 会因此判不通过）。
         """
@@ -402,16 +392,15 @@ class _Qwen35SFTTrainingMethods:
         *,
         max_grad_norm: float,
     ) -> dict[str, Any]:
-        """SFT 训练：对一批 ``SFTTokenized`` 样本执行 forward → cross-entropy loss → backward。
-
+        """
+        SFT 训练：对一批 ``SFTTokenized`` 样本执行 forward → cross-entropy loss → backward。
         支持梯度累积：当 ``micro_batch_size < len(sft_batches)`` 时，将外批拆分为多个
         micro-batch 逐个 forward/backward，梯度在 micro-batch 间累加，最后统一
-        ``optimizer.step()``。有效 batch size = ``len(sft_batches)``。
-
+        optimizer.step。有效 batch size = ``len(sft_batches)``。
         Args:
-            sft_batches: ``sft_tokenize_text`` / ``sft_tokenize_multimodal`` 产出的
-                ``SFTTokenized`` 列表。
-            max_grad_norm: 梯度裁剪阈值
+        sft_batches: ``sft_tokenize_text`` / ``sft_tokenize_multimodal`` 产出的
+        ``SFTTokenized`` 列表。
+        max_grad_norm: 梯度裁剪阈值
         """
         self._require_ready()
         assert self.model is not None
@@ -565,11 +554,11 @@ class _Qwen35SFTTrainingMethods:
         *,
         max_grad_norm: float,
     ) -> dict[str, Any]:
-        """PP SFT 训练 — 1F1B 调度，梯度累积。
-
+        """
+        PP SFT 训练 — 1F1B 调度，梯度累积。
         将 ``sft_batches`` 按 ``micro_batch_size`` 拆分为 micro-batch，
         通过 1F1B fill/steady/drain 三阶段流水线执行 forward/backward。
-        所有 micro-batch 的梯度累加后统一 ``optimizer.step()``。
+        所有 micro-batch 的梯度累加后统一 optimizer.step。
         有效 batch size = ``len(sft_batches)``。
         """
         assert isinstance(self.model, Qwen35HybridTextModel)
@@ -622,7 +611,7 @@ class _Qwen35SFTTrainingMethods:
             _count_sft_valid_tokens(micro_batch["labels"]) for micro_batch in chunk_batches
         ]
         accumulation_weights = _normalized_accumulation_weights(valid_token_counts)
-        # 边界（防呆，§2.3）：整批无有效监督 token ⇒ 无 loss 可算。不得除零、不得静默
+        # 边界（防呆）：整批无有效监督 token ⇒ 无 loss 可算。不得除零、不得静默
         # 产出 0 梯度却继续推进 optimizer（那会把"这一步没学到任何东西"伪装成成功）。
         if sum(valid_token_counts) == 0:
             raise RuntimeError(
@@ -643,13 +632,13 @@ class _Qwen35SFTTrainingMethods:
         records: list[dict[str, Any] | None] = [None for _ in range(chunk_count)]
         finite_flags = [True for _ in range(chunk_count)]
         loss_values = [0.0 for _ in range(chunk_count)]
-        # ── 机制探针 #1（2026-09-23 裁定）：PP **交换张量**的只读读数 ────────────────
+        # ── 机制探针（2026-09-23 裁定）：PP **交换张量**的只读读数 ────────────────
         # 为什么必须**在交换点就地取数**：`stage_input`/`grad_output` 在 backward 结束后即被
         # 释放（`records[chunk_idx] = None`），**事后取不到**。
         # 成本与纪律：每 chunk ≤4 个张量 × (isfinite + max|·|) 两次本地归约；**不改张量、
         # 不改数值、无任何集合通信**；读数**只进诊断行**（首步探针 / 失败步 /
         # 梯度范数超阈值的步，见 ``want_detail``）⇒ 健康步不新增行、不新增键
-        # （见 tests/flow/backend/native/trainer/test_grad_fail_closed.py 的钉子）。
+        # （钉子）。
         exchange_readings: list[dict[str, Any]] = []
         # #1b（2026-09-23 裁定）：**发送完成后**再读一次同一 buffer，用于分离
         # "我们的读数时刻不对（仪器问题甲）" 与 "通信真不保真（乙）"。
@@ -663,7 +652,7 @@ class _Qwen35SFTTrainingMethods:
 
         # #1a（2026-09-23 裁定）：取数点移进 PipelineComm 的**真 send/recv 张量**处
         # （send 在 contiguous 之后、isend 之前；recv 在 wait 完成之后），并由 comm 在
-        # 每个诊断步的**首个**取样点做**一次性** `torch.cuda.synchronize()`
+        # 每个诊断步的**首个**取样点做**一次性** torch.cuda.synchronize
         # （`diag_sync_once`）⇒ 读与写不再竞争。
         chunk_ref = {"idx": 0}
 
@@ -834,7 +823,7 @@ class _Qwen35SFTTrainingMethods:
         # （``finite`` 仅在 ``pp_rank == pp_size-1`` 上赋值，其余 rank 恒 True），
         # 而 T018 逐 rank 实测 rank2 在 step3 已有 ``grad_norm_mean=nan`` 却
         # ``optimizer_steps=1``/``skipped_nonfinite=0`` ⇒ NaN 梯度被照常写进权重。
-        # 判据是纯函数（``models/common/grad_probe.py::grad_gate_verdict``），可零 GPU 单测。
+        # 判据是纯函数，可零 GPU 单测。
         local_grad = self.model.gradient_finiteness_report()
         grad_nonfinite_any, grad_unpopulated_any = reduced_grad_flags(
             local_report=local_grad, distributed=dist, device=self.device
@@ -881,7 +870,7 @@ class _Qwen35SFTTrainingMethods:
         #   可能正好扰动要观测的对象。代价：健康首步的 `pp_numeric_probe` 行 `rank_grad_norms=[]`
         #   （其余字段不变——`grad_max_abs`/填充计数等由本地探针给出，不经集合通信）。
         # 注意：条件 ``not step_ok`` 由 WORLD 归约后的标志决定 ⇒ 各 rank **一致**，
-        # 因此这里的集合通信不会错配（§2.1 契约）。
+        # 因此这里的集合通信不会错配（契约）。
         rank_grad_norms: list[float] = []
         rank_grad_reports: list[dict[str, Any]] = []
         if not step_ok or _nonfinite_skip_preauthorized(
@@ -937,11 +926,11 @@ class _Qwen35SFTTrainingMethods:
                 },
             )
         if skipped_nonfinite > 0:
-            # ★ F-4 P0 修法①（宪法 §3.4：这是防线，不是退路）：首个非有限梯度
+            # ★ F-4 P0 修法①：这是防线，不是退路）：首个非有限梯度
             #   **不得**被静默跳过。此前路径继续跑完全部步、写 final checkpoint、
             #   exit=0，于是"权重从第 2 步起完全冻结"的 run 看起来是成功的。
             #   ⇒ 这里打审计 WARNING（列出逐 rank 读数），并在**没有**显式预授权
-            #   （§3.3，默认关闭）时直接硬失败——不写 final、exit≠0。
+            #   ，默认关闭）时直接硬失败——不写 final、exit≠0。
             # ★ R1（2026-09-23）：**先落盘诊断行、再 raise**。此前 raise 早于
             #   ``_build_sft_metrics`` ⇒ 触发失败的那一步**没有任何 rank_metrics 行**
             #   （T018 实测：4 步有读数、崩溃的第 5 步零行 ⇒ 取证只能靠推理）。
@@ -1029,10 +1018,10 @@ class _Qwen35SFTTrainingMethods:
         comm: PipelineComm | None = None,
         tag: int = 0,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, Any | None]:
-        """PP forward pass for SFT — delegates to the unified PP forward.
-
-        SP / async-P2P / position_ids / tag 语义由 :meth:`_pipeline_forward_hidden`
-        （pipeline_forward.py）集中维护，避免多套 PP forward 漂移。
+        """
+        PP forward pass for SFT — delegates to the unified PP forward.
+        SP / async-P2P / position_ids / tag 语义由
+        集中维护，避免多套 PP forward 漂移。
         """
         assert isinstance(self.model, Qwen35HybridTextModel)
         assert self.tp_state is not None
@@ -1055,4 +1044,4 @@ class _Qwen35SFTTrainingMethods:
 
 # ── SFT batch collation ──────────────────────────────────────────────────────
 # collate_sft_batch / collate_sft_text_batch / collate_sft_multimodal_batch /
-# count_media_types_from_messages 已迁入本目录 helpers.py（纯函数，受 mypy 检查）。
+# count_media_types_from_messages 已迁入本目录（纯函数，受 mypy 检查）。

@@ -41,7 +41,7 @@ class SafetensorIndex:
                 for key in load_file(str(file), device="cpu").keys():
                     self.weight_map[key] = file.name
         # ⛔ 不是业务数据结构：这是**外部 safetensors 文件格式**的内存页缓存
-        #   （`load_file()` 原样返回整文件、`get()` 原样按 key 取出）⇒ 不建模（宪法 §9.1 的例外）。
+        #   （load_file 原样返回整文件、get 原样按 key 取出）⇒ 不建模（例外）。
         self._cache: dict[str, dict[str, torch.Tensor]] = {}
 
     def get(self, name: str) -> torch.Tensor:
@@ -298,10 +298,10 @@ def _selected_token_log_probs_from_hidden(
     *,
     vocab_chunk_size: int = 32768,
 ) -> torch.Tensor:
-    """兼容转发：实现单一真相源在 ``ripple.loss.masked_token_log_probs_from_hidden``。
-
+    """
+    兼容转发：实现单一真相源在。
     本函数保留旧签名（无 ignore_index——RL 的 output_ids 全为有效 token），
-    内部委托共享实现（宪法 §1.4 单一真相源，避免 RL/SFT 双实现分叉）。
+    内部委托共享实现（单一真相源，避免 RL/SFT 双实现分叉）。
     """
     from graspo.ripple.loss import masked_token_log_probs_from_hidden
 
@@ -776,19 +776,17 @@ def _torch_recurrent_gated_delta_rule(
 def _gather_sequence_positions(
     hidden_states: torch.Tensor, row_indices: torch.Tensor
 ) -> torch.Tensor:
-    """按行取**一个**序列位置：``(B, S, H)`` + ``(B,)`` ⇒ ``(B, 1, H)``（b1，缺陷 P6）。
-
+    """
+    按行取**一个**序列位置：``(B, S, H)`` + ``(B,)`` ⇒ ``(B, 1, H)``（b1，缺陷 P6）。
     **语义保证（"逐位一致"）**：``norm``（沿最后一维做统计）与 ``lm_head``（逐 token
     线性）都是**逐位置独立**的算子 ⇒ "先取行再算" 与 "全序列算完再按同一索引取行"
     在同样的输入值上**逐位相同**。这一点由
-    ``tests/flow/backend/native/models/test_lm_head_last_only.py`` 用真实 norm/lm_head 钉住。
-
+    用真实 norm/lm_head 钉住。
     **为什么必须存在**：末 stage 在 rollout prefill 上对**整条序列**做 lm_head 会物化
     ``(B, S, vocab)`` 的 logits —— T035 形状下 `(64, 2052) × 248320` = 60–93 GiB，
     80GB 卡**物理不可能**（2026-09-22 实测：`torch.OutOfMemoryError: Tried to allocate
-    60.74 GiB @ model.py lm_head`）。而调用方本来就只取末位 ⇒ 全序列 logits 是纯浪费。
-
-    边界校验（§2.3）：形状不符/索引越界**当场报错**，不静默算错。
+    60.74 GiB @ lm_head`）。而调用方本来就只取末位 ⇒ 全序列 logits 是纯浪费。
+    边界校验：形状不符/索引越界**当场报错**，不静默算错。
     """
     if hidden_states.ndim != 3:
         raise ValueError(
@@ -832,7 +830,7 @@ def _broadcast_and_pad_finished(
 ) -> torch.Tensor:
     # 只在 TP 组内广播 next_token，禁止落到默认 WORLD 组：DP=2+TP=2 下不同 DP
     # 组序列长度不同，WORLD 广播会让跨 DP 组 rank 发生 SeqNum 错位死锁
-    # （§1.1 模块边界 / §2 防呆）。tp_group 为空（如单卡/pp 路径）时不做广播。
+    # （模块边界 /防呆）。tp_group 为空（如单卡/pp 路径）时不做广播。
     #
     # 两个边界（远端机实测 `T030` DP=4/TP=1 复现）：
     # - **TP=1 时根本没有可广播的对端**：tp_group 只含本 rank 一个成员，广播是恒等

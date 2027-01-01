@@ -57,7 +57,7 @@ class _Qwen35GenerationMethods:
         assert self.model is not None
         assert self.tokenizer is not None
         tool_batches = _normalize_tool_batches(tool_batches, len(message_batches))
-        # chat 模板参数唯一归一（默认关闭 thinking，§1.4/§2.2）
+        # chat 模板参数唯一归一（默认关闭 thinking）
         chat_template_kwargs = rollout_chat_template_kwargs(chat_template_kwargs)
         if self._is_pipeline_parallel():
             return self._pipeline_generate_groups(
@@ -86,7 +86,7 @@ class _Qwen35GenerationMethods:
         )
         tokenize_sec = time.monotonic() - tokenize_started_at
         rollout_started_at = time.monotonic()
-        # 停止 token 的唯一来源；pad 与 eos 语义显式分开（§2.2）
+        # 停止 token 的唯一来源；pad 与 eos 语义显式分开
         stop_token_ids = stop_ids_tensor(self.tokenizer, self.device)
         pad_token_id = int(
             self.tokenizer.pad_token_id
@@ -204,8 +204,8 @@ class _Qwen35GenerationMethods:
         chat_template_kwargs: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> list[NativeGeneration]:
-        """Generate completions for multimodal :class:`Sample` objects (TP/PP).
-
+        """
+        Generate completions for multimodal objects (TP/PP).
         ``**kwargs`` 接收基类 ``BaseGraspoFlowAdapter.generate_sample_groups``
         的扩展参数，保持接口兼容；当前实现不使用额外的 kwargs。
         """
@@ -223,7 +223,7 @@ class _Qwen35GenerationMethods:
             raise ValueError(
                 "generate_sample_groups expects every sample to contain image/video media"
             )
-        # chat 模板参数唯一归一（默认关闭 thinking，§1.4/§2.2）
+        # chat 模板参数唯一归一（默认关闭 thinking）
         chat_template_kwargs = rollout_chat_template_kwargs(chat_template_kwargs)
         if self._is_pipeline_parallel():
             return self._pipeline_generate_multimodal_groups(
@@ -411,7 +411,7 @@ class _Qwen35GenerationMethods:
         attention_mask = encoded["attention_mask"].to(self.device).bool()
         prompt_len = int(input_ids.shape[1])
         prompt_lens = [int(mask.sum().item()) for mask in attention_mask]
-        # 停止 token 的唯一来源；pad 与 eos 语义显式分开（§2.2）
+        # 停止 token 的唯一来源；pad 与 eos 语义显式分开
         stop_token_ids = stop_ids_tensor(self.tokenizer, self.device)
         pad_token_id = int(
             self.tokenizer.pad_token_id
@@ -945,7 +945,7 @@ class _Qwen35GenerationMethods:
         encoded = self.tokenizer(
             prompt_texts, truncation=True, max_length=max_prompt_length, padding=False
         )
-        # 停止 token 的唯一来源；pad 与 eos 语义显式分开（§2.2）
+        # 停止 token 的唯一来源；pad 与 eos 语义显式分开
         stop_token_ids = stop_ids_tensor(self.tokenizer, self.device)
         pad_token_id = int(
             self.tokenizer.pad_token_id
@@ -1018,7 +1018,7 @@ class _Qwen35GenerationMethods:
         top_p: float,
         chat_template_kwargs: dict[str, Any] | None = None,
     ) -> list[NativeGeneration]:
-        """Pipeline-parallel generate for multimodal :class:`Sample` batches (PP decode)."""
+        """Pipeline-parallel generate for multimodal batches (PP decode)."""
         assert self.model is not None
         assert self.tokenizer is not None
         self.model.eval()
@@ -1054,7 +1054,7 @@ class _Qwen35GenerationMethods:
         attention_mask = encoded["attention_mask"].to(self.device).bool()
         prompt_len = int(input_ids.shape[1])
         prompt_lens = [int(mask.sum().item()) for mask in attention_mask]
-        # 停止 token 的唯一来源；pad 与 eos 语义显式分开（§2.2）
+        # 停止 token 的唯一来源；pad 与 eos 语义显式分开
         stop_token_ids = stop_ids_tensor(self.tokenizer, self.device)
         pad_token_id = int(
             self.tokenizer.pad_token_id

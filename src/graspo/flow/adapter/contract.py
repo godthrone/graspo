@@ -1,37 +1,4 @@
-"""flow.adapter.contract — ★ 算法 ↔ 后端的**对接契约**（形状 + 三条不变量）。
-
-**一名一物**（P0 消歧后）：本模块所在的 ``flow/adapter/`` 专指「算法与后端之间的对接
-契约」；**不是**「模型 / LoRA 适配」（``flow/backend/native/models/<m>/model_adapter.py``），
-**不是**「并行度」（``flow/backend/parallel_degree.py``）。
-
-## 契约是什么（§1.2 接口边界）
-
-后端（native / msswift）必须交出**同型**的 :class:`RolloutGroup`；算法层（``ripple/``）
-只认这个形状。契约**不做**生成、通信、分片，也**不做**算法判定。
-
-## 三条硬不变量（§2.1 契约即防呆 / §2.3 边界校验即防呆）
-
-| # | 不变量 | 违反时 |
-|:--:|---|---|
-| **I1** | **组完整性 = G 条齐**：一个组的 ``completions`` 条数必须 ``== group_size``，且同属一个 ``group_key`` | **显式失败**（:class:`IncompleteGroupError`），不得静默丢弃 / 填充 / 切片 |
-| **I2** | **奖励 ↔ 样本按键对齐**：``reward[i]`` 属于 ``completion[i]``，键 = :func:`sample_key`；**禁用按行号回退** | **显式失败**（:class:`AlignmentError`） |
-| **I3** | **不完整组必须显式失败**：组清单里不允许出现 ``len < group_size`` 的组（**不是过滤，是失败** —— 是防线不是退路，§3.4） | **显式失败**（:class:`IncompleteGroupError`） |
-
-另有一条 **β1 专用**断言 :func:`assert_group_partition`（整组不拆 / 全局组集合不变 /
-各分片组数差 ≤ 1），供 P4 的均衡分配接线使用。
-
-★ 以及一条 **rollout 分卡专用**的**装配点契约** :func:`assert_assembled_group_complete`
-（`report.md` §7.4 / X-09）：分卡把**组内 rollout 维**切成 ``G//m`` ⇒ 在把组交给算法层
-**之前**必须跨卡拼齐 G 条。⛔ 它**不放宽 I1** —— I1 的原文与机核
-（:func:`assert_complete_group`）**一字不动**；变的只是"G 条齐在哪一层被断言"。
-交付点由 :data:`ASSEMBLY_DELIVERY_POINTS` 具名登记（native = 装配后；msswift = 本进程整组）。
-
-## 边界
-
-- 本模块**只做形状与判定**，零 IO、零 torch、零通信（便于 CPU 独立单测）；
-- 具体 backend 的接线与这些断言的调用，属 P5（msswift G1/G2）与 P4（β1）；
-- 断言的**可机核验证**由验证台/测试负责（``tests/flow/adapter/test_contract.py``）。
-"""
+"""flow.adapter.contract — ★ 算法 ↔ 后端的**对接契约**（形状 + 三条不变量）。"""
 
 from __future__ import annotations
 
@@ -46,9 +13,9 @@ class ContractError(RuntimeError):
 
 
 class IncompleteGroupError(ContractError):
-    """**I1 / I3**：组不完整（条数 < G，或跨组混装）。
-
-    这是**防线**而不是**退路**（§3.4）：不完整的分片**不得**被当成一个完整的组
+    """
+    **I1 / I3**：组不完整（条数 < G，或跨组混装）。
+    这是**防线**而不是**退路**：不完整的分片**不得**被当成一个完整的组
     继续喂给算法层 —— 那会让组决策在部分组上做（实测后果：``groups_seen ≡ 1``）。
     """
 
@@ -62,20 +29,20 @@ class PartitionError(ContractError):
 
 
 class AssemblyError(ContractError):
-    """★ **装配点契约**：交给算法层的组没有从同一 dp 组的各成员处拼齐 G 条。
-
+    """
+    ★ **装配点契约**：交给算法层的组没有从同一 dp 组的各成员处拼齐 G 条。
     这不是 β1 的"分片"问题，也不是 I1 的"组形状"问题 —— 它说的是**交付点**：
     rollout 分卡（``G → G//m`` 切片）之后，组内 G 条**分散在 m 张卡上**，
     ⇒ 在把组交给算法层**之前**必须先把它们拼齐。拼不齐 = **显式失败**
     （⛔ 绝不允许算法层在"部分组"上做决策 —— 那正是
-    :class:`IncompleteGroupError` docstring 点名的事故 ``groups_seen ≡ 1``）。
+    docstring 点名的事故 ``groups_seen ≡ 1``）。
     """
 
 
 #: ★ 装配点契约的**具名标识**（能力矩阵/文档引用它，避免"装配"一词散落成隐式约定）。
 ROLLOUT_SLICING_ASSEMBLY: str = "rollout_slicing_assembly"
 
-#: ★ 交付点声明（`report.md` §7.4 / X-09）：**"G 条齐"这条不变量只有一份**（I1），
+#: ★ 交付点声明/ X-09）：**"G 条齐"这条不变量只有一份**（I1），
 #: 变的只是"它在哪一层被断言"。两个 backend 的交付点**不同**，故必须具名登记。
 ASSEMBLY_DELIVERY_POINTS: dict[str, str] = {
     "native": "装配后（决策前一次 dp_group all_gather 把各卡切片拼成整组 G 条）",
@@ -84,8 +51,8 @@ ASSEMBLY_DELIVERY_POINTS: dict[str, str] = {
 
 # ── 形状 ─────────────────────────────────────────────────────────────────────
 def sample_key(group_key: str, completion_index: int) -> str:
-    """奖励 ↔ 样本的**唯一键**（I2 的单一真相源，§1.4）。
-
+    """
+    奖励 ↔ 样本的**唯一键**（I2 的单一真相源）。
     键由 ``(group_key, completion_index)`` 决定，与"这一条在本地切成什么样、
     排在列表第几位"**无关** —— 这正是禁止按行号回退的原因。
     """
@@ -137,12 +104,11 @@ def assert_complete_group(group: RolloutGroup) -> None:
 
 # ── I2：奖励 ↔ 样本按键对齐 ──────────────────────────────────────────────────
 def assert_aligned(group: RolloutGroup) -> None:
-    """**I2**：奖励键集合 == completion 键集合（一一对应），否则显式失败。
-
-    禁止"长度不匹配就按行号配对"——那是双真相源（§1.4），实测会造成奖励错位。
-
+    """
+    **I2**：奖励键集合 == completion 键集合（一一对应），否则显式失败。
+    禁止"长度不匹配就按行号配对"——那是双真相源，实测会造成奖励错位。
     Raises:
-        AlignmentError: 奖励缺失、键集合不等、或出现组外键。
+    AlignmentError: 奖励缺失、键集合不等、或出现组外键。
     """
     if group.rewards is None:
         raise AlignmentError(
@@ -216,19 +182,17 @@ def assert_assembled_group_complete(
     group_size: int,
     dp_size: int,
 ) -> None:
-    """**装配点契约**：跨卡拼齐的槽位必须**恰为** ``0..G−1`` 各一次。
-
+    """
+    **装配点契约**：跨卡拼齐的槽位必须**恰为** ``0..G−1`` 各一次。
     :param group_key: 组标识（仅用于报错定位）。
     :param slots: 跨卡收集到的 ``(dp_rank, rollout_slot)`` 二元组（**顺序无关** ——
-        键语义天然支持乱序/跨卡，:func:`sample_key` 同源）。
+    键语义天然支持乱序/跨卡，同源）。
     :param group_size: 算法组大小 ``G``（= ``training.rollout_group_size``）。
     :param dp_size: 切片数 ``m``（= ``native.dp_size``）。
-
-    语义（`report.md` §7.4 / X-09）：**"G 条齐"只有一份不变量（I1）**，本函数断言的是
+    语义/ X-09）：**"G 条齐"只有一份不变量（I1）**，本函数断言的是
     "它**在哪一层**被断言" —— 必须在**把组交给算法层之前**。
-
     Raises:
-        AssemblyError: 槽位有缺 / 有重 / 越界 / ``G`` 与 ``m`` 不自洽。
+    AssemblyError: 槽位有缺 / 有重 / 越界 / ``G`` 与 ``m`` 不自洽。
     """
     if int(group_size) < 1:
         raise AssemblyError(f"group_size 必须 >= 1，得到 {group_size!r}")

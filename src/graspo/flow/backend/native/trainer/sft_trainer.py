@@ -1,7 +1,4 @@
-"""SFT 训练循环，复用 GraspoFlow 基础设施（TP/PP、模型加载、LoRA、checkpoint）。
-
-不依赖任何 RL 模块（reward/advantage/buffer/rollout）。
-"""
+"""SFT 训练循环，复用 GraspoFlow 基础设施（TP/PP、模型加载、LoRA、checkpoint）。"""
 
 import json
 import logging
@@ -28,15 +25,14 @@ from graspo.ripple.data import SFTTokenized, sft_tokenize
 
 
 class SFTTrainer:
-    """SFT (Supervised Fine-Tuning) 训练器。
-
-    复用 :class:`GraspoFlowRuntime` 的全部基础设施：
+    """
+    SFT (Supervised Fine-Tuning) 训练器。
+    全部基础设施：
     - 分布式初始化（TP/PP）
     - 模型加载 + LoRA 注入
     - Optimizer + LR scheduler
     - Checkpoint 存取
     - 多模态编码
-
     只新增 SFT 特有的训练循环：tokenize → forward → cross-entropy loss → backward。
     """
 
@@ -53,47 +49,42 @@ class SFTTrainer:
         self._resume_epoch = 0
         self._resume_batch_idx = 0
         #: 因非有限梯度而**跳过优化器步**的累计次数（见
-        #: ``adapters/models/qwen35_36/training_sft.py::_record_nonfinite_skip``）。
-        #: > 0 即证明本次 run 有步权重冻结 ⇒ 不得记为成功（宪法 §3.4）。
+        #:）。
+        #: > 0 即证明本次 run 有步权重冻结 ⇒ 不得记为成功。
         self.nonfinite_grad_skips = 0
 
     def _preflight_multimodal(self) -> None:
-        """多模态视觉塔预检（纯逻辑，不触 GPU、不加载数据）。
-
-        接线理由：SFT 确实走多模态批次（``training_sft.py`` 用
+        """
+        多模态视觉塔预检（纯逻辑，不触 GPU、不加载数据）。
+        接线理由：SFT 确实走多模态批次
         ``deferred_multimodal`` 判定并调 ``assert_sft_batch_has_multimodal``），
         但此前**没有**任何运行期预检——GRASPO 路径有 ``run_multimodal_preflight``，
         SFT 没有 ⇒ "视觉塔冻死"（视觉塔全部参数 ``requires_grad=False`` 却照训）
         会在整个 SFT 训练里静默发生。
-
         这里复用 GRASPO **同一套纯逻辑判据**（``preflight`` 模块），不新造第二套：
         - ``assert_lora_vision_targets_trainable``：配置期判定视觉塔是否有可训载体
-          （报错直接点名该改哪个键）；
+        （报错直接点名该改哪个键）；
         - ``assert_vision_tower_trainable``：加载后判定"声明了视觉 + **本 rank 持有
-          embedding 层**的 rank 上视觉塔必须真的存在且可训"。
-
-        **两条判据都按 ``tuner_type`` 分派（宪法 §2.3）**：
+        embedding 层**的 rank 上视觉塔必须真的存在且可训"。
+        **两条判据都按 ``tuner_type`` 分派**：
         - ``lora``：可训载体 = LoRA 矩阵 ⇒ 要求 ``visual.*`` target 命中；
         - ``full``：不构造 LoRA 矩阵（``lora_r=0``），可训载体 = 视觉塔参数自身
-          （``build_qwen35_visual_tower`` 在全参下统一解开 ``requires_grad``）⇒
-          要求塔内至少一个 ``requires_grad=True`` 的参数。
+        （``build_qwen35_visual_tower`` 在全参下统一解开 ``requires_grad``）⇒
+        要求塔内至少一个 ``requires_grad=True`` 的参数。
         全参档按生成器设计不写 ``lora`` 段（``target_preset`` 只是 schema 默认值
-        ``core/schema.py:240``），所以旧判据在全参下必然误报（T017/T018 实测）。
-
+        ），所以旧判据在全参下必然误报（T017/T018 实测）。
         **``owns_embeddings`` 必须按本 rank 的 PP 位置派生**：SFT **并非**"先于 PP
-        切分"（``train()`` 先 ``runtime.setup()`` 装载 PP 分片模型，再调本方法），
+        切分"（train 先 runtime.setup 装载 PP 分片模型，再调本方法），
         因此 pp_rank≥1 的 rank 上 ``model.visual is None`` 属设计正常
-        （``placement_plan.py:135`` + ``model.py:108``）——写死 ``True`` 会把设计正常
+        （+）——写死 ``True`` 会把设计正常
         判成故障（T017/T018 的 rank1..N-1）。
-
         **放行条件（不得误伤纯文本模型 / 语言-only 配置）**：
         ``config.has_vision_config`` 为 False 时两条判据都直接返回——
         纯文本模型与语言-only 配置零开销、零误伤。
-
         :raises ValueError: 模型有视觉塔但（LoRA 模式下）目标里没有一个视觉模块，
-            或声明了视觉塔却没有可用的视觉占位 token
+        或声明了视觉塔却没有可用的视觉占位 token
         :raises RuntimeError: 模型声明了视觉、本 rank 持有 embedding、却无视觉塔或
-            该塔在本次模式下不可训
+        该塔在本次模式下不可训
         """
         from graspo.flow.backend.native.trainer.preflight import (
             assert_lora_vision_targets_trainable,
@@ -122,7 +113,7 @@ class SFTTrainer:
             model,
             model_config,
             # 视觉塔按 PP 设计只存在于 embedding stage（pp_rank==0，见
-            # placement_plan.py:135）；写死 True 会在 pp_rank≥1 上误判。
+            # ）；写死 True 会在 pp_rank≥1 上误判。
             # 直读 pp_rank（native TransformerModelAdapter 的固有属性，setup 后为真实值）：
             # 不设缺省——适配器没有该属性属于契约不符，应显式报错而不是默默按 0 处理。
             owns_embeddings=int(adapter.pp_rank) == 0,
@@ -136,8 +127,8 @@ class SFTTrainer:
         self.runtime.validate()
         # ── 建模前播种（DP 副本初值一致性）──────────────────────────────────
         #
-        # ``runtime.setup()`` 里会构造模型并随机初始化 LoRA ``lora_a``
-        # （``kaiming_uniform_``，``lora/lora_linear.py:129-131``）。DP 只同步
+        # runtime.setup 里会构造模型并随机初始化 LoRA ``lora_a``
+        # （``kaiming_uniform_``）。DP 只同步
         # **更新量**、不同步初值 ⇒ 各副本若从不同 RNG 状态建模，``lora_a`` 的初值差
         # 会被**永久保留**，训练完各副本仍不一致、产物不可合并（实测 dp=4：
         # ``lora_a`` 110/110 键互不相同）。
@@ -153,7 +144,7 @@ class SFTTrainer:
         _set_model_init_seed(int(self.config.training.seed))
         self.runtime.setup()
         # 输出目录准备必须在 **runtime.setup() 之后**：只有进程组就绪，才能做到
-        # "只 primary rank 清目录 + 其余 rank 等待"（§1.4 单一入口，修 T030 run2 的
+        # "只 primary rank 清目录 + 其余 rank 等待"（单一入口，修 T030 run2 的
         # 多 rank 并发 rmtree 竞态）。语义不变：overwrite=False 且目录非空仍
         # fail-closed；只是这条拒绝现在发生在模型装载之后（§⑪ 已登记）。
         from graspo.flow.backend.native.trainer.helpers import prepare_output_dir_once
@@ -170,9 +161,9 @@ class SFTTrainer:
         _log = logging.getLogger("graspo.sft_trainer")
 
         # 多模态预检（防线，纯逻辑、不触 GPU）：SFT 路径此前**没有**运行期预检，
-        # 而它确实走多模态批次（见 training_sft.py 的 assert_sft_batch_has_multimodal），
+        # 而它确实走多模态批次（assert_sft_batch_has_multimodal），
         # 于是"视觉塔冻死"会在整个 SFT 里静默训练。这里复用 GRASPO 已有的同一套
-        # 纯逻辑判据（单一真相源 §1.4），不新造第二套。
+        # 纯逻辑判据（单一真相源），不新造第二套。
         self._preflight_multimodal()
 
         # 加载并 tokenize 数据（所有 rank 各自执行，因为 train_batch_sft 在所有 rank 上调用）
@@ -340,7 +331,7 @@ class SFTTrainer:
                                 "step": self.global_step,
                                 "epoch": epoch,
                                 "batch": batch_idx,
-                                # 全局口径（rank_metrics 的同一真相源，§1.4）
+                                # 全局口径（rank_metrics 的同一真相源）
                                 "loss": global_loss,
                                 "grad_norm": global_grad,
                                 "loss_scope": "global",
@@ -421,9 +412,9 @@ class SFTTrainer:
             self.runtime.close()
 
     def _assert_no_frozen_steps(self) -> None:
-        """落盘前的最后一道防线：权重冻结过 ⇒ 绝不写 ``final``。
-
-        即使预授权（§3.3）允许"跳过并继续"，那份 checkpoint 也**不能**被当成
+        """
+        落盘前的最后一道防线：权重冻结过 ⇒ 绝不写 ``final``。
+        即使预授权允许"跳过并继续"，那份 checkpoint 也**不能**被当成
         一次成功训练的产物落盘——否则产物齐全 + exit=0 会让判定层（与人类）
         把坏 run 记成好 run。这正是 F-4 实测缺陷的最后一环。
         """
@@ -536,12 +527,11 @@ class SFTTrainer:
         return self.runtime.is_primary()
 
     def _sft_health(self, metrics: dict[str, Any]) -> dict[str, Any]:
-        """SFT 侧的健康检查（复用 RL 侧的 :func:`training_health`，单一真相源）。
-
+        """
+        SFT 侧的健康检查（复用 RL 侧的，单一真相源）。
         F-4 P0 修法②：**SFT 训练器此前从不调用 ``training_health``**——只有 RL 侧
-        （``flow/backend/native/trainer/optimize.py``）调用，于是 ``nonfinite_loss_or_grad`` 这个
+        调用，于是 ``nonfinite_loss_or_grad`` 这个
         退化信号在 SFT 上从未被评估过。
-
         SFT 没有 reward/advantage（那三项判据在 RL 侧），因此按契约传入空的
         reward 字段：``training_health`` 只在 ``attempt_group_count > 0`` /
         ``count >= 10`` 时才检查 reward，空字典天然跳过，不产生假信号。
@@ -556,17 +546,15 @@ class SFTTrainer:
 
 
 def create_native_sft_trainer(config: GraspoConfig, selection: Any = None) -> SFTTrainer:
-    """native 后端的 SFT 训练器工厂（供 ``graspo.sft_backends`` 注册表发现）。
-
+    """
+    native 后端的 SFT 训练器工厂（供 ``graspo.sft_backends`` 注册表发现）。
     调用契约：``factory(config, selection) -> 含 train(smoke=bool) 的训练器``。
-
     Args:
-        config: GraspoConfig 实例。
-        selection: BackendSelection 实例（native SFT 不需要它做分派，
-            保留该参数以与其它后端工厂签名一致，保证注册表可统一调用）。
-
+    config: GraspoConfig 实例。
+    selection: BackendSelection 实例（native SFT 不需要它做分派，
+    保留该参数以与其它后端工厂签名一致，保证注册表可统一调用）。
     Returns:
-        ``SFTTrainer`` 实例；``train(smoke=...)`` 由 ``cli/train_worker.py`` 驱动。
+    ``SFTTrainer`` 实例；``train(smoke=...)``驱动。
     """
     if config.train_method != "sft":
         raise ValueError(

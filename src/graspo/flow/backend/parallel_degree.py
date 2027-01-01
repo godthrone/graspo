@@ -1,20 +1,4 @@
-"""flow.backend.parallel_degree — ★ 并行度（dp/tp/pp 的规模与秩）的**单一真相源**。
-
-★★ 一名一物（adapter 三义消歧之第 2 义）：
-代码里原先写作 ``self.adapter.dp_size`` / ``self.adapter.dp_rank`` 的，**就是并行度**，
-不是"算法↔后端对接契约"（``flow/adapter/``），也不是"模型 / LoRA 适配"
-（``flow/backend/native/models/<m>/model_adapter.py``）。并行度是**后端设施**的量：
-它描述"这次运行把模型铺在多少 rank 上、本进程是哪个"，与算法和模型族都无关。
-
-因此：
-- 类型改名 :class:`ParallelDegree`（不再叫 adapter）；
-- 落位 ``flow/backend/``（跨 backend 抽象，不是某个 backend 的私有物）；
-- 模型适配器只**持有一个** ``ParallelDegree``（``self.parallel``），不再自己散存
-  ``dp_size`` / ``dp_rank`` / ``tp_*`` / ``pp_*`` 九個字段（宪法 §1.4）。
-
-值来源：``config.native.{tp_size,dp_size,pp_size}``（世界大小与各维规模）与
-``flow/backend/native/parallel/state.py::GraspoFlowState``（setup 后的真实规模与秩）。
-"""
+"""flow.backend.parallel_degree — ★ 并行度（dp/tp/pp 的规模与秩）的**单一真相源**。"""
 
 from __future__ import annotations
 

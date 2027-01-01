@@ -1,12 +1,4 @@
-"""LoRA 权重 IO：PEFT adapter → native 模型的 warm-start 注入。
-
-**职责边界（本次拆分后）**：本模块只负责"把一个标准 PEFT/LoRA adapter 的权重注入
-native 模型"（warm-start / 续训初始化）。
-
-**已迁出**：checkpoint → ``merged-hf`` / ``peft-adapter`` 的**导出**子集已搬入
-``src/graspo/export/exporters/native_lora.py``（导出是跨后端的标准功能，不属单后端目录）；
-``prepare_output_dir`` 的**唯一实现**升格为 ``graspo/export/paths.py``。
-"""
+"""LoRA 权重 IO：PEFT adapter → native 模型的 warm-start 注入。"""
 
 import json
 from pathlib import Path
@@ -246,9 +238,9 @@ def _slice_graspo_peft_tensor(
 
 
 def save_lora_adapter(model: torch.nn.Module, tokenizer: Any, output_dir: str | Path) -> None:
-    """保存 LoRA adapter 和 tokenizer（兼容 DDP 包装和 HF 接口）。
-
-    ★ 输出目录防呆的唯一实现在 ``graspo.export.paths``（本模块不再自带一份，§1.4）；
+    """
+    保存 LoRA adapter 和 tokenizer（兼容 DDP 包装和 HF 接口）。
+    ★ 输出目录防呆的唯一实现在（本模块不再自带一份）；
     在函数体内延迟 import，避免训练栈模块级依赖导出包。
     """
     from graspo.export.paths import prepare_output_dir

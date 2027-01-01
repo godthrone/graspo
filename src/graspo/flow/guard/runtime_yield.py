@@ -1,14 +1,4 @@
-"""flow.guard.runtime_yield — **运行期退让**检测（设施操作，B10）。
-
-★ 为什么运行期不能用 ``util == 0``：起跑后**我们自己的进程**就在算 ⇒ util>0 是正常的。
-运行期判据改为（纯策略在 ``core.gpu_guard.evaluate_runtime_yield``）：
-
-① 本卡出现**非我方 PID** 的计算进程 ⇒ 退让（有人挤进来算了）；
-② 剩余显存**跌破安全余量** ⇒ 退让/停跑上报。
-
-★ 本模块**只读**：不 kill 任何进程（含我方）——退让 = 上报并由调用方**具名**
-``docker stop`` 自己的容器。
-"""
+"""flow.guard.runtime_yield — **运行期退让**检测（设施操作，B10）。"""
 
 from __future__ import annotations
 
@@ -108,12 +98,12 @@ def detect_runtime_yield(
     env: Mapping[str, str] | None = None,
     our_pids: frozenset[int] | None = None,
 ) -> YieldDecision:
-    """运行期退让判定（读真数据 + 纯判据）。
-
+    """
+    运行期退让判定（读真数据 + 纯判据）。
     :param gpu_index: 目标卡号。
     :param free_mib: 当前剩余显存（None ⇒ 只用"非我方 PID"判据）。
     :param margin_mib: 安全余量；None ⇒ 走 env/默认。
-    :param our_pids: 我方 PID 集合（注入点；None ⇒ 用 :func:`our_process_pids`）。
+    :param our_pids: 我方 PID 集合（注入点；None ）。
     :raises RuntimeError: 读数拿不到——调用方须按 fail-closed 上报。
     """
     mine = our_process_pids() if our_pids is None else our_pids

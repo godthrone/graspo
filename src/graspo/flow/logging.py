@@ -1,30 +1,4 @@
-"""Standard Python ``logging`` channel for GRASPO + shared log-file helpers.
-
-Every project must provide at least one standard ``logging`` channel using the
-four canonical levels (DEBUG / INFO / WARNING / ERROR).  This module satisfies
-that requirement while the existing ``NativeRolloutLogger`` continues to serve
-as the domain-specific structured-JSONL extension.
-
-Log-file layout
----------------
-The log folder identity comes from **config**, not from the process environment
-(§7.1/§10.1).  ``cli/train_worker.main`` binds ``config.training.run_name`` via
-:func:`set_run_id`, and because every rank loads the same YAML, all ranks share
-one ``run_id``.  All logs for that launch are written under
-``{output_dir}/logs/<run_id>/{name}``, giving a fresh, self-contained folder per
-launch (no more mixing old and new logs across restarts).  The python-logging
-files (``training.log`` /
-``error.log``) rotate at 10 MB via ``RotatingFileHandler`` (separate numbered
-files); the domain JSONL files rotate via :func:`append_jsonl_segment`.
-
-Usage::
-
-    from graspo.flow.logging import setup_logging
-    setup_logging(output_dir, rank=rank)
-    # After setup, standard logging calls work:
-    import logging
-    logging.getLogger("graspo.trainer").info("Epoch %d finished", epoch)
-"""
+"""Standard Python ``logging`` channel for GRASPO + shared log-file helpers."""
 
 import datetime
 import json
@@ -44,17 +18,16 @@ _run_id: str | None = None
 
 
 def set_run_id(run_id: str) -> None:
-    """Bind this process's log identity to a **config-derived** value (§1.4).
-
+    """
+    Bind this process's log identity to a **config-derived** value .
     Called once by the worker entry point (``cli/train_worker.main``) with
-    ``config.training.run_name`` — that field is the config's own, git-tracked
+    — that field is the config's own, git-tracked
     identifier for the run and is therefore identical on every rank (each rank
     loads the same YAML).  Binding it here means the log location has exactly
     one source: the config.
-
     Raises:
-        ValueError: empty value (防呆 §2.3 —— 空身份会静默退回环境变量/时间戳，
-            让"配置不生效"表现得和成功一样).
+    ValueError: empty value (防呆—— 空身份会静默退回环境变量/时间戳，
+    让"配置不生效"表现得和成功一样).
     """
     global _run_id
     text = str(run_id or "").strip()
@@ -64,19 +37,17 @@ def set_run_id(run_id: str) -> None:
 
 
 def get_run_id() -> str:
-    """Return the launch-scoped run id shared by all ranks in this process.
-
-    **Resolution order (single authority, §1.4):**
-
-    1. :func:`set_run_id` — the config-derived value bound by the worker entry
-       point (``training.run_name``).  This is the normal path.
+    """
+    Return the launch-scoped run id shared by all ranks in this process.
+    **Resolution order (single authority,):**
+    1. — the config-derived value bound by the worker entry
+    point (``training.run_name``).  This is the normal path.
     2. Process-local timestamp — standalone/unit-test use.
-
-    §10.1: the log folder is part of the run's on-disk output, so its identity
+    : the log folder is part of the run's on-disk output, so its identity
     must come from config, not from the process environment.  The transitional
     ``GRASPO_RUN_ID`` environment variable that used to be honoured here was
     removed outright — a second source for an artifact path is a dual source of
-    truth (§1.4), and the deprecation window it was kept for has closed (§18.1).
+    truth , and the deprecation window it was kept for has closed .
     """
     global _run_id
     if _run_id is not None:
@@ -86,17 +57,16 @@ def get_run_id() -> str:
 
 
 def run_log_id(run_name: str) -> str:
-    """Derive the **rank-consistent** log-folder id from a config run name (§1.4).
-
+    """
+    Derive the **rank-consistent** log-folder id from a config run name .
     Why not use ``run_name`` verbatim: ``cli/train_worker.main`` runs once per rank,
-    and each rank loads the YAML in its own process.  ``schema.training.run_name``
+    and each rank loads the YAML in its own process.
     keeps the auto-generated form ``graspo_<YYYYmmdd_HHMMSS>`` (mirroring the
     pre-existing ``output_dir`` derivation), so the folder name must be the
     **timestamp part**, which is identical on every rank because every rank reads
     the same config file.  Using the raw ``run_name`` would also work for
     consistency but would drop the ``YYYYMMDD-HHMMSS`` folder shape that existing
     tooling greps for.
-
     ``run_name`` is never empty at this point (``TrainingConfig._validate_output_dir``
     derives it from ``output_dir`` when unset), so the last-resort fallback below is
     unreachable in practice and only guards a hand-constructed config object.
@@ -117,21 +87,21 @@ def run_log_dir(output_dir: str | Path) -> Path:
 
 
 def rank_metrics_filename(rank: int) -> str:
-    """Return the per-rank ``rank_metrics`` side-channel filename (**single source**).
-
-    Read by the collector (``scripts/collect_results.py`` globs
+    """
+    Return the per-rank ``rank_metrics`` side-channel filename (**single source**).
+    Read by the collector (globs
     ``rank_metrics.rank_*.jsonl``) and written by the training side.  Keeping the
     format in one place means a new writer (e.g. the per-rank first-step probe)
     cannot invent a second spelling the collector would silently miss
-    (§1.4 single source of truth / §2.2 explicit).
+    (single source of truth / explicit).
     """
     return f"rank_metrics.rank_{int(rank):05d}.jsonl"
 
 
 def rotating_append(path: Path, line: str) -> Path:
-    """Append ``line``, rotating to a new numbered file past ``MAX_LOG_BYTES``.
-
-    ``events.jsonl`` becomes ``events.jsonl.1``, ``.2`` ... once a segment
+    """
+    Append ``line``, rotating to a new numbered file past ``MAX_LOG_BYTES``.
+    becomes, ``.2`` ... once a segment
     exceeds 10 MB.  Returns the path that was written.
     """
     seg = 0

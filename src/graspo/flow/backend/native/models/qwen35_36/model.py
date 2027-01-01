@@ -170,14 +170,13 @@ class Qwen35HybridTextModel(QwenFamilyBase):
                 param.requires_grad = "lora_" in name
 
     def sp_active(self, use_cache: bool) -> bool:
-        """本次调用是否走 SP（激活沿序列分片）。
-
+        """
+        本次调用是否走 SP（激活沿序列分片）。
         ★ 判据是**按调用**而非按构造：``use_cache=True``（rollout / 自回归生成）
         整栈退回纯 TP。原因是 KV cache 的每一步都在纯 TP 语义下读写——序列一旦
         分片，注意力只能看到本 rank 那一片，跨片的因果依赖直接丢掉。
         ``use_cache=False``（训练 / logprob）与构造期 ``self._use_sp`` 的语义不变。
-
-        PP 侧（``pipeline_forward.py`` 的 P2P 缓冲长度）必须问同一个方法，否则
+        PP 侧（P2P 缓冲长度）必须问同一个方法，否则
         stage 0 不切序列而下游按切片长度收，会立刻形状失配。
         """
         return self._use_sp and not use_cache
@@ -583,21 +582,21 @@ class Qwen35HybridTextModel(QwenFamilyBase):
         position_input_ids: torch.Tensor | None = None,
         position_ids: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, tuple[Any, ...]]:
-        """PP stage forward（1F1B），支持 SP 与多模态。
-
-        SP 语义（与 :meth:`_forward_hidden` 一致）：
+        """
+        PP stage forward（1F1B），支持 SP 与多模态。
+        SP 语义（一致）：
         - 仅 stage 0（``hidden_states is None``，embedding stage）对输入做
-          ``_scatter_sp`` 分片；中间 stage 收到的已是分片后的 hidden states。
+        ``_scatter_sp`` 分片；中间 stage 收到的已是分片后的 hidden states。
         - 最终 stage 需要完整序列输出：``apply_lm_head=True``（norm+lm_head）
-          或 ``all_gather_output=True``（仅 all_gather，供调用方做 loss）时，
-          在返回前做 ``_all_gather_sp`` 恢复完整序列。
+        或 ``all_gather_output=True``（仅 all_gather，供调用方做 loss）时，
+        在返回前做 ``_all_gather_sp`` 恢复完整序列。
         - ``position_ids`` 若由调用方（stage 0）预先计算并跨 stage 传递，
-          则直接使用（多模态 3D M-RoPE 只能在拥有 visual tower 的 stage 0
-          正确计算）。
+        则直接使用（多模态 3D M-RoPE 只能在拥有 visual tower 的 stage 0
+        正确计算）。
         - ``lm_head_row_indices``：仅 ``apply_lm_head=True`` 时生效。传入 ``(B,)``
-          的行索引后，只在**这些位置**上做 ``norm+lm_head``（返回 ``(B, 1, vocab)``），
-          避免物化整条序列的 logits（b1，缺陷 P6）。语义与"全序列算完再按同一索引
-          取行"**逐位相同**（norm/lm_head 逐位置独立）；索引在 SP all-gather 之后使用。
+        的行索引后，只在**这些位置**上做 ``norm+lm_head``（返回 ``(B, 1, vocab)``），
+        避免物化整条序列的 logits（b1，缺陷 P6）。语义与"全序列算完再按同一索引
+        取行"**逐位相同**（norm/lm_head 逐位置独立）；索引在 SP all-gather 之后使用。
         """
         # ── 确定 SP 相关的原始/补齐序列长度（跨 stage 必须一致） ──
         sp = self.sp_active(use_cache)

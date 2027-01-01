@@ -1,9 +1,4 @@
-"""Pure helpers for log payload formatting and JSON serialization.
-
-Extracted from ``logger.py`` (Type B helpers):
-these functions don't depend on ``NativeRolloutLogger``'s state and form a
-self-contained utility module for readable/raw payload construction.
-"""
+"""Pure helpers for log payload formatting and JSON serialization."""
 
 from typing import Any
 
