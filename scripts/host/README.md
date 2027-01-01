@@ -33,7 +33,7 @@ bash scripts/host/eval_a800.sh M068 auto /models/teacher-m041-merged-real 2,3 te
 
 **教师侧是什么**：OPD 档的判据② 还要「教师在训练数据集上的完全正确率」。教师 =
 文档第 3 章口径那一档（27B / SFT / LoRA / dp=1 ⇒ 本矩阵 M041）训练完成后的**合并产物**
-（33 上是 `/data/zhangzy30/models/teacher-m041-merged-real`，挂成 `/models/teacher-m041-merged-real`）。
+（宿主机上的教师权重目录，跑时挂成 `/models/teacher-m041-merged-real`）。
 教师档号由 `scripts/gen_eval.py::find_teacher_tier` 现算，⛔ 本脚本不写死；服务目录名取
 `record_checks.teacher_merge_dirname`（= `merged-hf-teacher-<教师档号>`，消费端的教师身份门槛
 认这个目录名组件），该落点不存在时脚本建软链指向 CKPT 的宿主路径。报告落
