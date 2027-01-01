@@ -1,13 +1,4 @@
-"""字符标注 → token 标注：通过 tokenizer 的 offset_mapping 映射。
-
-设计（方案 §3.3）：
-- 字符标注正确 → token 标注自动正确（offset_mapping 保证字符区间与 token 一一对应）
-- 一个 token 跨多个字符时，token 标注取各字符标注的"合并语义"：
-  - 任一字符是 E → token 标 E（错误优先，保证截断语义传导）
-  - 否则若字符包含 V → token 标 V（值优先于结构）
-  - 否则取首字符标注
-- field 取首个非 None 的字符 field
-"""
+"""字符标注 → token 标注：通过 tokenizer 的 offset_mapping 映射。"""
 
 from dataclasses import dataclass
 from typing import Any

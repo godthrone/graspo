@@ -19,7 +19,7 @@ class ParsedCompletion(BaseModel):
     extra_text: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        """兼容旧调用方（等价于 ``model_dump()``）。"""
+        """兼容旧调用方（等价于 model_dump()）。"""
         return self.model_dump()
 
 

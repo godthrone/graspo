@@ -1,12 +1,4 @@
-"""Qwen XML 工具调用格式构建 —— 算法层（ripple.parsing），零设施依赖。
-
-单一真相源：模型侧（flow）与奖励侧（ripple）都从本模块取 XML 构建函数，
-防止格式串在多处重建导致漂移（v0.14 时代的已知风险）。
-
-- build_sft_target_text: 将 target output 转为模型应生成的文本（XML 或 JSON）
-- tool_calls_to_xml: canonical tool_calls → Qwen XML
-- format_xml_param_value: 参数值 → XML 文本（bool/float 规范化）
-"""
+"""Qwen XML 工具调用格式构建 —— 算法层（ripple.parsing），零设施依赖。"""
 
 from typing import Any
 

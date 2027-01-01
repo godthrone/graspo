@@ -1,21 +1,4 @@
-"""graspo.eval — 效果评测链路（ELAM V5 数据集 + vLLM，温度锁 0）。
-
-层边界（宪法 §1.1 / §1.3）：本包是**评测域**。纯计算部分（口径判定、聚合、Δ 配对、
-checkpoint 形态识别）零设施依赖、可在 CPU 上单测；设施部分（vLLM HTTP 调用、
-权重重合并、锁卡采样）集中在各自的模块里。
-
-- `criteria.py`     — 准确率口径的单一真相源（all_right = 工具名 AND 动作方向）
-- `schema.py`       — 评测产物契约（pydantic）
-- `dataset.py`      — ELAM V5 读取 + 图像重叠检测
-- `guard.py`        — GPU 锁卡防呆 + 只采可见卡的显存采样
-- `vllm_client.py`  — vLLM Chat Completions 客户端（温度锁 0）
-- `evaluate.py`     — 聚合 + Δ 配对 + 阈值判定
-- `thresholds.py`   — 判据② 通过线的唯一读取通道（真相源 = 能力矩阵数据文件）
-- `merged_export.py`— checkpoint → merged-hf（补齐 ms-swift PEFT 缺口）
-- `orchestrator.py` — 链路编排与产物落盘
-
-公开 API 见 ``__all__``；外部使用者不需要关心内部文件划分（§8.6）。
-"""
+"""graspo.eval — 效果评测链路（ELAM V5 数据集 + vLLM，温度锁 0）。"""
 
 from graspo.eval.criteria import (
     ACCURACY_CRITERIA_SOURCE,

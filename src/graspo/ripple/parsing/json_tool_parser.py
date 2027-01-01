@@ -1,13 +1,4 @@
-"""通用 tool call 解析：跨模型标准 JSON 格式（<tool_call>{...}</tool_call>）。
-
-职责边界：
-- 本模块解析 **跨模型通用** 的 JSON tool call 格式（OpenAI 风格
-  ``{"name": ..., "arguments": {...}}``），任何模型族都可使用。
-- Qwen 特有的 XML tool call 格式（``<function=NAME>`` 语法）在
-  ``models/common/qwen_tool_parser.py``（Qwen 家族共享层），本模块不包含
-  XML 解析——v0.14 崩溃根因是正则解析 XML 被作弊模板（双 ``<tool_call>``
-  开标记）绕过，XML 路径已改为规范化 + ElementTree 严格解析，见该模块。
-"""
+"""通用 tool call 解析：跨模型标准 JSON 格式（<tool_call>{...}</tool_call>）。"""
 
 import json
 from typing import Any

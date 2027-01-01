@@ -1,28 +1,4 @@
-"""评测口径的单一真相源（accuracy criteria）。
-
-**职责**：定义"一条预测算不算对"以及"综合准确率怎么算"。全项目只有这一份口径，
-其它模块（聚合、Δ 配对、CLI、报告）只能调用这里，不得各自重算。
-
-**本文件不负责**：数据集读取（`dataset.py`）、模型推理（`vllm_client.py`）、
-产物结构（`schema.py`）、GPU 防呆（`guard.py`）。这里只有纯函数——不读文件、
-不连网络、不碰 torch，可在 CPU 上独立单测（宪法 §1.3 计算与设施分离）。
-
-**口径溯源（ELAM v3 脚本，逐项对齐，详见工位 report.md §口径对照）**
-
-- `all_right = (pred_name == gt_name) and (pred_action == gt_action)`
-  —— 工具名 AND 动作方向同时精确匹配。来源：ELAM
-  `experiments/v3-single-step/eval/run_vllm_eval.py:111`。
-- 综合准确率 = `all_right` 样本数 ÷ **有效样本数**（无 error 的样本）。
-  来源：同目录 `stat_matrix.py:19-27,47`（`n_ok` 分母，`n_err` 剔除）。
-- gt 字段路径 `targets[*].output.tool_calls[*].name` /
-  `.arguments.action_type`。来源：`run_vllm_eval.py:66-69`。
-- pred 字段路径 `choices[0].message.tool_calls[0].function.name` /
-  `.function.arguments`（JSON 串）`.action_type`。来源：`run_vllm_eval.py:101-109`。
-
-**口径版本号**：任何影响"对/错"判定或分母定义的改动都必须递增
-`ACCURACY_CRITERIA_VERSION`，并同步更新本 docstring 的溯源段落——产物里记录的
-版本号是事后复现的唯一锚点。
-"""
+"""评测口径的单一真相源（accuracy criteria）。"""
 
 from __future__ import annotations
 
@@ -138,8 +114,8 @@ def extract_prediction(message: dict[str, Any] | None) -> Prediction:
 
 
 def is_all_right(prediction: Prediction, ground_truth: GroundTruth) -> bool:
-    """口径核心：工具名 AND 动作方向同时精确匹配（v3 ``run_vllm_eval.py:111``）。
-
+    """
+    口径核心：工具名 AND 动作方向同时精确匹配（v3）。
     注意这是**严格相等**，不做大小写归一、不做同义归一。历史口径如此，
     不得擅自放宽（放宽会让准确率虚高，与历史数字不可比）。
     """
@@ -150,9 +126,9 @@ def is_all_right(prediction: Prediction, ground_truth: GroundTruth) -> bool:
 
 
 def accuracy(correct: int, valid: int) -> float:
-    """综合准确率 = 正确数 ÷ 有效样本数；有效样本数为 0 时返回 0.0。
-
-    分母只算**有效样本**（无 error 的样本），与 v3 ``stat_matrix.py`` 的
+    """
+    综合准确率 = 正确数 ÷ 有效样本数；有效样本数为 0 时返回 0.0。
+    分母只算**有效样本**（无 error 的样本），与 v3的
     ``n_ok`` 一致。错误样本既不加分子也不加分母。
     """
     if valid <= 0:

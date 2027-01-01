@@ -1,17 +1,4 @@
-"""native LoRA rank 分片（``manifest.json`` + ``rank_*.pt``）→ ``merged-hf`` / ``peft-adapter``。
-
-**形态**：F3–F6（``dp``/``tp``/``pp`` 全形态）。
-
-**职责**：把 backend 侧 ``flow/backend/native/lora/lora_io.py`` 的**导出子集**
-（``:86-213`` / ``:366-742``）**语义等价地**搬入本文件，并加上 fail-closed 边界：
-``manifest.json`` 是拓扑唯一真相源（V3/V4）、分片完备性（V5）、PP 覆盖（V6）、
-DP 副本逐键唯一性（V7）、LoRA 语义防线（V8）。
-
-**本文件不负责**：不碰 PEFT 目录、不碰全参、不做 warm-start 注入（留在 native）。
-
-⛔ 与旧实现的**唯一行为差异**：旧 ``_load_native_payloads`` 对 ``dp>1`` **静默**取
-``dp_rank==0`` 单副本；本文件改为"逐键比对一致才合、分歧即 fail-closed"（设计 §4.1 V7）。
-"""
+"""native LoRA rank 分片（+ ``rank_*.pt``）→ ``merged-hf`` / ``peft-adapter``。"""
 
 from __future__ import annotations
 
@@ -53,7 +40,7 @@ class PeftAdapterAssembly:
     tensors: dict[str, Any]
     adapter_config: dict[str, Any]
     graspo_metadata: dict[str, Any]
-    #: 回读器（由 ``_write`` 钩子注入 ``safetensors.torch.load_file``）——
+    #: 回读器（由 ``_write`` 钩子注入）——
     #: 让回读自校验不必再 import 重依赖（C3：重依赖只在 ``_load``/``_write``）。
     reader: Any = None
 
@@ -132,7 +119,7 @@ def _file_sha256(path: Path) -> str:
 
 
 #: F7（native 全参）的处置**不在本模块**：P5 落地后由
-#: :mod:`graspo.export.exporters.native_full_param` 提供真实导出器
+#: :mod:提供真实导出器
 #: （``NativeFullParamRankExporter``，单卡单分片）。
 
 
@@ -449,14 +436,14 @@ class NativeLoraRankExporter(Exporter):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 以下函数自 lora_io.py 导出子集**语义等价地**搬入（除 V5/V7 边界外逐字保留）
+# 以下函数自导出子集**语义等价地**搬入（除 V5/V7 边界外逐字保留）
 # ══════════════════════════════════════════════════════════════════════════════
 
 
 def _dedupe_dp_replicas(loaded: LoadedShards, plan: ShardPlan) -> list[dict[str, Any]]:
-    """把已通过 V7 的 DP 副本化简为每个 ``(tp,pp)`` 一份代表。
-
-    ⛔ 这不是"静默取副本"：只有当 :meth:`Exporter._check_replica_uniqueness` 已用
+    """
+    把已通过 V7 的 DP 副本化简为每个 ``(tp,pp)`` 一份代表。
+    ⛔ 这不是"静默取副本"：只有当已用
     ``Tensor.equal``（位模式等价，语义边界见 ``verify.states_identical``）证明同一
     ``(tp,pp)`` 的所有 DP 副本一致（且证据写入产物清单）时才到达这里；
     任何分歧都会在到达本函数之前 fail-closed。取代表是等价化简，不是选择。
@@ -755,9 +742,9 @@ def _merge_axis(
     merged_shape: tuple[int, ...],
     delta_shape: tuple[int, ...],
 ) -> None:
-    """★ 合并前**显式校验切片**（B12）——防"基座与 delta 不同源"被静默错并。
-
-    逐字保留自 ``lora_io.py``（该函数记录了 2026-10-12 T022 27B 的真实事故）。
+    """
+    ★ 合并前**显式校验切片**（B12）——防"基座与 delta 不同源"被静默错并。
+    逐字保留自（该函数记录了 2026-10-12 T022 27B 的真实事故）。
     """
     if stop > base_dim:
         raise ExportError(

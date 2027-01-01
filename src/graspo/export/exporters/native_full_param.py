@@ -1,58 +1,4 @@
-"""native **全参** rank 分片（``manifest.json`` + ``rank_*.pt``）→ ``merged-hf``（F7，P5）。
-
-**形态**：``format=native-full-param`` 的 native checkpoint。**实现范围**是 ``dp=1 ∧ tp=1``
-（单一 DP 副本、无 TP 行切片），**``pp`` 可以是任意值**：``pp>1`` 时按**各分片自己**的
-``placement.local_layer_indices`` 把 stage 局部层号重映射成全局层号，拼成整模型后再走同一条
-命名映射/自校验路径（见 :func:`merge_stage_states`）。``dp>1`` / ``tp>1`` 继续 **fail-closed**
-（DP 副本对账、TP 行重组都未实现，⛔ 不许静默取一个副本或一片行）。
-
-⚠ **``pp>1`` 的层号契约**（真件实测，见 :mod:`graspo.core.placement_plan`）：分片 payload 的
-``placement.local_layer_indices`` 记**全局**层号，而 ``full_param_state_dict`` 的键用**本 stage
-局部**层号（每个 stage 都从 ``layers.0.`` 起）⇒ 两个 stage 有**同名不同层**的键，按裸键名聚合
-会把它们静默并成一个。⛔ 也不许读 ``manifest.json`` 的 placement：它只记 ``rank 0`` 那一份。
-
-**它防的是什么**：全参 checkpoint 的 ``lora_state_dict`` 是**空字典**（全参模式不建 LoRA
-矩阵），权重在 ``full_param_state_dict`` 里。若把它塞进 LoRA 通道，会算出零个 delta、
-把**未训练的基座**原样写成"导出成功"的产物——这是最危险的静默失败（见
-:mod:`graspo.export.semantics`）。本模块走的是**整张权重替换**通道，并在落盘后做
-"产物 == ckpt 值"的逐元素自校验，⛔ 不允许用基座值兜底。
-
-**native → HF 命名映射的唯一权威来源**（⛔ 不猜、不手抄成第二份并行表）：
-
-- 前缀：native 参数名没有前缀；HF 侧文本塔是 ``model.language_model.``（**两层**）、
-  视觉塔 ``model.visual.``、``lm_head.weight`` 在**顶层**。
-- ``layers.N.token_mixer`` → ``layers.N.linear_attn``（线attention层）或 ``layers.N.self_attn``
-  （full-attention 层）。**按 HF 侧键名分派**即可（HF 键里已写明 ``linear_attn`` /
-  ``self_attn``），因此本模块**不需要** ``layer_types`` 表。
-- ``token_mixer.conv1d_weight`` ↔ ``linear_attn.conv1d.weight``（改名，``tp=1`` 时恒等置换）。
-- **融合**：``linear_attn.in_proj_qkv.weight = cat([q_proj, k_proj, v_proj], dim=0)``
-  —— 由 native **载入侧**的逐行切片契约定义（生产者/消费者同一份代码）：
-  ``flow/backend/native/models/common/layers.py`` 的 ``TensorParallelQwen35LinearAttention``
-  用 ``qkv_weight[0:key_dim]`` / ``[key_dim:2*key_dim]`` / ``[2*key_dim : 2*key_dim+value_dim]``
-  切给 q/k/v。本模块取其**逐行逆变换**（拼接），行序因此逐位可证。
-  ★ **顺序错误名称覆盖查不出**（目标名存在、形状对、"产物 == ckpt" 也全过）⇒ 另做一条
-  **独立判据**：每个 native 块必须**最近邻**落在基座 ``in_proj_qkv`` 的对应行段上
-  （见 :func:`fused_block_assignment`），顺序写反即 fail-closed。
-- ``mtp.*``（HF 侧 MTP 头）：native 模型不建、ckpt 里没有 ⇒ **显式从基座逐张量复制**
-  并逐项记入产物清单（⛔ 不静默丢弃、⛔ 不用随机值）。
-
-**输出布局**：沿用基座的 safetensors 分片 + ``model.safetensors.index.json`` 布局与
-sidecar 文件（复用 ``native_lora._copy_hf_sidecar_files``，⛔ 不写第二份落盘逻辑）。
-
-**dtype**：产物 dtype = **基座对应键的 dtype**。本 run 里唯一需要回落的是 48 个
-``A_log`` / ``linear_attn.norm.weight``（基座 F32、ckpt bf16）；回落项逐项记入清单。
-其余 native dtype 与基座不一致（或非"F32←BF16"的已知回落）⇒ fail-closed。
-
-**不负责**：不碰 PEFT 目录；不做 TP 行重组与 DP 副本对账（>1 一律拒绝）；不读 LoRA 语义。
-
-⚠ **已登记的元数据缺口**（H9 结构说明 §5.2 建议①）：native 侧 ``LoRALinear`` 运行时带
-``hf_module_path`` / ``base_weight_name`` / ``shard_kind`` 等自描述元数据，但它们
-**不出现在 full-param ckpt 里**（``lora_tensor_metadata = []``、``lora_state_dict = {}``）。
-要复用它们必须实例化 native 模型 ⇒ ``graspo.export`` 依赖 ``graspo.flow``，
-撞设计 T30（``tests/export/test_boundaries.py`` 机检）。因此本模块按 §5.1 的
-(A)+(B)+(B-fuse) 规则实现**唯一一份**导出侧映射，并用"满覆盖 + 孤儿键 fail-closed"
-机检它（不是猜测）。
-"""
+"""native **全参** rank 分片（+ ``rank_*.pt``）→ ``merged-hf``（F7，P5）。"""
 
 from __future__ import annotations
 
@@ -84,7 +30,7 @@ from graspo.export.schema import (
 _FORMAT_FULL_PARAM = "native-full-param"
 _MANIFEST_NAME = "manifest.json"
 
-#: HF 文本塔前缀（**两层**）与视觉塔前缀（H9 结构说明 §5.1(A)）。
+#: HF 文本塔前缀（**两层**）与视觉塔前缀（H9 结构说明(A)）。
 _LM_PREFIX = "model.language_model"
 _VIS_PREFIX = "model.visual"
 
@@ -105,7 +51,7 @@ _SAFETENSORS_DTYPE_NAMES = {
     "BOOL": "bool",
 }
 
-#: 允许的 dtype 回落：基座 F32 ← ckpt bf16（native 前向本身 ``A_log.float()``）。
+#: 允许的 dtype 回落：基座 F32 ← ckpt bf16（native 前向本身 A_log.float）。
 _ALLOWED_DTYPE_FALLBACKS = {("float32", "bfloat16")}
 
 
@@ -130,10 +76,10 @@ _LINEAR_ATTN_RENAMES = {
 
 
 def hf_source_plan(hf_key: str) -> SourcePlan | None:
-    """HF state_dict 键 → 它的 native 来源（``None`` ⇒ **未登记**，调用方必须 fail-closed）。
-
+    """
+    HF state_dict 键 → 它的 native 来源（``None`` ⇒ **未登记**，调用方必须 fail-closed）。
     规则与权威来源见模块 docstring。本函数**只做命名变换**，不做形状/存在性判断
-    （那些在 :meth:`NativeFullParamRankExporter._assemble` 里按真实张量做）。
+    （那些在里按真实张量做）。
     """
     if hf_key.startswith(_BASE_COPY_PREFIXES):
         return SourcePlan(from_base=True)
@@ -264,7 +210,7 @@ def fused_permutation_deviations(
 
 
 def match_native_full_param(root: Path) -> tuple[bool, tuple[str, ...]]:
-    """检测器：``manifest.json`` 声明 ``native-full-param`` 且存在 ``rank_*.pt``（纯 FS）。"""
+    """检测器：声明 ``native-full-param`` 且存在 ``rank_*.pt``（纯 FS）。"""
     if not (root / _MANIFEST_NAME).is_file():
         return False, ()
     shards = sorted(root.glob("rank_*.pt"))
@@ -444,17 +390,16 @@ def _remap_stage_key(
 
 
 def merge_stage_states(stages: list[StageState], *, checkpoint_name: str) -> dict[str, Any]:
-    """PP 各 stage 的**stage 局部**键 → 全局键，并断言层归属铺满／零重叠。
-
+    """
+    PP 各 stage 的**stage 局部**键 → 全局键，并断言层归属铺满／零重叠。
     ⛔ 不能按裸键名聚合：``pp_rank>0`` 的分片里 ``layers.0.*`` 是**本 stage 的第 0 层**
     （真件 ``pp=4``：``pp_rank=1`` 的 ``layers.0`` 是模型第 9 层），裸名聚合会把两个 stage 的
-    ``layers.0.mlp.down_proj`` 静默并成一个。层号一律经
-    :func:`graspo.core.placement_plan.stage_local_to_global_layer` 用**分片自带的**
-    ``placement.local_layer_indices`` 重映射（⚠ ``manifest.json`` 只记 rank 0 的 placement）。
-
+    静默并成一个。层号一律经
+    :func:用**分片自带的**
+    ``placement.local_layer_indices`` 重映射（⚠只记 rank 0 的 placement）。
     归属由两条保证：① 同一个全局键只能出现在一个 stage（重复 ⇒ fail-closed）；
     ② 各 stage 声明的层必须恰好铺满 ``0..N-1`` 且互不重叠
-    （:func:`graspo.core.placement_plan.assert_layer_ownership`）。
+    （:func:）。
     非层键（``embed_tokens`` / ``visual.*`` / ``norm`` / ``lm_head``）原样保留，只受 ① 约束。
     """
     stage_layers = {stage.pp_rank: tuple(stage.local_layer_indices) for stage in stages}
@@ -489,7 +434,7 @@ def merge_stage_states(stages: list[StageState], *, checkpoint_name: str) -> dic
 
 @dataclass(slots=True)
 class FullParamLoaded(LoadedShards):
-    """:class:`LoadedShards` + 基座布局（键→分片/dtype/shape），供 ``_assemble`` 用。"""
+    """+ 基座布局（键→分片/dtype/shape），供 ``_assemble`` 用。"""
 
     #: 各 pp stage（按 pp_rank 升序）：placement 声明的层 + stage 局部权重。
     stages: list[StageState] = field(default_factory=list)
@@ -561,7 +506,7 @@ class NativeFullParamRankExporter(Exporter):
             )
         topology = plan.topology
         assert topology is not None  # native 形态必有拓扑
-        # ``pp>1`` **已实现**（见 :func:`merge_stage_states`）；DP 副本对账与 TP 行重组没有
+        # ``pp>1`` **已实现**；DP 副本对账与 TP 行重组没有
         # —— 它们必须继续 fail-closed（⛔ 不许静默取一个副本或一片行）。
         if topology.dp_size > 1 or topology.tp_size > 1:
             raise ExportError(
@@ -807,15 +752,13 @@ class NativeFullParamRankExporter(Exporter):
         native_state: dict[str, Any],
         loaded: FullParamLoaded,
     ) -> None:
-        """融合的**顺序/行段**独立判据（⛔ 名称覆盖 + "产物==ckpt" 都查不出顺序错）。
-
+        """
+        融合的**顺序/行段**独立判据（⛔ 名称覆盖 + "产物==ckpt" 都查不出顺序错）。
         两条判据都必须通过：
-
         1. 每个 native 块**最近邻**落在基座 ``in_proj_qkv`` 的对应行段上
-           （:func:`fused_block_assignment`）；
+        ；
         2. **声明顺序的整张拼接偏差必须是所有排列里最小的**
-           （:func:`fused_permutation_deviations`）——它额外覆盖"跨不同行数的段被换序"。
-
+        ——它额外覆盖"跨不同行数的段被换序"。
         顺序写反 ⇒ 当场 fail-closed，而不是产出一个"能加载、语义错"的权重。
         """
         base_weight = loaded.fused_base_rows.get(hf_key)

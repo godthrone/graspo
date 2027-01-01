@@ -238,14 +238,13 @@ def dict_compare_score(
     *,
     numeric_tolerance: float = 0.0,
 ) -> CompareResult:
-    """Compare two dicts and return :class:`CompareResult`.
-
+    """
+    Compare two dicts and return.
     The *checked* dict is scored against the *target* dict.  Numeric leaf values
     contribute to the full ``dcs`` score but are stripped before computing
     ``base_dcs``, so ``all_right`` only requires non-numeric fields to match
     perfectly.
-
-    ``numeric_tolerance`` is passed through to :func:`leaf_compare_score` and
+    ``numeric_tolerance`` is passed through to and
     defines a dead zone where small relative errors are treated as perfect.
     Default 0.0 preserves the original behaviour.
     """

@@ -1,13 +1,4 @@
-"""F1：HF 基座模型（已是可服务模型）的导出器。
-
-**职责**：识别"``config.json`` + 权重文件"的可服务目录，并给出**显式回执** ——
-对 ``merged-hf`` 而言导出是 **no-op**（产物就是它自己，不是错误、也不假装做了合并）。
-
-**本文件不负责**：不做任何写盘、不加载权重、不 import torch。
-
-**为什么不是"报错"**：把"没有任何事情要做"报成失败会诱使操作者手工搬文件（§2.4 反模式）；
-但必须给出**显式回执**，⛔ 不能静默成功（§2.1 契约）。
-"""
+"""F1：HF 基座模型（已是可服务模型）的导出器。"""
 
 from __future__ import annotations
 
@@ -23,7 +14,7 @@ from graspo.export.schema import (
     ShardPlan,
 )
 
-#: 权重文件候选（与 ``eval/merged_export.py`` 的 ``WEIGHT_FILE_CANDIDATES`` 同源语义）。
+#: 权重文件候选（``WEIGHT_FILE_CANDIDATES`` 同源语义）。
 _WEIGHT_SUFFIXES = (".safetensors", ".bin")
 _INDEX_NAME = "model.safetensors.index.json"
 

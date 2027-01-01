@@ -1,35 +1,4 @@
-"""评测链路编排：checkpoint → merged-hf → vLLM 推理 → 聚合 → 结构化产物。
-
-**职责**：把一条链路的各环节串起来并落盘产物。它是**唯一的编排点**——
-每个环节本身在各自的模块里（`merged_export` / `vllm_client` / `evaluate` /
-`guard`），这里只负责顺序、前置校验、以及在正确的位置写正确的东西。
-
-**本文件不负责**：
-- 起/停 vLLM 容器（`scripts/eval_serve_vllm.sh`，容器生命周期是运维边界）
-- 判定对错（`criteria.py`）、合并权重（`merged_export.py`）
-- 删除任何东西（`scripts/eval_cleanup.sh` 只打印命令，交人工执行）
-
-**链路（每一步的产物都是下一步的输入，失败即停）**
-
-```
-checkpoint              ──classify──▶ base / native / peft
-   │
-   ├─ base      ─────────────────────────────┐
-   ├─ native    ──graspo export──▶ merged-hf ─┤
-   └─ peft      ──merge_peft───▶ merged-hf ──┤
-                                              ▼
-                    vLLM 服务（显式锁卡，温度锁 0）
-                                              │
-                                         推理 test 集
-                                              ▼
-                              eval_report.json（自包含产物）
-```
-
-**为什么产物必须自包含**：评测结论要支撑"达标/不达标"的发布决策（宪法 §6 环境
-可复现 + 工作包"产物契约"要求）。只留一个准确率数字，事后无法回答"分母是多少、
-口径是哪版、温度多少、哪台机器、哪些样本错了"。因此 `eval_report.json` 里
-把逐样本明细与全部上下文一并写入。
-"""
+"""评测链路编排：checkpoint → merged-hf → vLLM 推理 → 聚合 → 结构化产物。"""
 
 import json
 import time
@@ -93,27 +62,25 @@ def load_eval_dataset(
     dataset_path_for_report: str | None = None,
     train_path_for_report: str | None = None,
 ) -> tuple[Dataset, set[int] | None, EvalTrainSubset | None]:
-    """加载评测数据集；给了训练集就同时算出"图像重叠"样本下标。
-
+    """
+    加载评测数据集；给了训练集就同时算出"图像重叠"样本下标。
     Args:
-        dataset_path: 评测集 JSONL（如 v5 的 ``test.jsonl``）。
-        train_path: 训练集 JSONL，仅用于重叠分析；``None`` 表示不分析。
-        train_limit: 训练集只取前 N 条（54 档台账里的"train 前 100/20 条"）。
-            ``None`` = 全量。**切片长度会被记进产物**——不同的切片会给出不同的
-            重叠集，不记下来事后无法解释两次评测的口径差异。
-        dataset_path_for_report: 产物里记录的数据集路径（脱敏后用）。
-        train_path_for_report: 产物里记录的训练集路径（脱敏后用）。
-
+    dataset_path: 评测集 JSONL（如 v5 的）。
+    train_path: 训练集 JSONL，仅用于重叠分析；``None`` 表示不分析。
+    train_limit: 训练集只取前 N 条（54 档台账里的"train 前 100/20 条"）。
+    ``None`` = 全量。**切片长度会被记进产物**——不同的切片会给出不同的
+    重叠集，不记下来事后无法解释两次评测的口径差异。
+    dataset_path_for_report: 产物里记录的数据集路径（脱敏后用）。
+    train_path_for_report: 产物里记录的训练集路径（脱敏后用）。
     Returns:
-        ``(dataset, overlap_indices, train_subset)``：
-        - 未提供 ``train_path`` ⇒ ``overlap_indices=None``、
-          ``train_subset=None``，明确表示"**未做**分析"，而不是伪装成
-          "算过、重叠为零"（宪法 §2.2 None 是唯一空值语义）；
-        - 提供了 ``train_path`` ⇒ ``overlap_indices`` 是**集合**（可能为空集，
-          表示"做了且重叠为零"），``train_subset`` 记录切片标识与 sha256。
-
+    ``(dataset, overlap_indices, train_subset)``：
+    - 未提供 ``train_path`` ⇒ ``overlap_indices=None``、
+    ``train_subset=None``，明确表示"**未做**分析"，而不是伪装成
+    "算过、重叠为零"（None 是唯一空值语义）；
+    - 提供了 ``train_path`` ⇒ ``overlap_indices`` 是**集合**（可能为空集，
+    表示"做了且重叠为零"），``train_subset`` 记录切片标识与 sha256。
     Raises:
-        DatasetError: 训练集为空、或 ``train_limit`` 非法。
+    DatasetError: 训练集为空、或 ``train_limit`` 非法。
     """
     dataset = load_dataset(dataset_path)
     if train_path is None:
@@ -141,22 +108,19 @@ def _classify_or_find_adapter(
     *,
     adapter_dir: str | None,
 ) -> CheckpointClassification:
-    """识别 checkpoint 形态；ms-swift 的嵌套输出目录会被向下解析到 adapter。
-
+    """
+    识别 checkpoint 形态；ms-swift 的嵌套输出目录会被向下解析到 adapter。
     用户拿到的往往不是 ``checkpoint-500`` 本身，而是 ms-swift 的输出**根目录**
     （``<output_dir>/v3-20260901-101010/checkpoint-500``）。直接对根目录做形态识别
-    会失败，于是这里多一步：识别不动时，向下有界搜索 ``adapter_config.json``，
+    会失败，于是这里多一步：识别不动时，向下有界搜索，
     找到就按 PEFT 处理，并按**真实 adapter 目录**出结论（而不是把根目录当 adapter）。
-
     Args:
-        checkpoint_path: 用户给的路径。
-        adapter_dir: 显式指定的 adapter 目录（绕过搜索）。
-
+    checkpoint_path: 用户给的路径。
+    adapter_dir: 显式指定的 adapter 目录（绕过搜索）。
     Returns:
-        ``CheckpointClassification``。
-
+    ``CheckpointClassification``。
     Raises:
-        OrchestrationError: 既识别不出形态，也找不到嵌套 adapter。
+    OrchestrationError: 既识别不出形态，也找不到嵌套 adapter。
     """
     if adapter_dir:
         return classify_checkpoint(adapter_dir)
@@ -261,25 +225,23 @@ def resolve_eval_target(
         export_format=CheckpointKind.GRASPO_NATIVE.value,
     )
     # native 形态：交给既有 ``graspo export --config``；这里只报出需要合并，
-    # 由 scripts/eval_export_checkpoint.sh 调用既有导出路径。
+    # 调用既有导出路径。
     return model, str(classification.path)
 
 
 def _assert_file_persisted(path: Path, *, what: str) -> None:
-    """断言产物**真的**落在预期位置且非空；否则显式报错，绝不静默（宪法 §2.3/§13.1）。
-
+    """
+    断言产物**真的**落在预期位置且非空；否则显式报错，绝不静默。
     为什么需要这条：``write_text`` 成功**不等于**产物在预期位置。历史实测事故
     （`task-r3-effect` §⑦-3）：`run_evaluation` 用 cwd 相对路径当输出路径，
     容器 cwd 与挂载点不一致时产物写进了意料之外的目录——数字拿到了，
-    `eval_report.json` 却不在宿主机上，**没有任何报错**。评测结果的落点是留证的
+    却不在宿主机上，**没有任何报错**。评测结果的落点是留证的
     前提，落错位置必须比"没落盘"更早、更响亮地暴露。
-
     Args:
-        path: 期望已经存在的产物文件。
-        what: 用于报错文案的产物名（如 ``eval_report.json``）。
-
+    path: 期望已经存在的产物文件。
+    what: 用于报错文案的产物名（如）。
     Raises:
-        OrchestrationError: 文件不存在，或存在但为空。
+    OrchestrationError: 文件不存在，或存在但为空。
     """
     if not path.is_file():
         raise OrchestrationError(
@@ -336,32 +298,30 @@ def run_evaluation(
     dataset_path_for_report: str | None = None,
     wait_for_service: bool = True,
 ) -> EvalReport:
-    """跑一次完整评测并落盘 ``eval_report.json`` + ``environment.json``。
-
+    """
+    跑一次完整评测并落盘+。
     Args:
-        base_url: vLLM OpenAI 兼容端点（如 ``http://127.0.0.1:18889``）。
-        model: 被评测模型的标识。
-        dataset: 已加载的评测数据集。
-        output_dir: 产物目录（应当位于 ``.local/`` 下，见宪法 §16）。
-        gpus: **显式**卡列表字符串。``None``/空 → 拒绝启动（fail-closed）。
-        top_p: 与 v3 对齐的 top_p（温度 0 时无效果）。
-        max_tokens: 与 v3 对齐。
-        seed: 仅作记录（温度为 0 时解码本身是确定的）。
-        max_workers: 并发请求数。
-        overlap_indices: 图像重叠样本下标。``None`` = **未做分析**；空集 = 做了
-            但重叠集为空（两者在产物里靠 ``overlap_analysis_performed`` 区分）。
-        train_subset: 本次用于重叠分析的训练子集标识（路径 + sha256 + 切片长度）。
-            做了分析却没给标识时拒绝——否则事后无法解释剔除口径的数值从何而来。
-        environment_fingerprint: 环境指纹（写进 ``environment.json``）。
-        dataset_split: 数据集划分名（test / train / ...）。
-        dataset_path_for_report: 报告里记录的数据集路径；``None`` 用 dataset.path。
-        wait_for_service: 是否先轮询等服务就绪。
-
+    base_url: vLLM OpenAI 兼容端点（如）。
+    model: 被评测模型的标识。
+    dataset: 已加载的评测数据集。
+    output_dir: 产物目录（应当位于 ``.local/`` 下）。
+    gpus: **显式**卡列表字符串。``None``/空 → 拒绝启动（fail-closed）。
+    top_p: 与 v3 对齐的 top_p（温度 0 时无效果）。
+    max_tokens: 与 v3 对齐。
+    seed: 仅作记录（温度为 0 时解码本身是确定的）。
+    max_workers: 并发请求数。
+    overlap_indices: 图像重叠样本下标。``None`` = **未做分析**；空集 = 做了
+    但重叠集为空（两者在产物里靠 ``overlap_analysis_performed`` 区分）。
+    train_subset: 本次用于重叠分析的训练子集标识（路径 + sha256 + 切片长度）。
+    做了分析却没给标识时拒绝——否则事后无法解释剔除口径的数值从何而来。
+    environment_fingerprint: 环境指纹（写进）。
+    dataset_split: 数据集划分名（test / train / ...）。
+    dataset_path_for_report: 报告里记录的数据集路径；``None`` 用 dataset.path。
+    wait_for_service: 是否先轮询等服务就绪。
     Returns:
-        落盘的 ``EvalReport``。
-
+    落盘的 ``EvalReport``。
     Raises:
-        OrchestrationError: 锁卡防呆失败或服务不可用。
+    OrchestrationError: 锁卡防呆失败或服务不可用。
     """
     if overlap_indices is not None and train_subset is None:
         raise OrchestrationError(
@@ -445,10 +405,10 @@ def run_evaluation(
 
 
 def write_report(report: EvalReport, output_dir: str | Path) -> Path:
-    """把报告落盘为 ``<output_dir>/eval_report.json``，返回路径。
-
-    产物落点必须**绝对**且落盘后必须**真的存在**——否则显式报错（宪法 §2.3）。
-    见 :func:`_assert_file_persisted` 里登记的历史静默丢失事故。
+    """
+    把报告落盘为，返回路径。
+    产物落点必须**绝对**且落盘后必须**真的存在**——否则显式报错。
+    里登记的历史静默丢失事故。
     """
     resolved = _resolve_artifact_dir(output_dir)
     destination = resolved / EVAL_REPORT_FILENAME

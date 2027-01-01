@@ -1,54 +1,4 @@
-"""checkpoint → merged-hf 导出：识别 checkpoint 形态并合并 LoRA。
-
-**职责**：把一个"评测要用的模型目录"准备好——可能是 base 模型（直接用）、
-native GRASPO checkpoint（走既有 ``graspo export``）、或 ms-swift 产出的
-PEFT/LoRA 目录（**本模块补齐的缺口**，用 peft + transformers 合并）。
-
-**本文件不负责**：起 vLLM（调用方）、评测（`evaluate.py`）、锁卡（`guard.py`）。
-
-**为什么需要这个模块**
-
-现状缺口（实测确证）：``graspo export`` 只认 native 的 ``graspoflow-lora`` 格式
-（``flow/backend/native/lora/lora_io.py::export_from_checkpoint``），而 SFT 走 ms-swift 后端时
-产物是标准的 HuggingFace PEFT 目录（``adapter_config.json`` + ``adapter_model.safetensors``）。
-没有这座桥，SFT 的 checkpoint 无法进入评测链路。
-
-**checkpoint 形态识别是纯函数**
-
-:func:`classify_checkpoint` 只读目录结构，不 import torch、不加载权重——可在
-无 GPU 环境下单测（宪法 §1.3）。真正的合并（:func:`merge_peft_checkpoint`）
-才 import torch/peft/transformers，且必须在锁卡的 GPU/CPU 进程里跑。
-
-**为什么合并必须显式声明 base 模型**
-
-PEFT 合并需要知道"往哪个底座上合并"。adapter 目录里的
-``adapter_config.json.base_model_name_or_path`` 可能指向训练机上才有的路径。
-因此本模块要求调用方**显式**传入 base 模型路径，并校验 adapter 记录的底座与
-它一致（不一致即拒绝——防止拿错底座合出一个假模型）。
-
-**★ 加载器类别必须按底座实际配置判定（本项目实测事故）**
-
-底座分两类，**语言层在模型树里的位置不同**，必须用对应的加载器类别：
-
-* **多模态**（Qwen3.5 全系，本项目所有档）：``Qwen3_5ForConditionalGeneration``，
-  语言塔挂在 ``model.language_model`` 下（全名 ``model.language_model.layers.{i}...``），
-  另有 ``model.visual`` 视觉塔。加载器 = 多模态 auto 类（``AutoModelForImageTextToText`` /
-  ``AutoModel``），它们按 ``config.architectures`` 解析到 ``...ForConditionalGeneration``。
-* **纯文本**：``...ForCausalLM``，语言层直接挂在 ``model.layers.{i}...``。
-
-历史缺陷（缺陷 D，已修）：本模块**固定**用 ``AutoModelForCausalLM``（纯文本类）加载
-多模态底座。纯文本类**能**把权重读进来（`_keys_to_ignore_on_load_unexpected` 会静默
-忽略 ``^model.visual.*``），但 ``save_pretrained`` 落出的 ``config.json`` 变成
-``architectures=['Qwen3_5ForCausalLM'] / model_type=qwen3_5_text / 无 vision_config``
-⇒ **产物在、退出码为 0、视觉塔已丢**，vLLM 直接拒绝
-（``TypeError: Expected Qwen3_5Config, but found Qwen3_5TextConfig``）；若被吞掉异常，
-就是在评一个丢掉视觉塔的错模型，准确率是**假数字**（宪法 §3.4：静默降级到更差的模型
-是"坏的退路"）。
-
-所以现在：**加载器类别由 :func:`detect_multimodal_base` 按底座 ``config.json``
-自动判定**（不硬编码模型名/类别），并在加载后 :func:`_assert_loader_class_matches_base`
-复验类别真的对得上（§2.3 边界校验 + §3.4 拒绝静默降级）。
-"""
+"""checkpoint → merged-hf 导出：识别 checkpoint 形态并合并 LoRA。"""
 
 from __future__ import annotations
 
@@ -62,22 +12,22 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 # ★ 导出失败类型与"输出目录防呆"实现的**唯一真相源**已升格为 ``graspo.export``：
-#   · ``ExportError``（§2.4 公开错误契约）；
-#   · ``prepare_output_directory``（§2.4 合规语义：非空拒绝 / 预授权后逐项删除）。
-# 本模块只 import 契约，⛔ 不再自带第二份实现（§1.4）。
+#   · ``ExportError``（公开错误契约）；
+#   · ``prepare_output_directory``（合规语义：非空拒绝 / 预授权后逐项删除）。
+# 本模块只 import 契约，⛔ 不再自带第二份实现。
 from graspo.export.errors import ExportError
 from graspo.export.paths import prepare_output_dir as prepare_output_directory
 
 #: merged-hf 产物必须有的文件（判断"导出成功"的判据，与 v3 脚本一致）。
 MERGED_REQUIRED_FILES = ("config.json",)
 
-#: 底座 ``config.json`` 文件名（加载器类别判据的唯一真相源，§1.4）。
+#: 底座文件名（加载器类别判据的唯一真相源）。
 BASE_CONFIG_FILENAME = "config.json"
 
-#: 底座 config 里声明视觉塔的字段。多重判据**任一命中即算多模态**，不猜（§2.2 显式）。
+#: 底座 config 里声明视觉塔的字段。多重判据**任一命中即算多模态**，不猜（显式）。
 #:
-#: * ``has_vision_config`` —— 本项目既有约定（``flow/backend/native/models/common/model_builders.py``
-#:   把 ``"vision_config" in config`` 写进该字段；``flow/backend/native/trainer/preflight.py`` 也读它）。
+#: * ``has_vision_config`` —— 本项目既有约定：
+#:   把 ``"vision_config" in config`` 写进该字段；也读它。
 #: * ``vision_config`` —— HF 多模态 config 的标准字段（``Qwen3_5Config.vision_config``）。
 #: * ``image_token_id`` / ``video_token_id`` —— 多模态 config 的输入侧标记。
 #: * ``architectures`` 含 ``ConditionalGeneration`` —— 多模态架构名的共同后缀。
@@ -105,24 +55,24 @@ WEIGHT_FILE_CANDIDATES = (
 #: （`self.model = Qwen3_5TextModel(...)`），语言层全名是
 #: ``model.layers.{i}.self_attn.q_proj`` —— **没有**这棵子树。
 #:
-#: ms-swift 在**多模态**路径上训练，因此它写进 `adapter_config.json` 的
+#: ms-swift 在**多模态**路径上训练，因此它写进的
 #: `target_modules` 带 `model.language_model.` 前缀。前缀本身没错；错的是
 #: 本模块用纯文本类去装它 ⇒ peft 的正则一条都匹配不上 ⇒ `ValueError`。
 #:
-#: 与 `graspo.flow.backend.native.models.common.model_builders` 的 `key_prefix` 同值，
-#: 但那支模块 import torch（设施层），本模块必须保持"无 torch 也能 import"（§1.3），
+#:`key_prefix` 同值，
+#: 但那支模块 import torch（设施层），本模块必须保持"无 torch 也能 import"，
 #: 所以这里独立声明一份常量，不做跨层 import。
 MULTIMODAL_LANGUAGE_MODEL_PREFIX = "model.language_model."
 
 #: 同一前缀在 **regex 形态** 下的转义写法。真实 ms-swift / peft 0.19.1 产物写的是
 #: 正则字符串（实测：
-#: ``.local/.../task-r3-effect/evidence/light_evidence/T013/adapter_config.json``）：
+#:）：
 #: ``^(model\\.language_model(?=\\.).*\\....)$``。
 MULTIMODAL_LANGUAGE_MODEL_PREFIX_REGEX = r"model\.language_model"
 
 #: 用于"正则形态目标"命名空间实测的**代表性真实模块名**
 #: （取自 Qwen3.5-9B 多模态底座的真实命名空间；见 `.local/` 的实机 dump）。
-#: ★ 只用于 :func:`targets_use_language_model_namespace` 的 `re.fullmatch` 抽样，
+#: ★ 只用于的 `re.fullmatch` 抽样，
 #: 不参与任何权重计算；★ 缺省为空元组时该函数 fail-closed（拒绝）。
 MULTIMODAL_NAMESPACE_PROBE_NAMES: tuple[str, ...] = (
     MULTIMODAL_LANGUAGE_MODEL_PREFIX + "layers.0.mlp.down_proj",
@@ -132,37 +82,29 @@ MULTIMODAL_NAMESPACE_PROBE_NAMES: tuple[str, ...] = (
 
 
 def normalize_language_model_targets(targets: str | Iterable[str]) -> str | list[str]:
-    """把"多模态语言层命名空间"的 target_modules 归一到纯文本模型的命名空间。
-
-    ★ **只在纯文本加载器下使用**（缺陷 D 复核结论，见 :func:`_resolve_injection_targets`）：
+    """
+    把"多模态语言层命名空间"的 target_modules 归一到纯文本模型的命名空间。
+    ★ **只在纯文本加载器下使用**（缺陷 D 复核结论）：
     多模态加载器（``model.language_model.*``）下 adapter 的目标名**本来就是对的**，
     调用本函数会**放宽**正则而不是改名（``^(model(?=\\.).*\\.(...))$`` 对
     ``model.language_model.*`` 与 ``model.layers.*`` **都** fullmatch）⇒ 多模态路径
     **禁止**调用它。本函数保留是为了纯文本加载器路径（语言层挂 ``model.layers.*``）。
-
     纯函数（不 import torch / peft），可在无 GPU 环境单测。
-
     纯文本类 ``...ForCausalLM`` 的语言层挂在 ``model.layers.{i}`` 下，**没有**
     ``model.language_model`` 子树，所以 adapter 里带该前缀的目标必须剥掉前缀才能被
     peft 的正则匹配上。
-
     两种形态都要处理（**保持入参形态**，不改语义）：
-
     * **regex 字符串**（真实 T013 产物形态）—— 只把前缀 ``model\\.language_model``
-      换成 ``model``，其余正则结构（`^`、`(?=\\.)`、`.*`、分支顺序）**一字不动**：
-      ``^(model\\.language_model(?=\\.).*\\.(X|Y))$`` → ``^(model(?=\\.).*\\.(X|Y))$``
+    换成 ``model``，其余正则结构（`^`、`(?=\\.)`、`.*`、分支顺序）**一字不动**：
+    ``^(model\\.language_model(?=\\.).*\\.(X|Y))$`` → ``^(model(?=\\.).*\\.(X|Y))$``
     * **列表 / 集合 / 裸字符串** —— 剥掉字面前缀 ``model.language_model.``。
-
     不含该前缀的入参**原样返回**（既有可用路径不受影响）。
-
     Args:
-        targets: `adapter_config.json` 里的 `target_modules`（regex 字符串或列表/集合）。
-
+    targets:里的 `target_modules`（regex 字符串或列表/集合）。
     Returns:
-        与入参**同形态**的归一结果（str 进 str 出，list 进 list 出）。
-
+    与入参**同形态**的归一结果（str 进 str 出，list 进 list 出）。
     Raises:
-        ExportError: 入参既非 str 也非 list/tuple/set —— 不做猜测式转换（§2.3）。
+    ExportError: 入参既非 str 也非 list/tuple/set —— 不做猜测式转换。
     """
     if isinstance(targets, str):
         # 顺序很重要：先试 regex 转义形态（更具体），再试字面形态。
@@ -190,7 +132,7 @@ def normalize_language_model_targets(targets: str | Iterable[str]) -> str | list
 
 @dataclass(slots=True)
 class BaseModelShape:
-    """底座形态判据（纯读 ``config.json``，不 import torch）。"""
+    """底座形态判据（纯读，不 import torch）。"""
 
     path: Path
     multimodal: bool
@@ -200,12 +142,11 @@ class BaseModelShape:
 
 
 def read_base_config(base_model_path: str | Path) -> dict[str, Any]:
-    """读底座 ``config.json``（纯 JSON，不 import torch）。
-
-    这是加载器类别判据的**唯一真相源**（§1.4）——不解析模型名、不硬编码类别。
-
+    """
+    读底座（纯 JSON，不 import torch）。
+    这是加载器类别判据的**唯一真相源**——不解析模型名、不硬编码类别。
     Raises:
-        ExportError: 底座目录不存在，或缺 ``config.json``，或不是合法 JSON 对象。
+    ExportError: 底座目录不存在，或缺，或不是合法 JSON 对象。
     """
     root = Path(base_model_path)
     if not root.is_dir():
@@ -226,23 +167,21 @@ def read_base_config(base_model_path: str | Path) -> dict[str, Any]:
 
 
 def is_multimodal_base_config(config: dict[str, Any]) -> tuple[bool, tuple[str, ...]]:
-    """判断一份底座 config 是否声明了视觉塔，并给出**命中判据**（纯函数）。
-
+    """
+    判断一份底座 config 是否声明了视觉塔，并给出**命中判据**（纯函数）。
     多重判据任一命中即算多模态；全部未命中即纯文本。判据见
-    :data:`BASE_MULTIMODAL_FLAG_KEYS` / :data:`BASE_MULTIMODAL_ARCHITECTURE_MARKERS`。
-
+    。
     Args:
-        config: 底座 ``config.json`` 解析出的 dict。
-
+    config: 底座解析出的 dict。
     Returns:
-        ``(是否多模态, 命中判据元组)`` —— 判据逐条形如 ``"vision_config present"``，
-        既是回显也是证据（宪法 §2.2 显式即防呆）。
+    ``(是否多模态, 命中判据元组)`` —— 判据逐条形如 ``"vision_config present"``，
+    既是回显也是证据（显式即防呆）。
     """
     evidence: list[str] = []
 
     for key in BASE_MULTIMODAL_FLAG_KEYS:
         value = config.get(key)
-        # 注意用 is not None / 显式真值判断：`image_token_id = 0` 是合法 id，不是"未提供"（§2.2）。
+        # 注意用 is not None / 显式真值判断：`image_token_id = 0` 是合法 id，不是"未提供"。
         if value is None:
             continue
         if key == "has_vision_config":
@@ -262,12 +201,11 @@ def is_multimodal_base_config(config: dict[str, Any]) -> tuple[bool, tuple[str, 
 
 
 def detect_multimodal_base(base_model_path: str | Path) -> BaseModelShape:
-    """判定底座形态（纯文件系统 + JSON，无 torch ⇒ 可无 GPU 单测，§1.3）。
-
+    """
+    判定底座形态（纯文件系统 + JSON，无 torch ⇒ 可无 GPU 单测）。
     加载器类别**必须**由它决定，不得硬编码（缺陷 D 的根因就是硬编码了纯文本类）。
-
     Raises:
-        ExportError: 底座目录/配置缺失或不可解析（fail-closed，不猜）。
+    ExportError: 底座目录/配置缺失或不可解析（fail-closed，不猜）。
     """
     root = Path(base_model_path)
     config = read_base_config(root)
@@ -309,13 +247,12 @@ def _resolve_auto_model_class(transformers_module: Any, *, multimodal: bool) -> 
 
 
 def _assert_loader_class_matches_base(base: Any, shape: BaseModelShape) -> None:
-    """复验"装进内存的模型"与底座形态一致（§3.4：拒绝静默降级）。
-
+    """
+    复验"装进内存的模型"与底座形态一致：拒绝静默降级）。
     只看**结构**，不看模型名：多模态底座装进来的模型必须有 ``model.language_model``
-     子树（语言塔的多模态挂法）；纯文本底座反之。
-
+    子树（语言塔的多模态挂法）；纯文本底座反之。
     Raises:
-        ExportError: 结构对不上 ⇒ 产物会丢掉视觉塔，必须当场停，不许继续合并。
+    ExportError: 结构对不上 ⇒ 产物会丢掉视觉塔，必须当场停，不许继续合并。
     """
     model = getattr(base, "model", None)
     has_language_model = getattr(model, "language_model", None) is not None
@@ -371,18 +308,18 @@ class CheckpointClassification:
     evidence: tuple[str, ...]
 
 
-#: ★★ 单一真源：`form → 可用评测通道`（守卫与导出器**都读它**，§1.4）。
-#: ★ 背景（2026-10-13 实测缺口）：`run_guards form` 认 `manifest.json`/`rank_*.pt` ⇒ 报 `native_rank`，
+#: ★★ 单一真源：`form → 可用评测通道`（守卫与导出器**都读它**）。
+#: ★ 背景（2026-10-13 实测缺口）：`run_guards form` 认/`rank_*.pt` ⇒ 报 `native_rank`，
 #:   但导出器**没有**该通道 ⇒ "形态探测通过、通道却不存在" ⇒ 起跑前必须 fail-closed。
 FORM_CHANNELS: dict[str, FormChannelEntry] = {
     "base_model": FormChannelEntry(channel="direct-serve", status="available"),
     "adapter": FormChannelEntry(channel="merge-adapter", status="available"),
     "native_graspo": FormChannelEntry(channel="merge-native-safetensors", status="available"),
-    # ★★ native `final`（`manifest.json` + `rank_*_tp_*_pp_*.pt`）：★★ **当前未实现** ——
+    # ★★ native `final`（+ `rank_*_tp_*_pp_*.pt`）：★★ **当前未实现** ——
     #    `classify_checkpoint` **不认**该形态（拒绝路径见本文件 `:395`），⇒ `graspo export` 会抛
-    #    `ExportError: cannot classify checkpoint … (entries: ['manifest.json','rank_*.pt'])`。
+    # 。
     #    ★ **待实现**（才能翻 `available`）：`classify_checkpoint` 需支持
-    #      `manifest.json` ＋ `rank_*_tp_*_pp_*.pt` ⇒ 合并为可服务 HF 目录。
+    # ＋ `rank_*_tp_*_pp_*.pt` ⇒ 合并为可服务 HF 目录。
     #    ★★ 事故记录（2026-10-13）：★ 曾依据"T024 的历史成功叙述"误标为 `available`（★ 该成功的
     #      来源至今未查明、git 全历史亦无该实现）⇒ ★ **虚标解除了起跑前 fail-closed ⇒ 导致 T023 评测白跑一次**
     #      ⇒ ★ **已改回 `missing`**。★ 纪律：★ **通道登记必须反映"已实现的能力"（判据 = 导出器是否认），
@@ -394,7 +331,7 @@ FORM_CHANNELS: dict[str, FormChannelEntry] = {
     #    · 行为实测（镜像内对**部署树那份**代码）：分类 `native-rank`×2；`dp==1` 放行、`dp>1` 明确拒绝；
     #      `dp=1` 转换 ⇒ **1212 键、自校验通过**；adapter 产物齐备。
     #    · ★★ **端到端实证（2026-10-13 T022 真实链）**：`run_guards form ⇒ native_rank` ＋ `graspo export ⇒ rc=0`
-    #      ＋ 产出 `merged-hf-t022/`（`config.json` ＋ 2 个权重分片）＋ vLLM(GPU7) 起服务 ⇒ after/base ⇒ delta ⇒ json。
+    #      ＋ 产出 `merged-hf-t022/`（＋ 2 个权重分片）＋ vLLM(GPU7) 起服务 ⇒ after/base ⇒ delta ⇒ json。
     #    ★ 与今日"虚标"事故的区别：★ 那次只有 T024 的历史叙述（来源未查明、git 无实现）⇒ 标 `missing`；
     #      ★ 本次是**实现＋行为＋端到端三齐** ⇒ 可翻。
     #    ★ 前置条件：★ **评测须在能跑通转换的环境/部署树下执行**（★ 镜像内**烘入的是旧代码**、评测靠 `-v $T:…` 覆盖）。
@@ -419,22 +356,19 @@ def assert_form_has_channel(form: str) -> None:
 
 
 def classify_checkpoint(path: str | Path) -> CheckpointClassification:
-    """按目录内容识别 checkpoint 形态（纯文件系统检查，不加载权重）。
-
+    """
+    按目录内容识别 checkpoint 形态（纯文件系统检查，不加载权重）。
     判定顺序（先到先得）：
-    1. ``config.json`` 且存在权重文件 → base 模型（可直接服务）。
-    2. ``adapter_config.json`` → PEFT adapter（需合并）。
-    3. 存在 ``*.safetensors`` 分片且无 ``config.json`` → 视为 native GRASPO
-       checkpoint（native 导出路径自己会做完整校验，这里不重复判定细节）。
-
+    1.且存在权重文件 → base 模型（可直接服务）。
+    2. → PEFT adapter（需合并）。
+    3. 存在 ``*.safetensors`` 分片且无→ 视为 native GRASPO
+    checkpoint（native 导出路径自己会做完整校验，这里不重复判定细节）。
     Args:
-        path: checkpoint 目录，或 HF 产出的 ``checkpoint-<step>`` 目录。
-
+    path: checkpoint 目录，或 HF 产出的 ``checkpoint-<step>`` 目录。
     Returns:
-        ``CheckpointClassification``。
-
+    ``CheckpointClassification``。
     Raises:
-        ExportError: 路径不存在或无法识别为以上任一形态。
+    ExportError: 路径不存在或无法识别为以上任一形态。
     """
     root = Path(path)
     if not root.is_dir():
@@ -471,21 +405,18 @@ def classify_checkpoint(path: str | Path) -> CheckpointClassification:
 
 
 def resolve_peft_adapter_dir(checkpoint_dir: str | Path) -> Path | None:
-    """在 ms-swift 的输出目录里向下找到真正的 adapter 目录。
-
+    """
+    在 ms-swift 的输出目录里向下找到真正的 adapter 目录。
     ms-swift 的 layout 随版本变化，因此**不从版本号推断**，而是做有界深度搜索
-    （最多 3 层，避免扫全盘）：找到含 ``adapter_config.json`` 的目录。
+    （最多 3 层，避免扫全盘）：找到含的目录。
     找到多个时报错（歧义无法自动裁决，交给人工指定具体目录）。
-
     Args:
-        checkpoint_dir: 用户给的 checkpoint 路径（可能是输出根目录，也可能是
-            具体的 ``checkpoint-500``）。
-
+    checkpoint_dir: 用户给的 checkpoint 路径（可能是输出根目录，也可能是
+    具体的 ``checkpoint-500``）。
     Returns:
-        含 ``adapter_config.json`` 的目录；找不到时返回 ``None``。
-
+    含的目录；找不到时返回 ``None``。
     Raises:
-        ExportError: 找到多个候选（歧义）。
+    ExportError: 找到多个候选（歧义）。
     """
     root = Path(checkpoint_dir)
     if not root.is_dir():
@@ -511,7 +442,7 @@ def resolve_peft_adapter_dir(checkpoint_dir: str | Path) -> Path | None:
 
 
 def read_adapter_base(adapter_dir: str | Path) -> str | None:
-    """读 adapter_config.json 里记录的底座模型路径。缺失/无该字段返回 ``None``。"""
+    """里记录的底座模型路径。缺失/无该字段返回 ``None``。"""
     config_path = Path(adapter_dir) / "adapter_config.json"
     if not config_path.is_file():
         return None
@@ -524,8 +455,8 @@ def read_adapter_base(adapter_dir: str | Path) -> str | None:
 
 
 def read_adapter_targets(adapter_dir: str | Path) -> str | list[str] | None:
-    """读 `adapter_config.json` 的 `target_modules`（**保持原形态**）。缺失返回 ``None``。
-
+    """
+    `target_modules`（**保持原形态**）。缺失返回 ``None``。
     形态很重要：peft 对 **str** 走 ``re.fullmatch`` 正则匹配，对 **list** 走
     ``key.endswith(f".{item}")`` 后缀匹配（实测 peft 0.18/0.19 均如此）。
     混形态会静默改变匹配语义，所以这里原样透传。
@@ -551,10 +482,10 @@ def read_adapter_targets(adapter_dir: str | Path) -> str | list[str] | None:
 
 
 def targets_use_language_model_namespace(targets: str | Iterable[str] | None) -> bool:
-    """判断 adapter 的 ``target_modules`` 是否写在多模态语言层命名空间里（纯函数）。
-
+    """
+    判断 adapter 的 ``target_modules`` 是否写在多模态语言层命名空间里（纯函数）。
     逐字检查 ``model.language_model``（正则转义形态与字面形态都算）是否出现在任一
-    目标里。用于"多模态加载器 + 多模态目标名"的一致性断言（§2.3 边界校验）。
+    目标里。用于"多模态加载器 + 多模态目标名"的一致性断言（边界校验）。
     """
     if targets is None:
         return False
@@ -566,7 +497,7 @@ def targets_use_language_model_namespace(targets: str | Iterable[str] | None) ->
             or MULTIMODAL_LANGUAGE_MODEL_PREFIX in item
             for item in items
         )
-    # str 形态：按 PEFT 语义**它就是正则**（`tuners_utils.py:34` 只在 str 时走正则），
+    # str 形态：按 PEFT 语义**它就是正则**（只在 str 时走正则），
     # 因此不能再做"字面子串包含"——可选组写法（如 `(?:model\.)?language_model\.`）
     # 虽然不是字面子串，却**确实匹配**该命名空间，旧判据会误拒（E2b 实测 2026-10-12）。
     # 改为**用 re 实测**：对代表性真实模块名做 `re.fullmatch`（与 PEFT
@@ -597,20 +528,18 @@ def _resolve_injection_targets(
     *,
     multimodal: bool = False,
 ) -> tuple[Any, str | list[str] | None]:
-    """算出注入 peft 时应当使用的 `target_modules`（按加载器类别决定是否归一命名空间）。
-
+    """
+    算出注入 peft 时应当使用的 `target_modules`（按加载器类别决定是否归一命名空间）。
     **归一化只在纯文本加载器下成立**（缺陷 D 复核结论）：
-
     * ``multimodal=False``（纯文本类 ``AutoModelForCausalLM``，语言层挂 ``model.layers.*``）：
-      ms-swift 多模态产物写的 ``model.language_model.*`` 一条都匹配不上 ⇒ 必须剥前缀，
-      否则 peft 报 ``Target modules ... not found in the base model``（保留既有可用路径）。
+    ms-swift 多模态产物写的 ``model.language_model.*`` 一条都匹配不上 ⇒ 必须剥前缀，
+    否则 peft 报 ``Target modules ... not found in the base model``（保留既有可用路径）。
     * ``multimodal=True``（多模态类，语言层挂 ``model.language_model.*``）：
-      adapter 的目标名**本来就是对的**，**必须原样保留** —— 归一化此时不但多余，
-      而且会**放宽**成 ``^(model(?=\\.).*\\.(...))$``（既匹配 ``model.language_model.*``
-      也匹配 ``model.layers.*``）并在层名匹配宽的正则下波及 ``model.visual.*`` 之外的
-      意外模块（实测：`re.fullmatch` 结果见交付报告）。所以这里**拒绝归一**，
-      并在目标名与多模态命名空间不一致时 fail-closed，而不是替 adapter "猜"一个名字。
-
+    adapter 的目标名**本来就是对的**，**必须原样保留** —— 归一化此时不但多余，
+    而且会**放宽**成 ``^(model(?=\\.).*\\.(...))$``（既匹配 ``model.language_model.*``
+    也匹配 ``model.layers.*``）并在层名匹配宽的正则下波及 ``model.visual.*`` 之外的
+    意外模块（实测：`re.fullmatch` 结果见交付报告）。所以这里**拒绝归一**，
+    并在目标名与多模态命名空间不一致时 fail-closed，而不是替 adapter "猜"一个名字。
     为什么必须走"显式构造 PeftConfig"而不是给 ``PeftModel.from_pretrained``
     多传一个 ``target_modules=`` 关键字：peft 0.18 的
     ``PeftConfig.from_pretrained`` 第 262 行是
@@ -618,18 +547,15 @@ def _resolve_injection_targets(
     覆盖调用方传的值**，所以关键字覆盖是无效的（实测确证：报错里出现的仍是
     多模态前缀）。必须先把配置对象读出来、按需改掉 `target_modules`，再作为
     ``config=`` 传进去。
-
     Args:
-        adapter_dir: 含 ``adapter_config.json`` 的 PEFT 目录。
-        multimodal: 底座是否多模态（决定是否做命名空间归一化）。
-
+    adapter_dir: 含的 PEFT 目录。
+    multimodal: 底座是否多模态（决定是否做命名空间归一化）。
     Returns:
-        (配置, 预览用目标列表)。adapter 没有 `adapter_config.json` 时返回
-        ``(None, None)``，由调用方交回 peft 自行报错（保持原报错形态）。
-
+    (配置, 预览用目标列表)。adapter 没有时返回
+    ``(None, None)``，由调用方交回 peft 自行报错（保持原报错形态）。
     Raises:
-        ExportError: 多模态加载器下，adapter 的目标名不在 ``model.language_model.*``
-            命名空间里（说明 adapter 与底座不是同一条路径训出来的，不许硬凑）。
+    ExportError: 多模态加载器下，adapter 的目标名不在 ``model.language_model.*``
+    命名空间里（说明 adapter 与底座不是同一条路径训出来的，不许硬凑）。
     """
     config_path = Path(adapter_dir) / "adapter_config.json"
     if not config_path.is_file():
@@ -709,24 +635,21 @@ def merge_peft_checkpoint(
     torch_dtype: str = "bfloat16",
     allow_overwrite: bool = False,
 ) -> Path:
-    """把 PEFT/LoRA adapter 合并进 base 模型，落成一份可被 vLLM 服务的 HF 目录。
-
+    """
+    把 PEFT/LoRA adapter 合并进 base 模型，落成一份可被 vLLM 服务的 HF 目录。
     这是**设施层**动作：import torch / peft / transformers，加载权重，写盘。
     必须在锁卡的进程/容器里调用；本轮（工作包边界）不实际执行。
-
     Args:
-        adapter_dir: 含 ``adapter_config.json`` 的 PEFT 目录。
-        base_model_path: 底座模型路径。必须与 adapter 记录一致。
-        output_dir: 合并产物落盘目录。
-        trust_remote_code: 是否允许底座模型自带远程代码。
-        torch_dtype: 合并后的权重 dtype（字符串，避免在签名里 import torch）。
-        allow_overwrite: 是否允许覆盖已有非空输出目录。
-
+    adapter_dir: 含的 PEFT 目录。
+    base_model_path: 底座模型路径。必须与 adapter 记录一致。
+    output_dir: 合并产物落盘目录。
+    trust_remote_code: 是否允许底座模型自带远程代码。
+    torch_dtype: 合并后的权重 dtype（字符串，避免在签名里 import torch）。
+    allow_overwrite: 是否允许覆盖已有非空输出目录。
     Returns:
-        输出目录 Path。
-
+    输出目录 Path。
     Raises:
-        ExportError: 前置校验失败，或合并后缺少必需文件。
+    ExportError: 前置校验失败，或合并后缺少必需文件。
     """
     # 先做文件系统层的前置校验，再导入重设施——顺序很重要：路径/底座不一致这类
     # 用户级错误应该在"加载权重"之前就被报出来，而不是先花几分钟起 torch 才发现。
@@ -736,7 +659,7 @@ def merge_peft_checkpoint(
     assert_base_matches(adapter_path, base_model_path)
 
     # ★ 加载器类别必须按底座实际配置判定（缺陷 D 根因：这里曾硬编码 AutoModelForCausalLM）。
-    # 纯读 config.json，无重设施 ⇒ 判错也在"花几分钟起 torch"之前就暴露。
+    # 纯读，无重设施 ⇒ 判错也在"花几分钟起 torch"之前就暴露。
     shape = detect_multimodal_base(base_model_path)
 
     import torch  # noqa: PLC0415  设施层延迟导入：保证模块可在无 torch 环境被导入解析
@@ -760,7 +683,7 @@ def merge_peft_checkpoint(
         torch_dtype=dtype,
         device_map="cpu",
     )
-    # 复验装进来的模型与底座形态一致：不一致 ⇒ 产物会丢视觉塔，当场停（§3.4 拒绝静默降级）。
+    # 复验装进来的模型与底座形态一致：不一致 ⇒ 产物会丢视觉塔，当场停（拒绝静默降级）。
     _assert_loader_class_matches_base(base, shape)
 
     merged = PeftModel.from_pretrained(
@@ -781,7 +704,7 @@ def merge_peft_checkpoint(
         )
         processor.save_pretrained(str(destination))
     except (OSError, ValueError) as exc:
-        # 透明退路（§3.2）：纯文本底座没有 processor，属正常情况，但要留痕。
+        # 透明退路：纯文本底座没有 processor，属正常情况，但要留痕。
         print(f"[export] no processor copied from base ({type(exc).__name__}: {exc})")
 
     if not existing_merged_output(destination):
@@ -819,12 +742,11 @@ def assert_native_rank_mergeable(manifest: dict[str, Any]) -> list[str]:
 
 def convert_native_rank_to_peft(checkpoint_dir: str | Path, output_dir: str | Path,
                                 *, base_model_path: str) -> dict[str, Any]:
-    """★ 把 native 的 `final/`（`manifest.json` + `rank_*.pt`）转成 **PEFT adapter** 目录。
-
+    """
+    ★ 把 native 的 `final/`（+ `rank_*.pt`）转成 **PEFT adapter** 目录。
     ★ 仅支持 `dp_size==1 ∧ pp_size==1 ∧ tp_size==1`（见 `assert_native_rank_mergeable`）；
     ★ 其它形态一律 `ExportError`（绝不用分歧权重合出"看起来正常"的模型）。
     ★ 产 adapter 而非直接合 HF：复用评测链既有的 `PEFT_ADAPTER ⇒ merge` 路径，不重写合并逻辑。
-
     ★ 自校验三道（任一不符 ⇒ fail-closed）：
     ⓐ 回读产出的 safetensors，逐键形状与源 `lora_state_dict` 对齐；
     ⓑ 键集合守恒：源键数 == 目标键数（映射覆盖 100%）；
@@ -890,8 +812,8 @@ def convert_native_rank_to_peft(checkpoint_dir: str | Path, output_dir: str | Pa
 def _write_peft_adapter(converted: dict[str, Any], out: Path, *, base_model_path: str,
                         note: str, lora_r: int | None = None,
                         lora_alpha: int | None = None) -> None:
-    """把"已映射好的 PEFT 键值"写成 adapter 目录（safetensors + adapter_config.json）。
-
+    """
+    把"已映射好的 PEFT 键值"写成 adapter 目录（safetensors +）。
     ★ 单分片通道与分片合并通道**共用这一份**写出逻辑：PEFT 必须拿到 target_modules 与 r，
     否则加载 adapter 时直接 ValueError（2026-10-13 实测缺陷：T022 首跑即因此失败）。
     二者都从张量**推导**，不留隐式默认。
@@ -951,19 +873,17 @@ def convert_native_checkpoint_to_peft(
     require_bitwise: bool = True,
     ulp_tolerance: int = 1,
 ) -> dict[str, Any]:
-    """native `final/` → PEFT adapter：**按拓扑自动选通道**。
-
+    """
+    native `final/` → PEFT adapter：**按拓扑自动选通道**。
     - `tp=dp=pp=1` ⇒ 走旧通道 `convert_native_rank_to_peft`（产物**逐字节不变**，golden 锁定）。
-    - 任一分片维 >1 ⇒ 走 `eval/sharded_merge.py`：按分片元数据严格拼回完整 LoRA，
-      再复用同一份 `_write_peft_adapter` 写出（切片拼接 + 复制一致性判定见该模块）。
-
+    - 任一分片维 >1 ：按分片元数据严格拼回完整 LoRA，
+    再复用同一份 `_write_peft_adapter` 写出（切片拼接 + 复制一致性判定见该模块）。
     Args:
-        require_bitwise: **默认 True**（终态口径）——"声明为复制的张量必须跨 rank 逐位
-            相同"。置 False 等价于 ``--diagnose-only``：只做诊断，⛔ 产物不得进矩阵/判据④。
-            默认 `False` = 过渡口径（同一 dtype 分辨率内即同一值），详见 `ReplicaPolicy`。
-
+    require_bitwise: **默认 True**（终态口径）——"声明为复制的张量必须跨 rank 逐位
+    相同"。置 False 等价于 ``--diagnose-only``：只做诊断，⛔ 产物不得进矩阵/判据④。
+    默认 `False` = 过渡口径（同一 dtype 分辨率内即同一值）。
     Raises:
-        ExportError: 分片不齐 / 切片不覆盖 / 复制张量漂移超限 / 拓扑未知 ⇒ 一律 fail-closed。
+    ExportError: 分片不齐 / 切片不覆盖 / 复制张量漂移超限 / 拓扑未知 ⇒ 一律 fail-closed。
     """
     import json
 

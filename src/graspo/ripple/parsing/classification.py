@@ -1,12 +1,4 @@
-"""输出/任务分类判定 —— 算法层（ripple.parsing），零设施依赖。
-
-单一真相源：logger（flow）与 monitoring（ripple）共用这些判定，
-历史上有两份近似但不完全一致的实现（logger_helpers vs summary），
-已归并到本模块。
-
-- is_pure_tool_call_task: targets 是否为纯 tool-call 任务（无 content）
-- summarize_json_markers / likely_truncated_json: 输出文本的 JSON 截断判定
-"""
+"""输出/任务分类判定 —— 算法层（ripple.parsing），零设施依赖。"""
 
 from typing import Any
 

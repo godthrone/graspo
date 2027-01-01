@@ -1,27 +1,4 @@
-"""Qwen 家族共享的 tool call 解析器：XML 规范化 + 严格解析 + required 校验。
-
-职责边界：
-- 本模块解析 **Qwen 特有的 XML tool call 格式**（``<function=NAME>`` 语法），
-  这是 qwen3 / qwen3.5 / qwen3.6 家族共享的输出格式，其他模型族（如
-  JSON 系模型）不依赖本模块。
-- 通用 JSON tool call 解析（``<tool_call>{...}</tool_call>``）属于跨模型
-  标准格式，保留在 ``backends/native/tool_parser.py``（通用层），
-  本模块从中 import。
-
-防呆设计（v0.14 训练崩溃根因修复，防线）：
-- 旧实现用正则 ``<tool_call>(.*?)</tool_call>`` 提取 body 后直接正则提取
-  ``<function=`` 标签——双 ``<tool_call>`` 开标记（一个闭标记）的"作弊
-  模板"会被静默吞掉多余开标记并解析成功，配合 required 参数缺失零惩罚，
-  模型学会省略数值参数拿 0.886 分（reward hacking）。
-- 新实现先把 ``<function=X>``/``<parameter=X>`` 规范化为合法 XML
-  （``<function name="X">``），再用 ``xml.etree.ElementTree`` **严格解析**：
-  未配对标签、嵌套标签、杂散文本、非法字符都会抛 ParseError →
-  parse_error。随后对照 tools schema 校验 required 参数，缺失 → parse_error。
-- 有 parse_error 的组由 ``classify_group`` 的 ``best_completion_has_parse_error``
-  拦截为 RETRY/INVALID，从源头阻止脏格式进入训练。
-
-依赖：仅 Python 标准库（``xml.etree.ElementTree``），零第三方依赖。
-"""
+"""Qwen 家族共享的 tool call 解析器：XML 规范化 + 严格解析 + required 校验。"""
 
 from __future__ import annotations
 

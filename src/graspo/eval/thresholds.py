@@ -1,25 +1,4 @@
-"""判据② 通过线的**唯一读取通道**（冻结口径 → 评测侧）。
-
-**为什么有这个模块**（宪法 §1.4 单一真相源 ＋ §2 防呆）
-
-判据② 的通过线**只在一处定义**：``docs/capability-matrix.data.json`` 的
-``meta.criteria_caliber.threshold.by_method``（逐算法分列，已冻结；该段自带
-``by_method_single_source`` 字段，逐字声明「本 by_method 是跑次阈值判定的唯一真相源」）。
-
-评测侧此前另存了一份**旧值的数值副本**（``graspo_threshold_pp=20.0`` /
-``sft_threshold_percent=50.0``），且 SFT 那支比的是**绝对准确率**而口径要求比
-**Δ** ⇒ 两份数值、两种量纲，结论必错。本模块把数值副本**删干净**：
-需要阈值就现读真相源，读不到 / 形状不对即 fail-closed，⛔ 绝不回落到某个"缺省数"。
-
-⛔ 本模块**不定义任何阈值常量**；⛔ 不得在别处新增第二份数值副本。
-
-**冻结口径的数值不在此复述**（⛔ 文档里另存一份数值副本会漂移）——唯一真相源：
-
-``docs/capability-matrix.data.json`` → ``meta.criteria_caliber.threshold.by_method``
-（即上文 :data:`CALIBER_SOURCE_RELPATH` ＋ :data:`CALIBER_JSON_POINTER` 两常量所指的落点）。
-逐算法的通过线一律由 :func:`load_frozen_method_thresholds` / :func:`frozen_method_threshold`
-**现读**，随真相源同步；本模块 ⛔ 不复述任何数值、⛔ 不定义任何阈值常量。
-"""
+"""判据② 通过线的**唯一读取通道**（冻结口径 → 评测侧）。"""
 
 from __future__ import annotations
 
@@ -34,7 +13,7 @@ CALIBER_SOURCE_RELPATH = "docs/capability-matrix.data.json"
 #: 真相源内的唯一落点（报错时直接指到这里，省得排查者翻文件）。
 CALIBER_JSON_POINTER = "meta.criteria_caliber.threshold.by_method"
 
-#: 合法算法名 = ``by_method`` 的键集合（与 ``core.schema.TrainMethod`` 同一集合）。
+#: 合法算法名 = ``by_method`` 的键集合（同一集合）。
 KNOWN_METHODS: tuple[str, ...] = ("sft", "graspo", "cpt", "opd")
 
 #: 认得的判据类型 → 判定式。两者都归结为「``Δ ≥ 下限``」（点估计）：
@@ -91,7 +70,7 @@ class MethodThreshold:
 
 def caliber_source_path() -> Path:
     """真相源在**本 checkout** 里的绝对路径（由 ``__file__`` 推导，⛔ 不抄字面量）。"""
-    # src/graspo/eval/thresholds.py → parents[3] = 仓库根。
+    # → parents[3] = 仓库根。
     return Path(__file__).resolve().parents[3] / CALIBER_SOURCE_RELPATH
 
 
@@ -119,7 +98,7 @@ def _read_caliber_payload() -> dict[str, Any]:
 
 
 def _method_threshold(method: str, raw: Any) -> MethodThreshold:
-    """把真相源里的一条逐字段搬进 :class:`MethodThreshold`（搬运，不改写）。"""
+    """把真相源里的一条逐字段搬进（搬运，不改写）。"""
     where = f"{CALIBER_JSON_POINTER}.{method}"
     if not isinstance(raw, dict):
         raise FrozenCaliberError(f"冻结口径 {where} 不是对象：{type(raw).__name__}")
@@ -127,7 +106,7 @@ def _method_threshold(method: str, raw: Any) -> MethodThreshold:
     if missing:
         raise FrozenCaliberError(f"冻结口径 {where} 缺字段：{missing}")
     value = raw["value"]
-    # 防呆：bool 是 int 的子类，不得被当成阈值（§2.4）。
+    # 防呆：bool 是 int 的子类，不得被当成阈值。
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise FrozenCaliberError(f"冻结口径 {where}.value 不是数：{value!r}")
     epoch = raw.get("epoch")

@@ -1,127 +1,4 @@
-"""tool call 标注：期望 mark 序列逐字符比对（非正则）。
-
-流程（对应方案 §6）：
-1. think 标签处理：``<think>`` 与 ``</think>`` 标记 → S，内容 → T
-2. 构建期望 mark 序列（来自 targets + 模板常量）：
-   ``<tool_call> <function=NAME> { <parameter=NAME> </parameter> }* </function> </tool_call>``
-3. 逐 mark 与模型输出**逐字符比对**：
-   - 字符相等 → S（含结构标签后的换行，数据集约定 ``<tool_call>\\n`` 整体 S）
-   - 首个不相等字符 → E，其后全部 D（严格对齐截断）
-4. 结构不完整（截断/缺闭合）：已有字符全部正确 → 全 S，不标 E
-   （"结构不完整"信号由 reward 层表达，避免误标正确 token）
-
-关键设计（v0.20.0 修订）：
-- **按字符比对，不按 XML 元素整体标 E**：拼错标签（``</parametr>``）时，
-  与正确标签共享的前缀字符（``</paramet``）标 S，仅首个不匹配字符（``r``）标 E
-- tokenizer 无关：标注定义在字符级，token 由 offset_mapping 派生，
-  任何 tokenizer 都不会把纯正确前缀字符标成 E
-
-## ★★ P1（2026-11-18）：工具名（``<function=NAME>`` 的 NAME）是一个**可评分字段**
-
-改前缺陷（真实 rollout 实测）：工具名整段走逐字符比对 ⇒ 只有**首个不匹配字符**标 E(−1.0)，
-其后全 D，而名字**前面**的 22 个结构 token（``<tool_call>`` + 换行 + ``<function=``）都是
-+1.0 ⇒ 工具名写错的 completion **净得 +21（正的）**。后果：把工具名叫错反而拿正梯度。
-
-修法：NAME 段不再当"结构字符"逐个比对，而按**身份字段**处理（工具名对就整段对、错就整段
-错，没有"写对前 8 个字母"的部分分）：
-
-- NAME 与 GT 一致 ⇒ 整段标 ``VALUE`` + ``field=TOOL_NAME_FIELD`` ⇒ ``field_score`` 判满分
-  ⇒ 该段每个 token 拿 **+1.0**（写对就是正分）。**不是** S——理由见下面 B1（2026-11-24）
-- NAME 写错 ⇒ 从**首个不匹配字符**起整段标 ``VALUE`` + ``field=TOOL_NAME_FIELD``
-  ⇒ :func:`graspo.ripple.annotation.advantages.field_score` 判 0 ⇒ 该段每个 token 拿 −1.0；
-  随后 ``drop_from``（「第一个错误之后扔掉」——工具名错时后面的参数没有训练意义）
-- NAME 比 GT 短（模型在"名字该继续"处写了 ``>``）⇒ 该处标 E + drop（残缺名字，
-  与参数残缺标签同一语义）
-- **名字后缺 ``>``**（名字段里撞见 ``<``，说明找到的 ``>`` 属于后面的标签）⇒ 同上一条：
-  E 标在「应出现 ``>`` 的位置」（即那个 ``<`` 处）+ drop，**不产生 V 段**
-
-最后一条是 B1 修复（2026-11-18 复审）：``_line_local_gt`` 只保证 ``>`` 与本行同名，
-``<function=rotate_arm<parameter=angle_deg>`` 会拿到 ``angle_deg>`` 的 ``>`` ⇒
-名字段成了 ``rotate_arm<parameter=angle_deg``，被当成"写错的值"整段 −1（实测一条 28 个 −1、
-Σadv −4.0），把**写对的工具名**与后面的结构字符一起罚进负分。判据「名字段含 ``<`` ⇒ 缺 ``>``」
-把它拉回既有口径。GT 名自身含 ``<`` 的极端情况不受影响（先比 ``model_name == gt_name``，
-相等即判对）：形如 ``<function=a<b>`` 且 GT 名就是 ``a<b`` 时仍是整段 S。
-
-⛔ 不动「第一个错误之后 drop」这条原则本身（参数/闭合标签拼错仍走它）；
-⛔ 工具名写错**不产生 E 标签**——保住既有跨用例不变式「E 之后必须全部为 D」。
-
-## ★★ B1 修复（2026-11-24 复审）：写对的工具名也标 V —— 工具名是**值**，不是结构
-
-负责人定的划分口径是「**按模型是选错了还是写错了**分」：**写错 = 结构**（JSON/XML 语法、
-括号、引号、字段名拼写、参数名）｜**选错 = 值**（**工具名**、参数值）。
-
-P1 只改了「名字写错 ⇒ V」，名字**写对**时仍是逐字符 S ⇒ 工具名进了**结构**域。于是
-``advantages.all_correct_structure_slots``（按 GT 槽位身份判「组内全对」，⛔ 不再用
-S 字符的 advantage 置 0）会伸进工具名内部，把**写对的工具名**也 mask 掉。反例（一组两条）：
-好那条名字全对（20 个字符全 S）、坏那条写成 ``robot_atomic_controX``（S 字符 = 22 + 19）
-⇒ ``k = 41`` ⇒ 好那条的**工具名前 19 个字符** advantage 变成 0.0。
-
-修法：名字写对时整段标 ``VALUE`` + ``field=TOOL_NAME_FIELD``（与写错那支**标签层面完全
-同构**，只是取值 1.0 而非 0.0）⇒ 名字字符不再计入 S 字符数 ⇒ 不可能落进 P3 的「组内全对
-结构前缀」。**这不是给工具名打折**：S 与 V(raw=1.0) 的 advantage 都是 ``+1.0``，除 P3 mask
-之外任何读数都不变。
-
-⛔ 工具名前后的格式符（``<function=`` / ``>``）仍是结构 S——它们是语法，不是选择。
-
-## ★★ P4（2026-11-24）：标注器同时给出「首个**结构**错误 + GT 在那里的正确写法」
-
-负责人裁定（唯一判据）：
-
-    「如果一组 rollout 里面，存在一个结构错误，那么只有这一个错误结构的正确版本 token
-    进入训练，其它全扔。因为如果连结构都不稳定，别的我觉得也没必要学了。」
-    「就是最靠前的那一个训练，其它所有 token 都不训练了。」
-
-⚠ 2026-11-26 11:09（43e1100f）把落地方式定为「(b) 错处给 −1.0」：**惩罚模型在错处写出的
-那个字符**（正确字符从未出现在序列里，给正分等于强化错字符）。本文件的职责不变——把
-"错在哪"和"GT 在那里本来写什么"从标注现场带出来；何值、几时触发由 ``advantages`` 决定。
-
-判据的输入有两件东西，``tags`` 里都**没有**：
-
-1. **这个 E 是「写错」还是「选错」** —— 工具名写错的 E（名字比 GT 短，模型在"名字该继续"
-   处写了 ``>``）属**值**域（选错），⛔ 不触发 P4；只有结构域的 E 触发。
-2. **错在哪、GT 在该位置应出现的那一个字符** —— 它只在这个文件里**临时**存在
-   （``expected`` 参数、``>`` 常量），下游无从复原。
-
-所以 :class:`_Annotator` 把首个**结构**错误按站点显式记进 ``StructureError``
-（``rank`` / ``char_index`` / ``correct_char``），由 :func:`annotate_tool_call` 的三元组
-返回。站点 → ``correct_char`` 的口径（每一处的理由都写在各 ``record_structure_error`` 的
-注释里）：
-
-| 站点 | ``correct_char`` | 为什么 |
-|---|---|---|
-| 各标签逐字符比对失败（``match_expected``：``<function=`` / ``<parameter=NAME>`` /
-``</parameter>`` / ``</function>`` / ``</tool_call>``） | 该位置的期望字符 | 抄写错误 |
-| 名字后缺 ``>``（名字段含 ``<``，或同行无 ``>``） | ``>`` | 名字写对了、只是没闭合 |
-| 参数名后缺 ``>``（残缺标签） | ``>`` | 同上 |
-| 参数名不在 GT 集合（多余参数） | ``""`` | GT 在这里没有对照写法（该参数不存在） |
-| 空参数值 | ``""`` | 正确写法是**参数值**（值域），不是结构字符 |
-| ``</tool_call>`` 之后还有内容 | ``""`` | 正确做法是什么都别写 |
-| 参数名到文本末尾（无字符可标） | ``""`` | ``>`` 在文本里没有落点 |
-
-★ 上表 ``correct_char == ""`` 的四类**同样触发 P4**（2026-11-26 11:09 · 43e1100f
-「按照标注来处理」）：错处给 ``−1.0`` 之后只需要"错在哪"，不再需要 GT 的正确写法。
-``correct_char`` 因此**只是记录**，不参与任何判定（见 ``StructureError``）。
-
-⛔ 不记的两处：**工具名写错**（含"名字比 GT 短"）—— 工具名是值；**值类型错**（T12，
-GT 是数字而模型的不是）—— 参数值写错也是值。
-⛔ ``rank`` 用 S 计数（= 错误前已写对的 GT 结构字符数）当跨 rollout 坐标，与 P3 的 ``k``
-同一坐标系；★ 2026-11-27 起同一个坐标系还有**逐字符**的版本（``structure_slots``，见下段）。
-
-## ★★ ``structure_slots``：本文件为逐位置门控提供**坐标系**
-
-逐位置门控要按 **GT 槽位身份**判「组内每条都写对」（``advantages.all_correct_structure_slots``）
-⇒ ``structure_slots`` 是**必需载荷**，**恒**产出：
-
-1. ``structure_slots``（逐字符）：**这个模型字符是 GT 结构流里的第几个结构字符**
-   （坐标系见 :func:`_structure_slot_bases`）。只给**写对**的结构字符记；工具名是值 ⇒ 没有
-   槽位；残缺/多余参数标签里的字符与 GT 任一参数都对不上 ⇒ 没有槽位。
-
-⚠ 历史：旧 P3 用「前 k 个 S 字符」（位置代理）判全对，被参数无序匹配与「工具名写错 ⇒
-``drop_from`` 把后面全标 D」两件事同时坑过（实测把组内 k 压到 22）；2026-12-22 转正后
-位置代理与它的两个对照开关（P3-A 槽位交集 / P3-B 计数走位）一起删除。
-
-⛔ 槽位只是**旁挂载荷**：``tags`` / ``fields`` / ``structure_error`` 的输出与它无关。
-"""
+"""tool call 标注：期望 mark 序列逐字符比对（非正则）。"""
 
 from dataclasses import dataclass
 from typing import Any
@@ -225,11 +102,11 @@ class _Annotator:
         #: P4 的载荷：**首个结构（写错）错误** + GT 在该处的正确字符（见 ``StructureError``）。
         #: ⛔ 值域错误（工具名写错）不写这里——工具名是「选错」，不是「写错」。
         self.structure_error: StructureError | None = None
-        #: 逐字符的 **GT 结构槽位身份**（见 :func:`_structure_slot_bases`）：
+        #: 逐字符的 **GT 结构槽位身份**：
         #: 「这个模型字符对应 GT 结构流里的第几个结构字符」。⛔ 只给**写对**的结构字符记；
         #: 非结构字符 / 写错的字符（E）/ 没走到的地方一律 ``None``。
         self.slots: list[int | None] = [None] * self.n
-        #: 期望 mark 的键 → 它在「GT 结构流」里的起始序号（见 :func:`_structure_slot_bases`）。
+        #: 期望 mark 的键 → 它在「GT 结构流」里的起始序号。
         self.slot_bases: dict[str, int] = {}
 
     def record_slot(self, idx: int, key: str | None, offset: int = 0) -> None:
@@ -294,18 +171,18 @@ class _Annotator:
         structure: bool = True,
         slot_key: str | None = None,
     ) -> tuple[bool, int]:
-        """从 pos 起（跳过空白）逐字符比对期望 mark。
-
+        """
+        从 pos 起（跳过空白）逐字符比对期望 mark。
         :param pos: 当前推进位置
         :param expected: 期望 mark 字符串（如 ``<function=example_tool>``）
         :param consume_newline: 匹配成功后是否吞并紧随换行（think 闭合为 False）
         :param structure: 本 mark 是否属于**结构**域（写错）。``True`` ⇒ 首个不匹配字符
-            记入 :attr:`structure_error`（P4 的输入，「GT 正确写法」= 该位置的期望字符）；
-            ``False`` ⇒ 只标 E、不记（用于**工具名**这类值域字符：那是"选错"，不是"写错"）。
-        :param slot_key: 本 mark 在 GT 结构流里的槽位键（见 :func:`_structure_slot_bases`）；
-            ``None`` ⇒ 这些字符没有可比对的 GT 身份，不记槽位（例：工具名段）。
+        记入（P4 的输入，「GT 正确写法」= 该位置的期望字符）；
+        ``False`` ⇒ 只标 E、不记（用于**工具名**这类值域字符：那是"选错"，不是"写错"）。
+        :param slot_key: 本 mark 在 GT 结构流里的槽位键；
+        ``None`` ⇒ 这些字符没有可比对的 GT 身份，不记槽位（例：工具名段）。
         :return: (matched, new_pos)。matched=False 时已标 E 并截断（或文本提前结束
-            结构不完整——此时不标 E，全 S，返回 (True, n) 终止语义由调用方处理）
+        结构不完整——此时不标 E，全 S，返回 (True, n) 终止语义由调用方处理）
         """
         first = _first_non_blank(self.text, pos, self.n)
         # 逐字符比对
@@ -463,13 +340,12 @@ class _Annotator:
 
 
 def _line_local_gt(text: str, start: int, n: int) -> int:
-    """从 start 起**同一行内**首个 ``>`` 的下标；同行无 ``>`` 返回 -1。
-
+    """
+    从 start 起**同一行内**首个 ``>`` 的下标；同行无 ``>`` 返回 -1。
     为什么限行内：名字段若跨行 ``find(">")``，会把后面 ``</function>`` 的 ``>`` 当成名字闭合
     （与 ``_peek_param_chunk`` 同一防呆理由，T32 修复口径）。
-
     ⚠ 同行也仍可能拿到**后面标签**的 ``>``（``<function=name<parameter=x>``）——这一层由
-    调用方 :meth:`_Annotator.match_function_name` 用「名字段含 ``<``」判据兜住（B1 修复）。
+    调用方用「名字段含 ``<``」判据兜住（B1 修复）。
     """
     newline = text.find("\n", start)
     gt = text.find(">", start)
@@ -488,31 +364,25 @@ def _common_prefix_length(left: str, right: str) -> int:
 
 
 def _structure_slot_bases(param_order: list[str], *, check_think: bool) -> dict[str, int]:
-    """GT 结构流的**槽位身份**：每个期望 mark 的起始序号（``structure_slots`` 的坐标系）。
-
+    """
+    GT 结构流的**槽位身份**：每个期望 mark 的起始序号（``structure_slots`` 的坐标系）。
     为什么要它（P3 的 ``k`` 需要一个「这个字符是 GT 里哪个结构字符」的坐标）：P3 今天的
     ``k = min(组内各条 S 字符数)`` 是**位置代理**（「前 k 个 S 字符」），它假设「第 n 个 S
     字符」在每条 rollout 上都是同一个 GT 结构字符——参数是**无序集合**匹配时这个假设不成立
     （模型先写 ``angle_deg`` 后写 ``action_type``，两标的第 n 个 S 字符就换了身份）。
-
     槽位身份 = 该 mark 在**GT 结构流**里的起始序号 + mark 内偏移。GT 结构流的构成（顺序按
     GT 参数序，与模型输出顺序无关 ⇒ 逐条可比）：
-
     ``<tool_call>`` + 换行 ｜ ``<function=`` ｜ ``>`` + 换行 ｜
     每个 GT 参数各一组 ``<parameter=NAME>`` / ``</parameter>`` + 换行 ｜
     ``</function>`` + 换行 ｜ ``</tool_call>``（``check_think`` 时前面另有 think 两标）
-
     尺寸取「该 mark 的字符数」（含它可能吞并的那一个换行），这样同一个 mark 内的字符偏移
     落在各自的连续区间里，不同 mark 的区间互不重叠 ⇒ 序号全局唯一。
-
     ⚠ 名字段（``<function=NAME`` 的 NAME）**没有槽位**：工具名是值，不是结构（B1），
     所以「名字写对的那几个字符」不进这个坐标系 ⇒ A 永远不会把它们算进「组内全对」。
-
     ⚠ 与 ``StructureError.rank``（P4 的跨 rollout 坐标）**同一坐标系**：两者都是「GT 结构
     字符流上的序号」，区别只是 ``rank`` 只说「错在第几个」，本函数给出「每个字符是第几个」
     —— P4 只要一个标量，P3 的 A 要逐字符的映射。
-
-    :param param_order: GT 参数名（**GT 顺序**，见 :func:`_target_param_order`）。
+    :param param_order: GT 参数名（**GT 顺序**）。
     :param check_think: 本条 completion 是否处理 think 标签（影响流的前缀）。
     """
     layout: list[tuple[str, int]] = []
@@ -572,13 +442,13 @@ def annotate_tool_call(
     targets: list[dict[str, Any]],
     check_think: bool = False,
 ) -> tuple[list[CharTag], list[str | None], StructureError | None, list[int | None]]:
-    """对 tool call 格式 completion 做逐字符标注。
-
+    """
+    对 tool call 格式 completion 做逐字符标注。
     :return: ``(tags, fields, structure_error, structure_slots)``：两个列表长度均 == len(text)；
-        ``structure_error`` 是本条**首个结构（写错）错误**的落点及其"GT 正确写法"
-        （P4 的输入，见模块 docstring 的 P4 段），``None`` = 本条没有结构错误；
-        ``structure_slots`` 是逐字符的 GT 结构槽位身份（见 :func:`_structure_slot_bases`），
-        **恒**产出（逐位置门控的必需载荷），长度 == len(text)。
+    ``structure_error`` 是本条**首个结构（写错）错误**的落点及其"GT 正确写法"
+    （P4 的输入，见模块 docstring 的 P4 段），``None`` = 本条没有结构错误；
+    ``structure_slots`` 是逐字符的 GT 结构槽位身份，
+    **恒**产出（逐位置门控的必需载荷），长度 == len(text)。
     """
     a = _Annotator(text)
     fn_name = _target_fn_name(targets)

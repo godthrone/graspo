@@ -1,10 +1,4 @@
-"""GraspoAlgorithmCore — 后端无关的算法核心。
-
-组合 ripple 层已有模块：奖励评分、逐字符标注、组分类决策、
-token 级 advantage 计算、PPO-clip loss、经验回放缓冲。
-纯计算，零 I/O，零分布式依赖，可在 CPU 上独立测试。
-不依赖 graspo.flow 的任何模块。
-"""
+"""GraspoAlgorithmCore — 后端无关的算法核心。"""
 
 from typing import Any
 
@@ -160,10 +154,10 @@ class GraspoAlgorithmCore:
         *,
         row_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """计算 PPO-clip loss（标量，用于反向传播）。
-
+        """
+        计算 PPO-clip loss（标量，用于反向传播）。
         ``row_weights``：逐行题级标量（每题梯度单位范数，默认 ``None`` = 与现状逐位一致），
-        判据见 ``ripple.loss.GRASPORippleLoss.forward``。
+        判据见。
         """
         return self.loss_fn(
             log_probs, old_log_probs, advantages, action_mask, row_weights=row_weights

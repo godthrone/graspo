@@ -1,39 +1,4 @@
-"""聚合与 Δ 判定：把逐样本明细变成结论，并做基线/训练后配对。
-
-**职责**：
-1. 把 ``SampleRecord`` 明细聚合成 ``EvalSummary``（准确率 + 分工具/分动作诊断
-   + 图像重叠剔除口径）。
-2. 读回已落盘的产物（``eval_report.json``）。
-3. Δ 配对：给定 base 与训练后两份产物，算绝对百分点差值并与阈值比较。
-
-**本文件不负责**：判定单样本对错（`criteria.py`）、发请求（`vllm_client.py`）、
-锁卡/起服务（`guard.py` / 调用方）。聚合是纯函数，可在 CPU 上单测。
-
-**Δ 口径（冻结口径，2026-10-15 起；以真相源为准）**
-
-``Δ = acc_after − acc_before``，**绝对百分点**；``acc_before`` 的基线锚点是
-**base 模型**（不是 SFT 产物）。判据② **逐算法分列**（一律**点估计**，
-⛔ 不做假设检验、不引置信区间 / 显著性）：
-
-- SFT    ⇒ ``Δ ≥ +10.0 pp``（epoch=4）
-- GRASPO ⇒ ``Δ ≥ +5.0 pp``（epoch=8）
-- CPT    ⇒ ``after ≥ base``（不劣化，non-inferiority；epoch=2）
-- OPD    ⇒ ``Δ ≥ +5.0 pp``（criterion = ``delta_pp``；epoch=2）——★ 2026-10-19 口径变更（原为不劣化）
-
-★ 通过线**不在本模块**、也不在任何配置里：唯一真相源 =
-``docs/capability-matrix.data.json`` 的 ``meta.criteria_caliber.threshold.by_method``，
-由 :mod:`graspo.eval.thresholds` 现读（⛔ 不得新增第二份数值副本）。
-"CPT 的『训练 loss 正常下降』另有强制方"不属本模块（本模块只判 ``after ≥ base``）。
-
-**量纲纪律**：SFT 与 GRASPO 比的都是 ``Δ``（百分点）——⛔ 不得拿 ``after`` 的
-**绝对准确率**去比通过线（那会把"底子本来就好"误判成"训练有效"，结论必错）。
-
-**为什么 Δ 必须配对同一个数据集**
-
-两个准确率只有在**同一数据、同一口径、同一温度**下相减才有意义。本模块在配对时
-强制校验：数据集 sha256 一致、口径版本一致、温度都为 0、有效样本数一致。
-任何一条不满足即抛出——宁可拒绝出结论，也不给出一个不可比的 Δ。
-"""
+"""聚合与 Δ 判定：把逐样本明细变成结论，并做基线/训练后配对。"""
 
 from __future__ import annotations
 
@@ -56,10 +21,10 @@ class DeltaError(RuntimeError):
 
 @dataclass(slots=True)
 class DeltaResult:
-    """Δ 配对结论（判据② **逐算法分列**，一律点估计）。
-
+    """
+    Δ 配对结论（判据② **逐算法分列**，一律点估计）。
     通过线**不是**本对象的输入：``threshold_pp`` / ``criterion`` / ``pass_line_text``
-    都是 :func:`compute_delta` 从唯一真相源现读后**照抄**进来的留证字段（§2.2 显式即可见）。
+    都是从唯一真相源现读后**照抄**进来的留证字段（显式即可见）。
     """
 
     acc_before_percent: float
@@ -100,20 +65,18 @@ def summarize(
     *,
     overlap_indices: set[int] | None = None,
 ) -> EvalSummary:
-    """把逐样本明细聚合成 ``EvalSummary``。
-
-    分母口径与 v3 ``stat_matrix.py`` 一致：``error`` 非空的样本既不入分子也不入
+    """
+    把逐样本明细聚合成 ``EvalSummary``。
+    分母口径与 v3一致：``error`` 非空的样本既不入分子也不入
     分母（``n_err`` 剔除）。
-
     Args:
-        records: ``SampleRecord.to_dict()`` 形式的明细列表。
-        overlap_indices: 图像集被训练集完全覆盖的样本下标。``None`` = **未做分析**
-            （数值字段留 ``None`` 且 ``overlap_analysis_performed=False``）；
-            空集 ``set()`` = **做了分析、重叠集为空**（数值字段为 0 / 0.0 且
-            ``overlap_analysis_performed=True``）。两者在产物里**必须可区分**。
-
+    records: SampleRecord.to_dict 形式的明细列表。
+    overlap_indices: 图像集被训练集完全覆盖的样本下标。``None`` = **未做分析**
+    （数值字段留 ``None`` 且 ``overlap_analysis_performed=False``）；
+    空集 set = **做了分析、重叠集为空**（数值字段为 0 / 0.0 且
+    ``overlap_analysis_performed=True``）。两者在产物里**必须可区分**。
     Returns:
-        ``EvalSummary``。
+    ``EvalSummary``。
     """
     total = len(records)
     correct = 0
@@ -181,7 +144,7 @@ def load_report(path: str | Path) -> EvalReport:
         raise DeltaError(f"{report_path} is not valid JSON: {exc}") from None
     try:
         return EvalReport.model_validate(payload)
-    except ValidationError as exc:  # 契约不符 → 转成可读信息（§13.1 不吞异常）
+    except ValidationError as exc:  # 契约不符 → 转成可读信息（不吞异常）
         raise DeltaError(
             f"{report_path} does not match the eval artifact contract: {exc}"
         ) from None

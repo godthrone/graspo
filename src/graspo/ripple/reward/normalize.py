@@ -1,8 +1,4 @@
-"""Pure helper functions for reward target normalization and JSON validation.
-
-Extracted from ``reward.py`` (Type B helpers):
-these functions don't depend on ``GraspoReward``'s state and are independently testable.
-"""
+"""Pure helper functions for reward target normalization and JSON validation."""
 
 import json
 from typing import Any
@@ -62,7 +58,7 @@ def _normalize_target(value: Any, index: int) -> dict[str, Any]:
     # ``reasoning``（教师推理链，ARD ``targets[i].output.reasoning``）与 content
     # 平级保留：它必须存在于 ``output`` **之内**，否则归一化会静默丢弃。
     # 保留是 D4 共享基座契约的一部分（ARD 无 logprob 是特性，reasoning 不是）。
-    # 空串与缺失都归一为 None（宪法 §2.2：None 是唯一合法空值）。
+    # 空串与缺失都归一为 None：None 是唯一合法空值）。
     reasoning = output.get("reasoning")
     if reasoning is not None:
         if not isinstance(reasoning, str):

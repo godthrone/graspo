@@ -1,19 +1,4 @@
-"""多模态防呆契约：缺图即抛异常（防线，非退路）。
-
-边界校验：数据在跨边界时必须校验。多模态数据丢失是**静默
-吞功能**（坏的退路）——丢了多模态训练就是纯浪费算力。本模块把
-"丢图"从无声的 bug 变成启动/训练时的硬失败。
-
-两道防线，分别对应 RL 与 SFT 两条训练路径：
-
-1. ``assert_rl_training_has_multimodal``（RL 路径）
-   sequences 含 ``image_token_id`` 但 metadata 中无 rows → RuntimeError。
-   在 ``sequence_log_probs`` / ``train_batch`` 的 forward 前调用。
-
-2. ``assert_sft_batch_has_multimodal``（SFT 路径）
-   样本含 media 但 batch 中无 ``multimodal_inputs`` → RuntimeError。
-   在 SFT collate 后、forward 前调用。
-"""
+"""多模态防呆契约：缺图即抛异常（防线，非退路）。"""
 
 from typing import Any
 

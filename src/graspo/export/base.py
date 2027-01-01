@@ -1,12 +1,4 @@
-"""导出流程骨架（模板方法）与钩子契约。
-
-**职责**：定死一次导出的**顺序**（规划 → 校验规划 → 加载 → 校验分片 → 组装 →
-落点防呆 → 落盘 → 回读自校验 → 写产物清单），并统一实现安全关键的**拓扑完备性 /
-DP 副本唯一性**判定与**回读自校验**编排。
-
-**不负责**：不知道任何具体形态；不自己做逐键比对（在 :mod:`graspo.export.verify`）；
-:meth:`Exporter._verify` 只做**编排与委托**，⛔ 不复制比对逻辑。
-"""
+"""导出流程骨架（模板方法）与钩子契约。"""
 
 from __future__ import annotations
 
@@ -40,9 +32,9 @@ _REQUIRED_FILES: dict[ExportTarget, tuple[str, ...]] = {
 
 @dataclass(slots=True)
 class LoadedShards:
-    """``_load`` 的返回值：已加载的 payload、分片身份（basename+sha256）与磁盘路径。
-
-    ``paths`` 只用于内存内定位；**产物清单只消费** ``shard_refs``（§10.1/§16.2）。
+    """
+    ``_load`` 的返回值：已加载的 payload、分片身份（basename+sha256）与磁盘路径。
+    ``paths`` 只用于内存内定位；**产物清单只消费** ``shard_refs``。
     """
 
     payloads: list[dict[str, Any]]
@@ -51,13 +43,13 @@ class LoadedShards:
 
 
 class Exporter(ABC):
-    """一种 checkpoint 形态 → 一种目标产物的导出器。
-
-    公开方法 :meth:`export` 定死流程顺序，子类**不得**覆盖（覆盖即 `TypeError`）；
+    """
+    一种 checkpoint 形态 → 一种目标产物的导出器。
+    公开方法定死流程顺序，子类**不得**覆盖（覆盖即 `TypeError`）；
     子类只实现 ``_`` 前缀钩子。
     """
 
-    #: 本导出器负责的形态（注册键，§9.3）。
+    #: 本导出器负责的形态（注册键）。
     form: ClassVar[CheckpointForm]
     #: 本导出器支持的目标产物。
     supported_targets: ClassVar[frozenset[ExportTarget]]
@@ -78,11 +70,11 @@ class Exporter(ABC):
         *,
         base_model_path: str | None = None,
     ) -> ExportResult:
-        """流程骨架：规划 → 校验规划 → 加载 → 校验分片 → 组装 → 落点防呆 → 落盘 →
+        """
+        流程骨架：规划 → 校验规划 → 加载 → 校验分片 → 组装 → 落点防呆 → 落盘 →
         回读自校验 → 写产物清单。
-
         ``base_model_path`` 是基座路径的**唯一入口**（V10）：由调用方从
-        ``config.model.model_path`` 传入，⛔ 不回落读 checkpoint 内嵌 config。
+        传入，⛔ 不回落读 checkpoint 内嵌 config。
         """
         plan = self._plan(config, classification, base_model_path=base_model_path)
         self._assert_plan_is_sound(plan)
@@ -163,10 +155,10 @@ class Exporter(ABC):
 
     # ── 设施钩子（允许延迟 import torch/peft/transformers）──────────────
     def _is_passthrough(self, plan: ShardPlan) -> bool:
-        """该 (形态, 目标) 是否**无需写盘**（默认否）。
-
+        """
+        该 (形态, 目标) 是否**无需写盘**（默认否）。
         F1（HF 基座 → merged-hf）是唯一的 true：产物就是它自己，导出退化为
-        "显式回执"（§1.3）。它必须走基类流程，⛔ 不代表子类可以覆盖 ``export``。
+        "显式回执"。它必须走基类流程，⛔ 不代表子类可以覆盖 ``export``。
         """
         return False
 
@@ -200,17 +192,16 @@ class Exporter(ABC):
     def _assert_shards_are_sound(
         self, plan: ShardPlan, loaded: LoadedShards
     ) -> ReplicaCheck | None:
-        """分片级 fail-closed 校验（默认实现）：
-
+        """
+        分片级 fail-closed 校验（默认实现）：
         - **V5 分片完备性**：实际 ``(dp,tp,pp)`` 三元组集合 == 全笛卡尔积，不重不漏，
-          且分片数 == ``dp*tp*pp``；
+        且分片数 == ``dp*tp*pp``；
         - **V7 DP 副本唯一性**：``dp>1`` 时逐键比对（键集合 + 数值 +
-          非张量元数据）；一致 ⇒ 通过并留证，任何分歧 ⇒ fail-closed。
-          ★ 数值谓词是 ``Tensor.equal``（位模式等价：``-0.0 == +0.0`` 为真、``NaN != NaN``），
-          语义边界见 :func:`graspo.export.verify.states_identical` 的说明。
-
+        非张量元数据）；一致 ⇒ 通过并留证，任何分歧 ⇒ fail-closed。
+        ★ 数值谓词是 ``Tensor.equal``（位模式等价：``-0.0 == +0.0`` 为真、``NaN != NaN``），
+        语义边界见 :func:说明。
         Returns:
-            ``dp>1`` 时返回 :class:`ReplicaCheck` 证据；否则 ``None``。
+        ``dp>1`` 时返回证据；否则 ``None``。
         """
         topology = plan.topology
         if topology is None:
@@ -350,10 +341,10 @@ class Exporter(ABC):
         assembled: Any,
         written: tuple[str, ...],
     ) -> ArtifactManifest:
-        """回读产物 → 必需文件齐备 → 形态级键集合守恒/有限性 → 生成 :class:`ArtifactManifest`。
-
-        校验不通过 ⇒ 抛 ``ExportError``，**且不得留下** ``export_manifest.json``
-        （清单由 :meth:`export` 在本方法成功之后才写）。
+        """
+        回读产物 → 必需文件齐备 → 形态级键集合守恒/有限性 → 生成。
+        校验不通过 ⇒ 抛 ``ExportError``，**且不得留下**
+        （清单由在本方法成功之后才写）。
         """
         for name in self._required_files(plan.target):
             if not (destination / name).exists():

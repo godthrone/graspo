@@ -1,10 +1,4 @@
-"""训练数据校验与编码：SFT tokenize、样本校验。
-
-算法层（ripple）数据变换：Sample 构造依赖 targets 归一化（reward/normalize）、
-SFT target 文本构建（parsing/xml）、多模态路径解析（multimodal/rows）——
-因此本文件位于 ripple 层，只依赖 core 的 Sample 契约（单向依赖）。
-JSONL 文件 I/O 已迁入 flow/data_io.py（设施层）。
-"""
+"""训练数据校验与编码：SFT tokenize、样本校验。"""
 
 import copy
 import re
@@ -424,22 +418,20 @@ def sft_tokenize_multimodal(
     data_dir: str | Path | None = None,
     chat_template_kwargs: dict[str, Any] | None = None,
 ) -> SFTTokenized:
-    """为多模态样本准备延迟编码数据。
-
+    """
+    为多模态样本准备延迟编码数据。
     与 RL 的 ``generate_sample_groups`` 对齐：**不在数据加载阶段调 processor**，
     只解析路径、构建 target text，将原始数据传递给训练循环。
     训练循环通过 ``_encode_multimodal_rows`` 一次性完成 tokenize + 视觉编码，
     确保 ``input_ids`` 和 ``pixel_values`` 来自同一次 processor 调用。
-
     关键对齐点（SFT → RL pipeline）：
     1. target text 用 ``build_sft_target_text`` 生成纯 XML（不经过 chat template）
-    2. 图像路径用 ripple/multimodal/rows.py 的 resolve_messages_media_paths 解析
+    2. 图像路径用的 resolve_messages_media_paths 解析
     3. 编码时由 ``_encode_multimodal_rows`` 统一处理，RL 侧 rows 构建同样
-       通过 ``data_dir`` 参数解析路径
-
+    通过 ``data_dir`` 参数解析路径
     .. warning::
-        ``build_sft_target_text`` 的调用**不传** tokenizer——它直接生成 XML，
-        不经过 ``apply_chat_template``。详见 ``build_sft_target_text`` 的 docstring。
+    ``build_sft_target_text`` 的调用**不传** tokenizer——它直接生成 XML，
+    不经过 ``apply_chat_template``。
     """
     # 1. 提取 primary target 并构建 response 文本
     primary = sample.targets[0]

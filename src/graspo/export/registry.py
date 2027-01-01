@@ -1,14 +1,4 @@
-"""形态 → 导出器 / 显式"暂不支持"的登记与**唯一分派点**（§9.3 / §1.2）。
-
-**登记机制只有一套**（W1）：沿用本项目既有的 entry_points 机制
-（``core/discovery.py``；先例 ``flow/registry.py``、``pyproject.toml``）：
-
-- 生产真相源 = ``pyproject.toml`` 的 ``[project.entry-points."graspo.exporters"]``；
-- 开发回退 = 本模块的 :func:`register_dev_fallbacks`（未 ``pip install`` 时生效）；
-- ⛔ 不存在 ``_EXPORTERS`` 字典 / 注册装饰器 / "导入即注册" 列表。
-
-**本文件不负责**：不含任何形态知识（形态的检测逻辑在各自的导出器里，本表只登记路径）。
-"""
+"""形态 → 导出器 / 显式"暂不支持"的登记与**唯一分派点**。"""
 
 from __future__ import annotations
 
@@ -22,7 +12,7 @@ from graspo.export.schema import CheckpointForm, ExportTarget, UnsupportedForm
 GROUP = "graspo.exporters"
 
 #: 开发模式回退表：form 值 → ``模块:属性``。新增一类形态 = 本表 1 行 + pyproject 1 行
-#: + :class:`CheckpointForm` 1 个成员（分派逻辑 0 行）。
+#: + 1 个成员（分派逻辑 0 行）。
 register_dev_fallbacks(
     GROUP,
     {
@@ -53,9 +43,9 @@ def registered_form_names() -> list[str]:
 
 
 def get_disposition(form: CheckpointForm | str) -> Any:
-    """**唯一分派点**：取某形态的处置（导出器类或 :class:`UnsupportedForm`）。
-
-    未登记 ⇒ fail-closed 并列出全部已登记形态（§9.3）。
+    """
+    **唯一分派点**：取某形态的处置（导出器类或）。
+    未登记 ⇒ fail-closed 并列出全部已登记形态。
     """
     key = form.value if isinstance(form, CheckpointForm) else str(form)
     loader = _registry().get(key)
@@ -70,7 +60,7 @@ def get_disposition(form: CheckpointForm | str) -> Any:
 
 
 def iter_dispositions() -> list[tuple[CheckpointForm, Any]]:
-    """按 :class:`CheckpointForm` 的声明顺序返回 ``(form, disposition)``（供形态检测遍历）。"""
+    """声明顺序返回 ``(form, disposition)``（供形态检测遍历）。"""
     registry = _registry()
     result: list[tuple[CheckpointForm, Any]] = []
     for form in CheckpointForm:
@@ -81,10 +71,10 @@ def iter_dispositions() -> list[tuple[CheckpointForm, Any]]:
 
 
 def resolve(form: CheckpointForm, target: ExportTarget) -> Any:
-    """``(形态, 目标)`` 二元组解析。
-
+    """
+    ``(形态, 目标)`` 二元组解析。
     形态未登记 / 该形态是 ``UnsupportedForm`` / 该形态不支持该目标 ⇒ 均 fail-closed，
-    错误消息给出**具体理由**与可选目标（§9.3）。
+    错误消息给出**具体理由**与可选目标。
     """
     disposition = get_disposition(form)
     if isinstance(disposition, UnsupportedForm):

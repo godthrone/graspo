@@ -1,26 +1,16 @@
-"""多模态 rows 的纯数据操作：构建、读取、写入。
-
-本模块是 ripple 算法层的纯函数集——零设施依赖，输入输出都是普通
-dict/list，可在单线程本地测试。职责边界见 ``__init__.py``。
-
-核心契约（防呆设计）：
-- ``attach_rows`` 是 **唯一** 的写入方：多模态生成完成后必须调用它把
-  rows 挂到 metadata 上，否则后续训练拿不到图像。
-- ``rows_from_metadata`` 是读取方：只读不写。读取不到时返回 ``[]``
-  由调用方决定是告警还是报错（``contract.py`` 负责抛错）。
-"""
+"""多模态 rows 的纯数据操作：构建、读取、写入。"""
 
 import copy
 from pathlib import Path
 from typing import Any
 
 # metadata 中承载多模态行的键名。全项目唯一真相源：
-# 写入方只有 attach_rows，读取方有 rows_from_metadata / contract.py。
+# 写入方只有 attach_rows，读取方有 rows_from_metadata 。
 MULTIMODAL_ROWS_KEY = "_multimodal_rows"
 
 
 # ---------------------------------------------------------------------------
-# rows 构建（纯函数，从 core/data.py 提取）
+# rows 构建（纯函数，提取）
 # ---------------------------------------------------------------------------
 
 
@@ -107,13 +97,12 @@ def attach_rows(metadata: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
 
 
 def rows_from_metadata(metadata: Any | None, *, expected_rows: int) -> list[dict[str, Any]]:
-    """从 metadata 读取多模态 rows（**只读**，缺键返回空列表）。
-
+    """
+    从 metadata 读取多模态 rows（**只读**，缺键返回空列表）。
     :param metadata: 生成 metadata（dict）、experience metadata 列表（list[dict]）或 None
     :param expected_rows: 期望的 rows 数量（用于校验和单行扩展）
     :return: rows 列表；metadata 为空或缺少该键时返回 ``[]``
-
-    注意：本函数不抛"缺图"错误——那由 ``contract.py`` 的防线负责。
+    注意：本函数不抛"缺图"错误——那由的防线负责。
     这里只做结构解析，返回空列表让上层决定语义。
     """
     if metadata is None:

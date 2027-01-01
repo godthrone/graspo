@@ -1,42 +1,4 @@
-"""native 分片检查点（tp / pp / dp）→ 唯一完整 LoRA 的合并器。
-
-**职责**：把一个 ``final/``（``manifest.json`` ＋ ``rank_*_tp_*_pp_*.pt``）里的
-**分片** LoRA 张量，按分片自带的元数据**严格**重组成"整模型那一份" LoRA，
-产出与 ``dp=tp=pp=1`` 通道**同格式**的 PEFT 键值字典（后续复用
-``merged_export.merge_peft_checkpoint`` 合到基座 + 起 vLLM）。
-
-**本文件不负责**：合到基座（``merged_export``）、起 vLLM、评测。
-
-## 为什么必须"按元数据拼"，而不是"猜层归属"
-
-分片脱水时每个 LoRA 模块都带 ``lora_tensor_metadata`` 记录（见
-``flow/backend/native/lora/lora_linear.py::LoRALinear.lora_metadata``）：
-
-===================  ==========================================  ==============================
-``shard_kind``       本 rank 持有的 ``lora_a``                       本 rank 持有的 ``lora_b``
-===================  ==========================================  ==============================
-``none``             完整（复制）                                 完整（复制）
-``out``              完整（复制）                                 ``[row_start, row_stop)`` 行
-``rows``             完整（复制）                                 ``row_indices`` 指定的行（**非连续**）
-``in``               ``[col_start, col_stop)`` 列                  完整（复制）
-===================  ==========================================  ==============================
-
-（这张表的权威来源是 ``lora_io.py::_slice_lora_a`` / ``_slice_lora_b`` —— 加载
-PEFT adapter 进 native 模型时做的正是它的**逆变换**；本模块做的就是"反向拼回去"。）
-
-**层归属不在这里推断**：PP 各 stage 持有哪些层、谁持 embedding / lm_head，一律
-读分片自带 ``placement`` 记录，并用 ``core/placement_plan.build_placement_plan``
-（该语义的唯一真相源）**复算对照**；不一致 ⇒ fail-closed。
-
-## 三道防线（任一不符即拒，⛔ 绝不产出"看着像"的权重）
-
-1. **分片齐备**：``manifest`` 声明的 ``tp×dp×pp`` 与实际文件名集合**逐一对应**，
-   缺一个/多一个都列出名字后拒。
-2. **切片铺满**：每种切片（列块 / 行块 / ``row_indices`` 行集）在各 rank 上必须
-   **恰好铺满完整维度**——0 空洞、0 重叠、0 重复，否则拒（附维度与缺失索引）。
-3. **复制一致**：声明为"复制"的张量（见上表右列/左列的"完整"项）在各 rank 上必须
-   是**同一个值**。判定口径见 :class:`ReplicaPolicy`。
-"""
+"""native 分片检查点（tp / pp / dp）→ 唯一完整 LoRA 的合并器。"""
 
 from __future__ import annotations
 
@@ -77,8 +39,8 @@ _PEFT_SUFFIX = {"a": ".lora_A.weight", "b": ".lora_B.weight"}
 
 
 #: 分片不可合并（fail-closed）。消息里必须说清**缺什么 / 哪一类不一致**。
-#: ★ **类型本身**在 :mod:`graspo.core.placement_plan`：层归属判据
-#: （:func:`assert_layer_ownership`）是全参 PP 拼装（``export``）与 LoRA 合并**共用**的，
+#: ★ **类型本身**在 :mod:：层归属判据
+#: 是全参 PP 拼装（``export``）与 LoRA 合并**共用**的，
 #: 故一并下沉。这里保留既有名字（本模块的 raise 与全部单测都按它断言）。
 ShardMergeError = NativeShardError
 
@@ -158,7 +120,7 @@ def discover_shards(root: str | Path) -> tuple[ShardRef, ...]:
 
 @dataclass(frozen=True, slots=True)
 class ParallelLayout:
-    """``manifest.json`` 声明的并行拓扑。"""
+    """声明的并行拓扑。"""
 
     tp_size: int
     dp_size: int
@@ -189,7 +151,7 @@ class ParallelLayout:
 
 
 def read_manifest(root: str | Path) -> dict[str, Any]:
-    """读 ``manifest.json``；缺失/非对象 ⇒ fail-closed。"""
+    """；缺失/非对象 ⇒ fail-closed。"""
     path = Path(root) / "manifest.json"
     if not path.is_file():
         raise ShardMergeError(f"native 分片目录缺 manifest.json：{path}")
@@ -203,11 +165,11 @@ def read_manifest(root: str | Path) -> dict[str, Any]:
 
 
 def expected_rank_filenames(layout: ParallelLayout) -> dict[str, tuple[int, int, int]]:
-    """该拓扑下**应有**的全部分片文件名 → 文件名声明的 ``(rank, tp_rank, pp_rank)``。
-
+    """
+    该拓扑下**应有**的全部分片文件名 → 文件名声明的 ``(rank, tp_rank, pp_rank)``。
     全局 rank 分解（``world = ((dp_rank * pp_size) + pp_rank) * tp_size + tp_rank``，
     tp 最快变化）与 ``transformer_model_adapter.save_checkpoint`` 的落盘命名一致；
-    实际 ``dp_rank`` 由 :func:`merge_lora_shards` 从 payload 读出后**再校验一次**。
+    实际 ``dp_rank`` payload 读出后**再校验一次**。
     """
     expected: dict[str, tuple[int, int, int]] = {}
     for dp_rank in range(layout.dp_size):
@@ -371,23 +333,22 @@ class MergeReceipt:
 def native_module_to_peft_key(
     module_name: str, matrix: str, hf_module_path: str | None = None
 ) -> str:
-    """``layers.<N>.<mod>`` + ``a|b`` → ``base_model.model.<HF 模块路径>.lora_A/B.weight``。
-
+    """
+    ``layers.<N>.<mod>`` + ``a|b`` → ``base_model.model.<HF 模块路径>.lora_A/B.weight``。
     **优先用分片元数据里的 ``hf_module_path``**（落盘时由 ``LoRALinear.lora_metadata``
     记录，是该模块在基座里的**真实路径**，唯一真相源）；只有元数据没带它时才按
     ``layers.`` / ``visual.`` 两个塔前缀兜底推导，其余前缀一律拒（不猜）。
-
     ★ 为什么要优先 ``hf_module_path``：旧通道（``convert_native_rank_to_peft``）按
     ``"visual." -> "…model.visual."`` 拼，视觉塔键会变成 ``…model.visual.visual.blocks…``
     （多一个 ``visual``），对不上基座 ⇒ peft 加载时**静默丢键**、视觉 LoRA 无声失效。
-    分片元数据里现成有 ``model.visual.blocks.0.attn.qkv`` ⇒ 直接用，不再推导。
+    分片元数据里现成有⇒ 直接用，不再推导。
     """
     if matrix not in _MATRIX_SUFFIX:
         raise ShardMergeError(f"矩阵角色只允许 a/b，收到 {matrix!r}")
     if hf_module_path:
         path = str(hf_module_path)
         # ★ 末段模块名必须与 native 名同尾（不要求字面相同：native 有内部别名，
-        #   如 `layers.0.token_mixer.in_proj_qkv` ↔ `…layers.0.linear_attn.in_proj_qkv`）。
+        #   如↔ `…layers.0.linear_attn.in_proj_qkv`）。
         #   层号一致性已由 `resolve_module_identity` 结合 stage 偏移校验过。
         tail = str(module_name).rsplit(".", 1)[-1]
         if not path.endswith("." + tail) and not path.endswith(tail):
@@ -423,16 +384,16 @@ def resolve_module_identity(
     hf_module_path: str | None,
     local_layer_indices: tuple[int, ...],
 ) -> tuple[str, int | None]:
-    """给出模块的**全局唯一身份**与**全局层号**。
-
+    """
+    给出模块的**全局唯一身份**与**全局层号**。
     ★ 真件实测（pp=2, tp=1）：``pp_rank=1`` 的分片里 ``module_name`` 用的是**本 stage 内
     的局部编号**（``layers.0.…``…``layers.14.…``），而 ``hf_module_path`` 是**全局**的
     （``model.language_model.layers.17.…``…``layers.31.…``）。两个 stage 因此会出现
-    **同名不同层**的 `layers.0.mlp.down_proj`，若按下标名聚合会把它们并成一个 ⇒ 静默拼错。
+    **同名不同层**的，若按下标名聚合会把它们并成一个 ⇒ 静默拼错。
     故：
-      - 身份（键）= ``hf_module_path``（全局、唯一）；缺它时退化为
-        ``f"{offset}:{module_name}"``（offset=本 stage 最小全局层号），⛔ 绝不用裸名当键；
-      - 全局层号 = ``hf_module_path`` 里的 ``layers.<N>.``；缺它时 = ``offset + 局部编号``。
+    - 身份（键）= ``hf_module_path``（全局、唯一）；缺它时退化为
+    ``f"{offset}:{module_name}"``（offset=本 stage 最小全局层号），⛔ 绝不用裸名当键；
+    - 全局层号 = ``hf_module_path`` 里的 ``layers.<N>.``；缺它时 = ``offset + 局部编号``。
     """
     offset = min(local_layer_indices) if local_layer_indices else 0
     local = module_layer_index(module_name)
@@ -743,18 +704,16 @@ def merge_lora_shards(
     policy: ReplicaPolicy | None = None,
     audit_only: bool = False,
 ) -> tuple[dict[str, Any], MergeReceipt]:
-    """把 ``final/`` 的分片 LoRA 重组成**整模型那一份**，返回 (PEFT 键值字典, 回执)。
-
+    """
+    把 ``final/`` 的分片 LoRA 重组成**整模型那一份**，返回 (PEFT 键值字典, 回执)。
     键名/形状/dtype 与 ``dp=tp=pp=1`` 通道**完全一致**（``lora_A/B.weight`` 全模块路径），
     因此可直接交给 ``merged_export.merge_peft_checkpoint`` 合到基座。
-
     Args:
-        audit_only: ★ 仅用于**诊断**：复制张量超限只记录、不抛异常，用于产出
-            "这个分片集到底哪些类漂了多少"的完整报告（见 :func:`audit_shards`）。
-            ⛔ 绝不作为放行开关——``audit_only=True`` 的返回值不得用于导出。
-
+    audit_only: ★ 仅用于**诊断**：复制张量超限只记录、不抛异常，用于产出
+    "这个分片集到底哪些类漂了多少"的完整报告。
+    ⛔ 绝不作为放行开关——``audit_only=True`` 的返回值不得用于导出。
     Raises:
-        ShardMergeError: 分片不齐 / 切片不铺满 / 复制不一致 / 元数据缺失 / 拓扑不支持。
+    ShardMergeError: 分片不齐 / 切片不铺满 / 复制不一致 / 元数据缺失 / 拓扑不支持。
     """
     torch = _torch()
     root = Path(checkpoint_dir)
@@ -1140,10 +1099,10 @@ def _drift_by_class(receipt: MergeReceipt) -> dict[str, DriftBucket]:
 def audit_shards(
     checkpoint_dir: str | Path, *, policy: ReplicaPolicy | None = None
 ) -> dict[str, Any]:
-    """**只读诊断**：给定 native 分片目录，报告拓扑、切片覆盖、复制漂移的完整体检结果。
-
+    """
+    **只读诊断**：给定 native 分片目录，报告拓扑、切片覆盖、复制漂移的完整体检结果。
     ⛔ 本函数**不产出任何权重**，也不代表"可以导出"——它只回答"这套分片到底哪里对不上"。
-    合并放行始终由 :func:`merge_lora_shards`（不加 ``audit_only``）决定。
+    合并放行始终由（不加 ``audit_only``）决定。
     """
     torch = _torch()
     receipt: MergeReceipt | None = None

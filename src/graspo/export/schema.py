@@ -1,11 +1,4 @@
-"""导出域的数据模型（pydantic，全部 ``extra="forbid"``）。
-
-**纯声明**：本模块零 ``graspo`` 内部 import、模块级无 ``torch``/``peft``/
-``transformers``/``vllm`` —— 因此可在不装 torch 的环境里**按文件路径加载执行**
-（§1.3 计算与设施分离；C2 的被测模块之一）。
-
-**本文件不负责**：不做 IO、不加载权重、不含任何形态的检测或合并逻辑。
-"""
+"""导出域的数据模型（pydantic，全部 ``extra="forbid"``）。"""
 
 from __future__ import annotations
 
@@ -21,8 +14,8 @@ Detector = Callable[[Path], "tuple[bool, tuple[str, ...]]"]
 
 
 class CheckpointForm(StrEnum):
-    """checkpoint 形态。**这是形态词汇表的唯一真相源**（§1.4）。
-
+    """
+    checkpoint 形态。**这是形态词汇表的唯一真相源**。
     现状曾有三套并存需人工同步（``CheckpointKind`` / ``FORM_CHANNELS`` /
     ``FORM_MARKERS``）；本枚举是它们的唯一继承者。
     """
@@ -34,7 +27,7 @@ class CheckpointForm(StrEnum):
 
 
 class ExportTarget(StrEnum):
-    """目标产物。取值与既有 config 字面量逐字兼容（``core/schema.py`` 的 ``"peft-adapter"``）。"""
+    """目标产物。取值与既有 config 字面量逐字兼容（``"peft-adapter"``）。"""
 
     MERGED_HF = "merged-hf"
     PEFT_ADAPTER = "peft-adapter"
@@ -52,9 +45,9 @@ class ExportTarget(StrEnum):
 
 
 class UnsupportedForm(BaseModel):
-    """显式声明某形态**当前不可导出**，并给出可操作的理由（§17.7：状态必须显式）。
-
-    ``detector`` 让该形态仍能被 :mod:`graspo.export.classify` **识别**（从而给出
+    """
+    显式声明某形态**当前不可导出**，并给出可操作的理由：状态必须显式）。
+    ``detector`` 让该形态仍能被 :mod:**识别**（从而给出
     "已识别但暂不支持"的可操作错误），而不是退化成"未知形态"。它必须是纯
     文件系统检查（无 torch）。
     """
@@ -67,7 +60,7 @@ class UnsupportedForm(BaseModel):
 
 
 class ShardRef(BaseModel):
-    """一个输入分片的身份：**只存 basename + 内容摘要**，不存宿主绝对路径（§10.1/§16.2）。"""
+    """一个输入分片的身份：**只存 basename + 内容摘要**，不存宿主绝对路径。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -107,7 +100,7 @@ class PlacementRecord(BaseModel):
 
 
 class NativeTopology(BaseModel):
-    """native ``manifest.json`` 的映射。**拓扑的唯一真相源**（不得从文件名反推，V3）。"""
+    """native的映射。**拓扑的唯一真相源**（不得从文件名反推，V3）。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -135,8 +128,8 @@ class ReplicaCheck(BaseModel):
 
 
 class ShardPlan(BaseModel):
-    """本次导出将要消费什么（执行前可审阅 —— §2.4 操作防呆的正向应用）。
-
+    """
+    本次导出将要消费什么（执行前可审阅 ——操作防呆的正向应用）。
     ``source_dir`` 只存在于内存（供 ``_load`` 定位分片），**不写进产物清单**
     （产物清单只记 basename + sha256）。
     """
@@ -155,9 +148,9 @@ class ShardPlan(BaseModel):
 
 
 class ArtifactManifest(BaseModel):
-    """落盘的产物清单（``export_manifest.json``）：把"输入 → 产物"的绑定变成机器可判定事实。
-
-    ⛔ 只记 **basename** 与 ``sha256``，不记宿主绝对路径（§10.1 / §16.2 / T17）。
+    """
+    落盘的产物清单：把"输入 → 产物"的绑定变成机器可判定事实。
+    ⛔ 只记 **basename** 与 ``sha256``，不记宿主绝对路径/ T17）。
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

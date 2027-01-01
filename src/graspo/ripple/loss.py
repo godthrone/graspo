@@ -1,12 +1,4 @@
-"""GRASPO 训练 loss 集合 —— 算法层（ripple），零设施依赖。
-
-- GRASPORippleLoss: PPO-clip loss（RL 训练）
-- masked_token_log_probs_from_hidden: 从 hidden states 算指定 token 的 log-prob
-  （分块 logsumexp，不物化 (B,S,V)）—— **RL 与 SFT 共用的唯一实现**（宪法 §1.4）
-- masked_mean: 带 mask 的均值工具
-
-全部为纯 torch 张量计算，可在 CPU 上独立测试（ripple 层边界内）。
-"""
+"""GRASPO 训练 loss 集合 —— 算法层（ripple），零设施依赖。"""
 
 import torch
 from torch import nn
@@ -30,46 +22,39 @@ def masked_token_log_probs_from_hidden(
     ignore_index: int = -100,
     vocab_chunk_size: int = 32768,
 ) -> torch.Tensor:
-    """从 hidden states 计算指定 token 位置的 log-prob（分块 LSE，不物化 (B,S,V)）。
-
+    """
+    从 hidden states 计算指定 token 位置的 log-prob（分块 LSE，不物化 (B,S,V)）。
     RL 与 SFT 在数学上是同一个运算（logit_t - logsumexp(全词表)），此处为唯一实现：
     - RL: 传 ``output_ids``（无 ignore_index），直接得到每个 token 的 log_prob
     - SFT: 传 ``labels``（-100 为忽略位），masked 位置返回 0，配合 ``masked_mean``
-      即得 cross-entropy loss（等价于 F.cross_entropy + ignore_index 的全局均值语义）
-
+    即得 cross-entropy loss（等价于 F.cross_entropy + ignore_index 的全局均值语义）
     分块遍历词表累积 logsumexp，峰值张量 = 一块 (B,S,vocab_chunk_size)，与 TP 规模无关；
     切勿改成物化完整 (B,S,V) logits（历史上 SFT 因此 OOM，见 v0.24.0 修复）。
-
     **为什么这么算（旧实现坏在哪）**：旧实现把目标 token 的 logit 另算一遍（手写点积），
     并且 ``logsumexp`` 直接在 **bf16 logits** 上求。后者是主导项：``log_p = L_t - lse``
     因此被量化到 lse 的 bf16 网格上（``|lse| ≈ 12`` 时步长 **0.0625**），真实 CE 掉到网格
-    以下时**读数塌成 ±0**。确定性构造实测（fp64 参考，``tests/ripple/test_loss_bf16.py``
+    以下时**读数塌成 ±0**。确定性构造实测（fp64 参考
     里锁死）：真值 CE ``0.0024`` 一档四个 token，旧读数 **4/4 都是 0.0**，现读数
     ``0.00241 / 0.00264 / 0.00227 / 0.00278``（误差 ≤ 3.3e-5）。
-
     真机形状下的变化量（H=5120 / V=151936 / seq=1024 / chunk=32768 / bf16 /
     torch 2.11.0+cu130 / A800-SXM4-80GB，同一输入新旧对比）：``max|Δ| = 0.125``、
     ``mean|Δ| = 0.0396``、**639/1024** 个 token 的读数发生变化；``max|Δ|`` 正好是
     ``2 ×`` lse 在该量级的 bf16 步长 ⇒ 量化项主导，不是"半个 ULP 的抵消"那么小。
-
     **计算走 fp32，返回值回转输入 dtype。** 分块 ``F.linear`` 的输出先按累加精度
     （``acc_dtype``，见下）转过去，``logsumexp`` 与 ``logaddexp`` 累加都在它上面做；目标
     token 的 logit **从同一块 logits 里取**（``gather``），不是另算一遍——因此
     ``log_probs = L_t - logsumexp`` 的两项用的是**同一个数**，``logsumexp ≥ L_t`` 恒成立，
     ``log_probs ≤ 0`` 由构造保证，不需要任何 ``clamp``。
-
     两种"改法"的实测对照（同上真机形状，1024 个 token，fp64 参考）——**只记录在这里，
     别处只放指针**：旧实现 0 个正 log_p、逐点 max|err| 5e-5…2.5e-3；**只把两条路径升成
     fp32（目标 logit 仍另算一遍）473…504 个正 log_p、最大 +0.025（更糟）**；连 GEMM 都用
     fp32 则 5…632 个正 log_p（≤1.5e-4），代价是 loss 前向 42 ms → 367 ms（8.7×）；本实现
     0 个正 log_p。
-
     返回时 ``.to(hidden_states.dtype)`` 回转输入 dtype（RL/SFT 共用本函数，下游 PPO
     ratio 等依赖原 dtype）。bf16 舍入是 round-to-nearest **单调**的，符号因此保持：一个非
     正数回转后**仍是负数或 ``-0.0``**（可能更靠近 0），不会翻成正数。
-
     精度口径：``acc_dtype`` = fp32（输入为 bf16/fp16 时），否则等于输入 dtype —— ⛔ 不能
-    一律写 ``.float()``：那会把 fp64 输入静默降成 fp32，破坏双精度对拍与
+    一律写 .float：那会把 fp64 输入静默降成 fp32，破坏双精度对拍与
     ``autograd.gradcheck``（实测会打挂仓库里两条 gradcheck）。SFT metrics 的
     ``negative_loss_count`` 保留作**防御性计数**：它一旦非零，说明这里的非负性前提被破坏
     了，值得查（口径见 ``_updated_negative_loss_count``）。
@@ -83,7 +68,7 @@ def masked_token_log_probs_from_hidden(
         f"token_ids 越界：max={int(ids.max())} ≥ 词表大小 {lm_head_weight.shape[0]}"
     )
     # 累加精度：bf16/fp16 输入升到 fp32；fp32/fp64 输入按原精度算（⛔ 不可写成
-    # ``.float()``——那会把 fp64 输入静默降成 fp32，破坏双精度对拍与 gradcheck）。
+    # .float——那会把 fp64 输入静默降成 fp32，破坏双精度对拍与 gradcheck）。
     acc_dtype = (
         torch.float32
         if hidden_states.dtype in (torch.bfloat16, torch.float16)
@@ -135,14 +120,11 @@ class GRASPORippleLoss(nn.Module):
         action_mask: torch.Tensor,
         row_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """PPO-clip loss，分母 = **真正进入训练的 token 数**（``advantage != 0`` 的个数）。
-
-        ## 为什么分母不是 ``action_mask``（2026-11-24 裁定，缺陷 A）
-
+        """
+        PPO-clip loss，分母 = **真正进入训练的 token 数**（``advantage != 0`` 的个数）。
+        # # 为什么分母不是 ``action_mask``（2026-11-24 裁定，缺陷 A）
         负责人的判据（唯一）：
-
-            「平均分当然是进入训练的 token 数做分母啊，怎么能把没进入训练的放进来？」
-
+        「平均分当然是进入训练的 token 数做分母啊，怎么能把没进入训练的放进来？」
         ``action_mask`` 覆盖**整个生成区**，而 ``D``（错误后丢弃）/ ``W``（空白）
         这类 token 的 advantage **恒为 0**——它们不产生任何梯度，却照样占分母。
         实测（800 条真实 rollout，P3 生效）：``D`` 占生成 token 的 **46.7%**，
@@ -150,23 +132,19 @@ class GRASPORippleLoss(nn.Module):
         **输出越长、分母越大、每 token 推力越小** ⇒「多输出废话」成了规避惩罚的手段：
         退化长输出（1628 token、只有 6 个非零 adv）的 ``Σ|adv|/token`` 只有正常完成的
         **1/46**，长度爆炸因此完全没有被惩罚的机制。
-
         现在：``adv == 0`` 的 token **既不进分子也不进分母**（分子本来就被 adv=0 打成 0），
         于是 ``loss = Σ(adv·logp) / count(adv != 0)``，与序列长度脱钩。
-
         ⛔ 不动 ``action_mask`` 本身：它还有"哪一段是生成区、哪一段是 prompt/padding"的
-        语义，缩小它会连那部分一起改（``ripple/annotation/advantages.py`` 的 P3 说明）。
-
+        语义，缩小它会连那部分一起改（P3 说明）。
         **边界**：一条 completion 里 ``adv != 0`` 的 token 数为 0（整条全是 D/W，或整条
         被判 skip 而优势全 0）⇒ **跳过该条**（不进 batch 均值），而不是除零。全部被跳过时
         返回**保留计算图**的 0（``loss * 0`` 之和）⇒ 反传得到零梯度，训练循环不会因为
         "没有可反传的 loss"而崩。
-
         **``row_weights``（默认 ``None`` = 与现状逐位一致）**：逐**行**一个标量权重，用于
         「每题梯度单位范数」（``training.per_prompt_unit_norm``，默认关）。它乘在**行的均值**
         上（同一题那一组的 8 行共用一个题级标量），逐行 1/n 的分母**不动**、``a_t`` 一个
         都不动；分母仍是「参与的行数」（**不是** Σw）⇒ 权重同时改这一批 loss 的尺度，
-        口径与代价写在 ``ripple/per_prompt_norm.py``。
+        口径与代价写在。
         """
         # ★ F-3（诊断插桩，2026-10-05 指挥官批准）：**只读统计，⛔ 不改下面的数学**。
         #   目的：判定候选 F（`exp` 无差值保护 ⇒ 前向被 `clamp` 掩盖、反向在 inf 处爆炸）。

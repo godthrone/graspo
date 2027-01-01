@@ -1,35 +1,4 @@
-"""ELAM V5 数据集读取与图像重叠检测。
-
-**职责**：把 ELAM V5 的 JSONL 样本读成结构化对象；解析图像相对路径；
-计算数据集内容哈希；检测"测试样本图像集是训练样本子集"的数据泄漏。
-
-**本文件不负责**：编码图像为 base64（`vllm_client.py`）、判定对错
-（`criteria.py`）、聚合（`evaluate.py`）。这里只做数据搬运与统计。
-
-**数据实物形态（实测确证）**
-
-- ``<root>/data/train.jsonl``（6378 行）、``<root>/data/test.jsonl``（702 行）。
-- 每行：``{"messages": [...], "tools": [...], "targets": [...]}``，**无 ``id`` 字段**。
-- ``messages[].content`` 是 list，元素为 ``{"type": "image", "image": "../images/x.jpg"}``
-  或 ``{"type": "text", "text": "..."}``；纯文本消息的 ``content`` 是 str。
-- 图像路径**相对于数据文件父目录**（``data/``）解析——``../images/`` 因此指向
-  ``<root>/images/``。这一点与 v3 脚本 ``DATA_DIR = Path(DATA_PATH).parent`` 一致。
-
-**图像重叠（必须显式标注的已知数据问题，不得静默忽略）**
-
-实测：样本 id 交集为 0，但去重后训练集与测试集有 **752 张**相同图像，占测试图像
-的 **38.5%**；**169/702** 个测试样本的图像集是某个训练样本图像集的**子集**。
-这会让测试准确率带上乐观偏差（模型可能记住了这些图）。
-
-本模块提供两个东西让这个偏差**可见、可切换**：
-
-1. :func:`overlap_stats` —— 量化重叠（供写进报告）。
-2. :func:`overlap_sample_indices` —— 给出"图像集被训练集完全覆盖"的测试样本下标，
-   供评测时按开关剔除后重算第二个准确率（``EvalSummary.accuracy_percent_excluding_overlap``）。
-
-口径默认是**不剔除**（与历史可比）；剔除版只是并排给出的敏感性分析。
-谁都不许悄悄用剔除版替换主口径。
-"""
+"""ELAM V5 数据集读取与图像重叠检测。"""
 
 from __future__ import annotations
 
@@ -116,16 +85,14 @@ def file_sha256(path: str | Path) -> str:
 
 
 def load_dataset(path: str | Path) -> Dataset:
-    """读取 JSONL 数据集，逐行校验必需字段。
-
+    """
+    读取 JSONL 数据集，逐行校验必需字段。
     Args:
-        path: JSONL 文件路径（如 ``.../v5-balanced/data/test.jsonl``）。
-
+    path: JSONL 文件路径（如）。
     Returns:
-        ``Dataset``。
-
+    ``Dataset``。
     Raises:
-        DatasetError: 文件不存在、某行 JSON 非法、或缺少 ``messages``/``targets``。
+    DatasetError: 文件不存在、某行 JSON 非法、或缺少 ``messages``/``targets``。
     """
     data_path = Path(path)
     if not data_path.is_file():
@@ -190,10 +157,10 @@ def _identities(sample: EvalSample) -> set[str]:
 
 
 def attach_train_overlap(dataset: Dataset, train_dataset: Dataset) -> Dataset:
-    """把训练集图像身份集合挂到测试集数据集上，供重叠检测使用。
-
-    单独一个函数而不是在 :func:`load_dataset` 里做，是因为"测试集评测"通常
-    不需要训练集；只有做重叠分析时才加载训练集（加载 train.jsonl 有成本）。
+    """
+    把训练集图像身份集合挂到测试集数据集上，供重叠检测使用。
+    单独一个函数而不是在里做，是因为"测试集评测"通常
+    不需要训练集；只有做重叠分析时才加载训练集（加载有成本）。
     """
     dataset._train_image_identities = _identity_union(train_dataset)
     dataset._train_sample_count = len(train_dataset.samples)
@@ -201,9 +168,9 @@ def attach_train_overlap(dataset: Dataset, train_dataset: Dataset) -> Dataset:
 
 
 def overlap_sample_indices(dataset: Dataset) -> set[int]:
-    """返回图像集**完全**被训练集覆盖的测试样本下标。
-
-    需要先调用 :func:`attach_train_overlap`；未挂训练集时返回空集（并因此
+    """
+    返回图像集**完全**被训练集覆盖的测试样本下标。
+    需要先调用；未挂训练集时返回空集（并因此
     使"剔除重叠"口径与主口径相同——这是显式的、可解释的行为，不是静默降级）。
     """
     train_images = dataset._train_image_identities
@@ -218,7 +185,7 @@ def overlap_sample_indices(dataset: Dataset) -> set[int]:
 
 
 def overlap_stats(dataset: Dataset) -> OverlapStats:
-    """量化训练/测试图像重叠。需要先 :func:`attach_train_overlap`。"""
+    """量化训练/测试图像重叠。需要先。"""
     test_images = {identity for sample in dataset.samples for identity in _identities(sample)}
     train_images = dataset._train_image_identities
     intersected = test_images & train_images

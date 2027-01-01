@@ -1,17 +1,4 @@
-"""评测产物契约（evaluation artifact contract）。
-
-**职责**：定义评测运行落盘产物（`eval_report.json`）的 pydantic 模型。
-产物必须自包含到"一个独立的人/AI 只读这一个文件就能复现本次评测结论"：
-模型标识、数据集标识、温度、样本数、有效样本数、口径版本、逐样本明细、
-时间戳、环境指纹——一样都不能少（工作包"产物契约"硬要求）。
-
-**本文件不负责**：计算准确率（`criteria.py`）、读数据（`dataset.py`）、
-发请求（`vllm_client.py`）。这里只有数据结构 + 校验规则。
-
-**为什么逐样本明细要放进报告**：聚合结论必须可被独立重算。只存一个
-"acc=0.53"的数字，事后无法验证分母、无法审计哪些样本被判错、无法切换口径
-（如剔除图像重叠子集）重算。明细是复现的最小充分信息。
-"""
+"""评测产物契约（evaluation artifact contract）。"""
 
 import datetime
 from typing import Any, Literal
@@ -106,14 +93,14 @@ class EvalSummary(BaseModel):
     overlap_analysis_performed: bool = False
     #: 图像重叠子集口径：剔除图像集是训练样本子集的测试样本后的准确率。
     #: `None` = **未计算**（overlap_analysis_performed 为 False 时必为 None）。
-    #: 见 report.md「图像重叠」节。
+    #:「图像重叠」节。
     accuracy_percent_excluding_overlap: float | None = None
     #: 被剔除的样本数（仅当上一字段非 None 时有意义）。
     overlap_excluded_count: int | None = None
 
     def model_post_init(self, __context: Any) -> None:
-        """契约自检：分析未执行 ⇒ 两个数值字段必须都是 ``None``（§2.1 契约即防呆）。
-
+        """
+        契约自检：分析未执行 ⇒ 两个数值字段必须都是 ``None``（契约即防呆）。
         反向不强制：分析执行过但重叠集为空时，字段是 ``0`` / ``0.0`` 而同主口径，
         这是**合法的**——那正是"做了且结果为零"。用布尔字段而非数值来区分。
         """
@@ -131,13 +118,12 @@ class EvalSummary(BaseModel):
 
 
 class EvalTrainSubset(BaseModel):
-    """本次评测用于**重叠分析**的训练子集标识（宪法 §1.4 单一真相源）。
-
+    """
+    本次评测用于**重叠分析**的训练子集标识（单一真相源）。
     为什么必须记下来：不同档位的评测会取训练集的不同切片（如"train 前 100 条"
     vs "train 前 20 条"）。那个切片决定了"哪些测试样本被判为图像完全重叠"，
     进而决定了剔除口径的数值。只记 shape 不记切片，事后无法解释两次评测为什么
     给出不同的 `accuracy_percent_excluding_overlap`，也无法判断两个 Δ 是否可比。
-
     ``sample_count`` 是**实际使用的切片长度**（可能与 sha256 对应的整份文件不同）。
     """
 
@@ -149,10 +135,10 @@ class EvalTrainSubset(BaseModel):
 
 
 class EvalEnvironmentPointer(BaseModel):
-    """环境指纹的**指针**而非内容：GPU 可见性 + 外部指纹文件路径。
-
+    """
+    环境指纹的**指针**而非内容：GPU 可见性 + 外部指纹文件路径。
     指纹（驱动版本、镜像 digest 等）体积大且含机器信息，落盘在同目录的
-    `environment.json` 里；报告只存路径与可见卡，保持报告主体可读。
+    里；报告只存路径与可见卡，保持报告主体可读。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -163,7 +149,7 @@ class EvalEnvironmentPointer(BaseModel):
 
 
 class EvalReport(BaseModel):
-    """一次评测的完整产物（落盘为 `eval_report.json`）。"""
+    """一次评测的完整产物（落盘为）。"""
 
     model_config = ConfigDict(extra="forbid")
 
