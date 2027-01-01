@@ -836,9 +836,6 @@ class GraspoFlowConfig(BaseModel):
     tp_size: int = 1
     dp_size: int = 1
     pp_size: int = 1
-    # 是否在 DP rank 间复制 LoRA 权重（默认 true）。true=各 rank 独立副本，
-    # 梯度 AVG all-reduce；false=权重分片，需额外通信。LoRA 参数量小，推荐 true。
-    dp_replicate_lora: bool = True
     # 模型适配器路径。默认值 **不在此处硬编码** —— 权威值住
     # `flow/backend/native/config.py`，经注册表注入（X4 边界：core 不认识 flow 路径）。
     adapter: str = Field(default_factory=lambda: str(_native_backend_default("adapter")))

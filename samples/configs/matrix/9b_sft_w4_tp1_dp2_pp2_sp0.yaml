@@ -24,7 +24,6 @@ native:
   dp_size: 2
   pp_size: 2
   micro_batch_size: 1
-  dp_replicate_lora: true
 training:
   output_dir: /workspace/outputs
   run_name: 9b_sft_w4_tp1_dp2_pp2_sp0

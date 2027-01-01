@@ -37,7 +37,6 @@ native:
   micro_batch_size: 1
   placement_strategy: qwen3_tp
   sequence_parallel: true
-  dp_replicate_lora: true
 
 training:
   output_dir: ""

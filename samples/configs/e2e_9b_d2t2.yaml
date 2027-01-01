@@ -26,7 +26,6 @@ native:
   dp_size: 2
   pp_size: 1
   micro_batch_size: 1
-  dp_replicate_lora: true
   placement_strategy: auto
 
 training:

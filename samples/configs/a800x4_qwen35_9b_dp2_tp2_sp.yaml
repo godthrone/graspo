@@ -32,7 +32,6 @@ native:
   tp_size: 2
   dp_size: 2
   pp_size: 1
-  dp_replicate_lora: true
   micro_batch_size: 1
   placement_strategy: qwen3_tp
   sequence_parallel: true
