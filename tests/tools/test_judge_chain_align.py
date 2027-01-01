@@ -11,6 +11,8 @@
   ② `judge_effect` 的 CPT loss 支（下降 ⇒ 过；未降 ⇒ 红；缺读数 ⇒ unknown）；
   ③ `scripts/make_result_json.py::inspect_checkpoint` 的**真加载**校验（垃圾权重 ⇒ False）；
   ④ `scripts/record_checks.py::judge_inference` 的「LoRA 合并后」「vLLM 起服务」两条。
+  ⑤ 无 docker（chroot，`scripts/host/eval_a800.sh`）评测产物 ⇒ 判据④ 与 `eval{}` 照样算得出
+     （通路换、落点与契约不换，⛔ 消费端不需要为它改一个字）。
 
 纯标准库（不 import torch/pyyaml/项目包），按文件路径加载被测脚本原文。
 """
@@ -280,6 +282,59 @@ def test_inference_parse_failure_is_red():
         {"pred_name": "", "error": None, "parse_error": "bad json"} for _ in range(5)]
     res = RC.judge_inference(report, 10, Path("eval_report.json"), tuner_type="lora")
     assert res["ok"] is False, res["why"]
+
+
+# ── ⑤ 无 docker（chroot）评测产物能否被现有取证链吃掉 ──────────────────────────
+#   依据：主机侧 chroot 评测入口 `scripts/host/eval_a800.sh`（起 vLLM + 在 rootfs 里 `graspo
+#   eval run`）产出的 `eval_report.json`，与 docker 通路的**同一份**契约，但形态上有两处不同，
+#   取证链必须照样认（⛔ 不为它改判据、不改阈值）：
+#     · `model.export_format = "base-model"` 且 `model.path == model.checkpoint_path`
+#       （合并产物是预先 merge 好的整模型目录 `merged-hf-<档号>`）⇒「已合并」只能从**目录名**认；
+#     · 没有 `engine` 字段 ⇒「用 vLLM 启动」只能从 `model.served_name` 认。
+def _chroot_report(*, role: str = "after", accuracy: float = 0.49, n: int = 100) -> dict:
+    """chroot 通路产出的 `eval_report.json` 形状（逐字段取自 33 上的实测产物）。"""
+    path = "/evalout/merged-hf-m041" if role == "after" else "/models/Qwen3.8-27B"
+    return {
+        "schema_version": "graspo-eval-report-1",
+        "model": {"served_name": "graspo-eval", "role": role, "path": path,
+                  "base_model_path": "/models/Qwen3.8-27B",
+                  "checkpoint_path": None if role == "base" else path,
+                  "export_format": None if role == "base" else "base-model"},
+        "dataset": {"path": "/work/elam-v5/subsets-v2/M041.jsonl", "split": "train",
+                    "sample_count_total": n, "sample_count_requested": n},
+        "decoding": {"temperature": 0.0, "top_p": 0.9, "max_tokens": 128},
+        "summary": {"sample_count_total": n, "sample_count_valid": n,
+                    "sample_count_error": 0, "accuracy": accuracy},
+        "samples": [{"pred_name": "rotate_arm", "error": None, "parse_error": None}
+                    for _ in range(n)],
+    }
+
+
+def test_chroot_eval_report_is_consumable():
+    """★ chroot 报告（base-model + merged-hf 目录名 + 无 engine）⇒ 判据④ 必须判 true。
+
+    M041 的实测产物就是这个形状，而 `record_checks` 正是从它算出 `checks.inference_parseable`。
+    """
+    res = RC.judge_inference(_chroot_report(), 100, Path("eval_report.json"), tuner_type="lora")
+    assert res["ok"] is True, res["why"]
+    assert res["evidence"]["lora_merged"] is True, res["evidence"]
+    assert res["evidence"]["served_by_vllm"] is True, res["evidence"]
+    assert res["evidence"]["engine"] is None, "chroot 报告没有 engine 字段（靠 served_name 认）"
+
+
+def test_chroot_reports_give_eval_block(tmp_path: Path):
+    """★ 判据② 的 `eval{}` 也要能从 chroot 报告现算（`<eval-dir>/.local/reports/<role>/`）。
+
+    `scripts/make_result_json.py::eval_block` 读的就是这个落点 ⇒ 通路换了、落点没换，不必改消费端。
+    """
+    for role, acc in (("after", 0.49), ("base", 0.19)):
+        d = tmp_path / ".local" / "reports" / role
+        d.mkdir(parents=True)
+        (d / "eval_report.json").write_text(
+            json.dumps(_chroot_report(role=role, accuracy=acc)), encoding="utf-8")
+    ev, effect, why = MRJ.eval_block(tmp_path, None)
+    assert ev == {"after_acc": 0.49, "base_acc": 0.19, "delta_pp": 30.0}, (ev, why)
+    assert "Δ = +30.0000 pp" in effect
 
 
 if __name__ == "__main__":                      # 允许无 pytest 直接跑

@@ -31,8 +31,9 @@ bash scripts/host/eval_a800.sh M016 adapter /runs/M016-pdb2-diag/v0-XXXX/checkpo
 | `GRASPO_EVAL_HOST_ROOT` | **必填**（无缺省） | 主机侧数据根（rootfs、eval 目录、mounts 清单都在其下）；未设置即报错退出 |
 | `GRASPO_EVAL_PORT` | `8103` | vLLM 端口，须与内部 `gen_eval --port` 同源 |
 
-**产出**：`$GRASPO_EVAL_HOST_ROOT/eval/<TIER>/` 下的 `judge4.json`
-（`base_acc` / `after_acc` / `delta_pp` / `parse_rate` / `served_by_vllm`）+ `evidence/` 各步日志。
+**产出**：`$GRASPO_EVAL_HOST_ROOT/eval/<TIER>/` 下的
+`.local/reports/{after,base}/eval_report.json`（**矩阵取证读的就是这两份**）+
+`judge4.json`（`base_acc` / `after_acc` / `delta_pp` / `parse_rate` / `served_by_vllm`）+ `evidence/` 各步日志。
 
 **执行前提**（缺一不可）：`$GRASPO_EVAL_HOST_ROOT` 下有 `rootfs/{graspo,vllm}`、`mnt-eval.json`、`run_in_rootfs.py`，
 且 `eval/<TIER>` 的数据子集与 `mnt-eval.json` 的挂载点一致；vLLM 由本脚本自行起停。
@@ -45,3 +46,29 @@ bash scripts/host/eval_a800.sh M016 adapter /runs/M016-pdb2-diag/v0-XXXX/checkpo
 - 历史变更：2026-10-29「仅挪 delta 顺序」——原顺序把 `graspo eval delta` 排在报告副本拷贝之前，
   delta 读 `$EV/.local/reports/` 副本必然 `not found`（`delta rc=1`），**计算逻辑与阈值未改**。
   原主机版本备份为 `eval_a800.sh.bak-20261029-1740`（md5 `0da546a54332b21a28ed1fb1b024ef8b`）。
+- 报告先落在**共享**目录 `$GRASPO_EVAL_HOST_ROOT/eval/.local/reports/<role>/`（评测配置的
+  `output_dir` 就是这么写的），`sync_reports` 每侧评完立刻同步进本档目录 ⇒ **别在一个档还在一半时
+  并发跑第二个档**（脚本开头会 `rm -rf` 那个共享目录）。
+- 只做 after / base 两侧。**OPD 档的教师侧**（`<EVAL_DIR>/.local/reports/teacher/eval_report.json`，
+  判据② 的 `teacher_after_acc`）本脚本不管。
+
+## 矩阵取证走这条（机器上没有 docker 时）
+
+无 docker 的主机（容器走 pod / chroot 的环境）上，判据②④ 的评测读数由**这一条**产出
+（判据③ 认签署件，与评测通路无关）；判据与阈值一字不动：
+
+```bash
+# 1) 定形态与产物：<FORM> 取该档真实形态（全参档 full；LoRA / graspso-native 需合并的档 adapter）
+#                <CKPT> 给容器内路径（训练产物，如 /runs/M0xx/M0xx/final）
+# 2) 起 vLLM + 跑两侧评测（占 <SERVE_GPUS> 的卡）
+GRASPO_EVAL_HOST_ROOT=<数据根> bash scripts/host/eval_a800.sh M0xx adapter /runs/M0xx/M0xx/final 2,3 both
+# 3) 取证链照旧，只是 --eval-dir 指到本档评测目录
+python3 scripts/record_checks.py --tier M0xx --run-dir <RUN_DIR> --eval-dir <数据根>/eval/M0xx
+python3 scripts/make_result_json.py --tier M0xx --run-dir <RUN_DIR> --eval-dir <数据根>/eval/M0xx --out <RUN_DIR>/M0xx.json
+```
+
+**为什么消费端一个字都不用改**：报告落点与契约和 docker 通路**同一份** ——
+`<EVAL_DIR>/.local/reports/after|base/eval_report.json`，由同一个 `graspo eval run` 在 rootfs 里写出
+（`graspo-eval-report-1`）。两处形态差异消费端本来就认：合并产物是预先 merge 好的整模型目录
+（`model.export_format="base-model"`、`model.path == model.checkpoint_path`、目录名 `merged-hf-<档号>`）
+⇒「已合并」按目录名认；报告没有 `engine` 字段 ⇒「用 vLLM 启动」按 `model.served_name` 认。

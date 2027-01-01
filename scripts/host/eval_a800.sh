@@ -47,13 +47,27 @@ stop_vllm(){ # 只停本脚本起的服务（自有 pid/进程组）；停不干
   return 0
 }
 
+# 报告同步（**每侧评完立刻做**，SIDE=after 也要留证）
+#   评测配置的 output_dir 是容器内 `/evalout/.local/reports/<role>`，而 `/evalout ← $HOST_ROOT/eval`
+#   ⇒ 报告先落在**共享**目录；矩阵取证读的是**本档** `<eval-dir>/.local/reports/<role>/eval_report.json`
+#   （与 scripts/record_checks.py::AFTER_REPORT_REL、scripts/make_result_json.py::eval_block 同源）。
+#   ⛔ 不同步 = 本档永远缺判据②④ 证据。★ 必须先拷再算 delta（delta 读的正是本档副本）。
+sync_reports(){ mkdir -p "$EV/.local/reports"; cp -a "$HOST_ROOT/eval/.local/reports/." "$EV/.local/reports/" 2>/dev/null; }
+
 rm -rf $HOST_ROOT/eval/.local/reports
 say "=== $TIER eval START form=$FORM ckpt=$CK gpus=$GPUS side=$SIDE"
 # 1) 口径生成（gen_eval 现算 caliber / §7 / §10）
 TRAIN python3 /workspace/graspo/scripts/gen_eval.py --tier "$TIER" --gpu "$GPUS" --port $PORT \
   --no-ssh --form "$FORM" --checkpoint "$CK" --tmp-dir /evalout/$TIER >> "$LOG" 2>&1
 say "gen_eval rc=$?"
-sed -i "s#^checkpoint_path:.*#checkpoint_path: $MD#" "$HOST_ROOT/eval/$TIER/eval-$LOWER-after.yaml" 2>/dev/null || true
+# ★ 只有 adapter 形态才把 after 侧的 checkpoint 改指到**合并落点** $MD（yaml 由 gen_eval 写好）。
+#   ⛔ 全参档（FORM=full）保持 gen_eval 写的训练产物路径：无条件改指会指向一个**不会被创建**的
+#   merged-hf-<档号> 目录 ⇒ `graspo eval run` 在 resolve_eval_target 就报
+#   "checkpoint directory not found" ⇒ rc≠0 且无报告 ⇒ 该档永远缺判据②④ 证据。
+#   实测对照：全参档 M013 / M035 的报告里 checkpoint_path 一直是 /runs/...（零 merge 直服）。
+if [ "$FORM" = adapter ]; then
+  sed -i "s#^checkpoint_path:.*#checkpoint_path: $MD#" "$HOST_ROOT/eval/$TIER/eval-$LOWER-after.yaml" 2>/dev/null || true
+fi
 AFTER_Y=/evalout/$TIER/eval-$LOWER-after.yaml; BASE_Y=/evalout/$TIER/eval-$LOWER-base.yaml
 MP=$(grep -m1 "^base_model_path:" "$HOST_ROOT/eval/$TIER/eval-$LOWER-after.yaml" | awk "{print \$2}")
 say "base_model=$MP"
@@ -84,6 +98,7 @@ if wait_ready; then
   say "vLLM after READY"
   CV="$GPUS" TRAIN /usr/local/bin/graspo eval run --eval-config "$AFTER_Y" > "$EV/evidence/03-eval-after.txt" 2>&1
   say "eval after rc=$?"
+  sync_reports
 else
   say "★ vLLM after 未就绪"; tail -5 "$EV/evidence/vllm-after.log" >> "$LOG"; stop_vllm; exit 8
 fi
@@ -95,14 +110,14 @@ if wait_ready; then
   say "vLLM base READY"
   CV="$GPUS" TRAIN /usr/local/bin/graspo eval run --eval-config "$BASE_Y" > "$EV/evidence/04-eval-base.txt" 2>&1
   say "eval base rc=$?"
+  sync_reports
 else
   say "★ vLLM base 未就绪"; tail -5 "$EV/evidence/vllm-base.log" >> "$LOG"; stop_vllm; exit 9
 fi
 stop_vllm
-# 5) 报告副本先行：delta 读的是 $EV/.local/reports/ 下的副本，**必须先拷再算**
-#    工具修复 2026-10-29：原顺序把 delta 放在拷贝之前 ⇒ 必然 not found ⇒ delta rc=1。
-#    只挪顺序，delta 的计算逻辑与 judge4 口径**均未改动**。
-mkdir -p "$EV/.local/reports"; cp -a $HOST_ROOT/eval/.local/reports/. "$EV/.local/reports/" 2>/dev/null
+# 5) 两侧报告已各自在评完时同步进 $EV/.local/reports/（见 sync_reports）⇒ delta 读的就是本档副本
+#    （工具修复 2026-10-29：原顺序把 delta 放在拷贝之前 ⇒ 必然 not found ⇒ delta rc=1；
+#     只挪顺序，delta 的计算逻辑与 judge4 口径**均未改动**）
 # 6) delta
 TRAIN /usr/local/bin/graspo eval delta --before /evalout/$TIER/.local/reports/base/eval_report.json \
   --after /evalout/$TIER/.local/reports/after/eval_report.json --eval-config "$AFTER_Y" \
