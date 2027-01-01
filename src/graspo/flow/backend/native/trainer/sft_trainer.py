@@ -4,8 +4,11 @@ import json
 import logging
 import random
 import time
+import traceback
 from pathlib import Path
 from typing import Any
+
+import torch.distributed as dist
 
 from graspo.core.schema import GraspoConfig
 from graspo.flow.data_io import load_jsonl
@@ -242,6 +245,8 @@ class SFTTrainer:
                 save_period_min,
             )
 
+        # 退出路径的分派标志（见 try 的两条出口）：只有**正常**退出才做集合对齐。
+        aborted = False
         try:
             _last_checkpoint_time = time.monotonic()
             for epoch in range(self._resume_epoch, self.config.training.max_epochs):
@@ -408,8 +413,66 @@ class SFTTrainer:
                 self.global_step,
                 time.monotonic() - self.started_at,
             )
+        except BaseException:
+            # 异常退出路径（2027-01-01 M044 实测，native 27B LoRA pp=2）：**不做任何
+            # 集合对齐**，先把首个异常的 traceback 留痕，再以非阻塞 abort 收掉本 rank
+            # 的进程组，最后把该异常原样抛出。为什么必须如此：native PP 下一侧 stage
+            # 抛错时，对端通常正阻塞在读梯度／PP P2P 的集合里 ⇒ 退出路径上的 WORLD
+            # barrier 永远等不到对端，只能等满 600s ``nccl_collective_timeout``，把首个
+            # 异常掩盖成 NCCL watchdog 的 SIGABRT（M044：``error.log`` 0 字节、stdout
+            # 无 traceback、白等 10 分钟）。
+            aborted = True
+            self._log_failure_traceback()
+            self._abort_distributed()
+            raise
         finally:
-            self.runtime.close()
+            # 正常退出（含 smoke 边界的 ``return``）：语义逐字不变 —— ``runtime.close``
+            # 内部的 ``destroy_parallel_state`` 自带 WORLD barrier（先对齐再销毁）。
+            if not aborted:
+                self.runtime.close()
+
+    def _log_failure_traceback(self) -> None:
+        """
+        异常退出路径的取证：**先**把首个异常的完整 traceback 留痕，再谈收尾。
+
+        为什么必须显式留痕（M044 实测）：Python 要到整条调用栈展开完才打印异常，而
+        收尾一旦卡在"永远等不到对端"的 barrier 上，10 分钟后是 NCCL watchdog 用
+        SIGABRT 收尸 —— ``error.log`` 0 字节、stdout 里也没有 traceback，首个异常
+        彻底丢失，事后只剩"某个集合超时"这条无用的间接症状。
+        两个落点互补，缺一不可：
+
+        - ``graspo.sft_trainer`` 的 ERROR 日志 ⇒ rank 0 落
+          ``logs/<run_id>/error.log``（rank≠0 没有文件 handler，见
+          ``flow/logging.setup_logging``）；
+        - ``stderr`` ⇒ **每个** rank 都成立，由 torchrun 收进它自己的输出。
+
+        本方法只留痕：不改判据、不吞异常（调用点随后把原异常原样 ``raise``）。
+        """
+        logging.getLogger("graspo.sft_trainer").error(
+            "SFT 训练异常退出：保留原始 traceback（异常路径不做集合对齐）",
+            exc_info=True,
+        )
+        traceback.print_exc()
+
+    def _abort_distributed(self) -> None:
+        """
+        异常退出路径的收尾：只做**非阻塞**的 ``destroy_process_group()``。
+
+        **为什么不走 ``self.runtime.close``**：它内部的 ``destroy_parallel_state``
+        会再做一次 WORLD barrier —— 对端若正阻塞在 pipeline 集合里就永远等不到，
+        会把首个异常再一次掩盖成 NCCL watchdog 超时（M044，10 分钟零输出）。
+        正常退出路径**不受**本方法影响：那里照旧 ``runtime.close()``（先对齐再销毁）。
+        :raises: 不抛出 —— 清理失败只记 WARNING，绝不能替换正在传播的首错。
+        """
+        if not (dist.is_available() and dist.is_initialized()):
+            return
+        try:
+            dist.destroy_process_group()
+        except Exception as exc:  # noqa: BLE001 —— 清理失败不得掩盖正在传播的首错
+            logging.getLogger("graspo.sft_trainer").warning(
+                "SFT 异常路径收尾：destroy_process_group() 失败并已忽略，以免覆盖原始异常: %s",
+                exc,
+            )
 
     def _assert_no_frozen_steps(self) -> None:
         """
