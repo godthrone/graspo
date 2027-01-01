@@ -71,6 +71,7 @@ class MsSwiftCptTrainer:
         """
         pretrain_main = _require_ms_swift()
 
+        from graspo.flow.backend.msswift._chunked_loss import chunked_causal_lm_loss
         from graspo.flow.backend.msswift._config_mapping import (
             graspo_to_ms_swift_argv,
             native_only_field_notes,
@@ -134,7 +135,17 @@ class MsSwiftCptTrainer:
         logger.info("graspo msswift CPT argv: %s", " ".join(argv))
         # RoPE 键名适配（E2b 实测缺陷 1）与 SFT 通道同一处理：在 ms-swift 的模型加载
         # 边界上作用域内完成，不改 ms-swift 源码。未配置 rope_scaling 时不装补丁。
-        with rope_parameters_compatible(self.config.msswift.rope_scaling):
+        #
+        # ★ 长序列 loss：CPT 档 `loss_scale: all` ⇒ 每个位置都有标签 ⇒
+        #   `use_logits_to_keep` 是空操作（裁不动），而 `ForCausalLMLoss` 要同时驻留
+        #   两张 `pdb × L × vocab × 4B` 的 float32（9B 档 31.1 GiB × 2）⇒ 第一步就 OOM
+        #   （33 上 M031：78.96 GiB 已用、还差 27.63 GiB）。分块 CE 在作用域内换
+        #   `LOSS_MAPPING` 表项，数值与上游等价——为什么是它、为什么等价，见
+        #   `_chunked_loss` 模块 docstring。
+        with (
+            rope_parameters_compatible(self.config.msswift.rope_scaling),
+            chunked_causal_lm_loss(),
+        ):
             pretrain_main(argv)
 
 
