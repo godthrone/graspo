@@ -903,12 +903,24 @@ FINAL_FORMATS_BY_TIER: dict[str, list[str]] = {
 SUBSET_SIZE_BY_ALGO: dict[str, int] = {"CPT": 100, "SFT": 100, "GRASPO": 100, "OPD": 100}
 
 #: ── 每 epoch 优化步数（`rows[].per_epoch_steps` / `derived_steps` / `save_steps`）的推导常量 ──
+#: 批几何 = `(每卡批大小, 梯度累积 micro-batch 数)`，**有效批 = 两者之积 = 8**。
 #: 每卡批大小：ms-swift 的 `per_device_train_batch_size` 与 native 的 `micro_batch_size`
-#: 取**同一个**统一口径值（`gen_configs.UNIFORM_FALLBACK["micro_batch_size"]`）。
-#: ★ 2026-12-25 起由 1 改为 8 ⇒ 步数派生量按下式重算（⛔ 其余参数一字未动）。
-PER_DEVICE_BATCH_SIZE = 8
-#: 梯度累积 micro-batch 数（`uniform.gradient_accumulation_micro_batches`）。
-GRADIENT_ACCUMULATION = 1
+#: 取**同一个**统一口径值；梯度累积取 `gradient_accumulation_micro_batches`（两个后端同名）。
+#: ★★ 2027-01-01（解除「每卡批大小=8 显存装不下」）：**非 GRASPO 档**的批几何由 `8 × 1`
+#:   改为 `1 × 8`（每次前向 1 个样本、梯度累积 8）⇒ 有效批仍是 8 ⇒ 下述四条式子算出的
+#:   **每 epoch 步数一字不变**，而单卡显存降到 1/8。
+#:   ★ **GRASPO 档保持 `8 × 1`**：它的 rollout 组映射依赖每卡批大小
+#:   （`group_sharding.steps_per_generation_for`：`G / gcd(pdb, G)`）。
+#:   取值同源：`gen_configs.UNIFORM_FALLBACK` 的两键（非 GRASPO）＋
+#:   `gen_configs.GRASPO_MICRO_BATCH_SIZE` / `GRASPO_GRADIENT_ACCUMULATION`（GRASPO）。
+BATCH_GEOMETRY_GRASPO = (8, 1)
+BATCH_GEOMETRY_DEFAULT = (1, 8)
+
+
+def batch_geometry_of(algo: str) -> tuple[int, int]:
+    """该算法档的 `(每卡批大小, 梯度累积 micro-batch 数)`；有效批 = 两者之积 = 8。"""
+    return BATCH_GEOMETRY_GRASPO if algo == "GRASPO" else BATCH_GEOMETRY_DEFAULT
+
 #: GRASPO 的 rollout 组大小 G（`training.rollout_group_size` 默认值 8；配置件未覆盖）。
 ROLLOUT_GROUP_SIZE = 8
 #: GRASPO × native 的 replay buffer 阈值里「每个优化步消耗多少条题」
@@ -922,7 +934,8 @@ def per_epoch_steps_of(algo: str, backend: str, cards: int, dp: int, subset: int
     四条路径各自对应训练循环里真实的「一次 `optimizer.step()` 消耗多少条题」，依据：
 
     · **SFT / CPT / OPD × ms-swift**：`per_device_train_batch_size` 每卡每步吃
-      `PER_DEVICE_BATCH_SIZE` 条，进程数 = `cards` ⇒ `ceil(subset / (cards × pdb))`。
+      `每卡批大小 × 梯度累积` 条（HF 每步累积 `gradient_accumulation_steps` 个 micro-batch），
+      进程数 = `cards` ⇒ `ceil(subset / (cards × pdb × ga))`。
     · **GRASPO × ms-swift**：生成批 `generation_batch_size = pdb × world × steps_per_generation`，
       其中 `steps_per_generation = G / gcd(pdb, G)`（`group_sharding.steps_per_generation_for`）⇒
       每个优化步吃 `pdb × world` 条**样本**，每条题贡献 G 条样本 ⇒
@@ -941,14 +954,14 @@ def per_epoch_steps_of(algo: str, backend: str, cards: int, dp: int, subset: int
     cards = max(1, int(cards))
     dp = max(1, int(dp))
     subset = int(subset)
-    pdb = PER_DEVICE_BATCH_SIZE
+    pdb, ga = batch_geometry_of(algo)
     if algo == "GRASPO":
         if backend == "native":
             return max(1, subset // ROLLOUT_QUEUE_BATCH_SIZE)
         return max(1, math.ceil(subset * ROLLOUT_GROUP_SIZE / (pdb * cards)))
     if backend == "native":
-        return max(1, (subset // dp) // (pdb * GRADIENT_ACCUMULATION))
-    return max(1, math.ceil(subset / (cards * pdb)))
+        return max(1, (subset // dp) // (pdb * ga))
+    return max(1, math.ceil(subset / (cards * pdb * ga)))
 
 
 #: 备注/开关里用到的固定事实。
@@ -1086,8 +1099,10 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
 
     # ── 步数推导（按该档自身训练口径现算；公式与依据见 `per_epoch_steps_of`） ──
     subset = SUBSET_SIZE_BY_ALGO[algo]
-    # ★ 2026-12-25：每卡批大小 1 → 8（`PER_DEVICE_BATCH_SIZE`）⇒ 四条路径的每 epoch 步数按
-    #   「一次 optimizer.step() 消耗多少条题」重算（⛔ 不跨档套用同一个式子）。
+    # ★ 2027-01-01：批几何按档取（`batch_geometry_of`：非 GRASPO 档 1×8、GRASPO 档 8×1，
+    #   有效批都是 8）⇒ 四条路径的每 epoch 步数按「一次 optimizer.step() 消耗多少条题」现算
+    #   （⛔ 不跨档套用同一个式子）。
+    _pdb, _ga = batch_geometry_of(algo)
     per_epoch = per_epoch_steps_of(algo, backend, cards, dp, subset)
     epochs = EPOCH_POLICY[algo]
     derived = per_epoch * epochs
@@ -1129,11 +1144,11 @@ def row_of(tier: str, rec: dict[str, Any], sel: dict[str, Any], budget: float) -
         "save_steps": derived + 1,
         "steps": f"{epochs} epoch × {per_epoch} 步/epoch = 推导 {derived} 步",
         "steps_basis": (
-            f"每 epoch 步数 = 该档自身训练口径下的 optimizer 步数（每卡批大小 {PER_DEVICE_BATCH_SIZE} · "
-            f"梯度累积 {GRADIENT_ACCUMULATION} · rollout 组 {ROLLOUT_GROUP_SIZE}）；"
-            "ms-swift SFT/CPT/OPD = ceil(子集 ÷ (卡数×每卡批大小))；"
+            f"每 epoch 步数 = 该档自身训练口径下的 optimizer 步数（每卡批大小 {_pdb} · "
+            f"梯度累积 {_ga} · 有效批 {_pdb * _ga} · rollout 组 {ROLLOUT_GROUP_SIZE}）；"
+            "ms-swift SFT/CPT/OPD = ceil(子集 ÷ (卡数×每卡批大小×梯度累积))；"
             "ms-swift GRASPO = ceil(子集×组 ÷ (每卡批大小×卡数))；"
-            "native SFT = floor((子集 ÷ DP) ÷ 批)；"
+            "native SFT = floor((子集 ÷ DP) ÷ (每卡批大小×梯度累积))；"
             "native GRASPO = floor(子集 ÷ rollout 队列批)，与每卡批大小无关；"
             "不足一整步的尾数按 1 步/epoch 计；总步数 = 每 epoch 步数 × 总训练轮数"
         ),

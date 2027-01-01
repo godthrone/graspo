@@ -16,7 +16,7 @@ training:
   seed: 42
   max_epochs: 4
   learning_rate: 2.0e-05
-  gradient_accumulation_micro_batches: 1
+  gradient_accumulation_micro_batches: 8
   save_checkpoint_every_epoch: true
   save_steps: 49
 launch:
@@ -30,7 +30,7 @@ native:
   tp_size: 1
   dp_size: 1
   pp_size: 2
-  micro_batch_size: 8
+  micro_batch_size: 1
 gpu_monitor:
   output_dir: /out/gpu
   tag: M004

@@ -488,12 +488,23 @@ def uniform_map(data):
 #:       而跑机 `/data` 只余 **2.8 TB** ⇒ 装不下，⛔ 开不了；LoRA 档单份 2.2 GB(9B) /
 #:       6.5 GB(27B)，52 档合计 ≈ 1.1 TB，装得下。
 #:       ⛔ 其余参数一字未动（lr / epoch / 每卡批大小 / LoRA / 判据 / `save_steps` 派生量）。
+#:     ★★ 2027-01-01（跑矩阵发现「每卡批大小=8 显存装不下」的 bug，主席 2026-12-31：「如果是跑矩阵图中
+#:       发现的 bug，那就修复呗」）：**非 GRASPO 档的批几何改成「每次前向 1 个样本 × 梯度累积 8」**
+#:       —— 下面两键的落点由 `8 / 1` 改为 `1 / 8`（`micro_batch_size` 同时下发
+#:       `msswift.per_device_train_batch_size` 与 `native.micro_batch_size`；
+#:       `gradient_accumulation_micro_batches` 同时下发 `training.*` 与 ms-swift 的
+#:       `--gradient_accumulation_steps`，见 `_config_mapping.py:489`）。
+#:       **有效 batch 仍是 8**（`sft_trainer.py:219-221`：`effective_batch = micro_batch_size × ga`）
+#:       ⇒ 步数派生量一个不变，而单卡显存降到 1/8。
+#:       ★ GRASPO 档**不跟着改**（保持 8 × 1）：它的 rollout 组映射依赖每卡批大小
+#:       （`steps_per_generation = G / gcd(per_device_train_batch_size, G)`）⇒ 见下面
+#:       `GRASPO_MICRO_BATCH_SIZE` / `GRASPO_GRADIENT_ACCUMULATION`。
 UNIFORM_FALLBACK = {
     "max_prompt_length": "8192",
     "torch_dtype": "bfloat16",
     "gradient_checkpointing": "true",
-    "micro_batch_size": "8",
-    "gradient_accumulation_micro_batches": "1",
+    "micro_batch_size": "1",
+    "gradient_accumulation_micro_batches": "8",
     "save_checkpoint_every_epoch": "true",
     "lora_r": "32",
     "lora_alpha": "64",
@@ -505,6 +516,13 @@ UNIFORM_FALLBACK = {
     "temperature": "0",
     "seed": "42",
 }
+
+#: ★ 上表两键（`micro_batch_size=1` / `gradient_accumulation_micro_batches=8`）= **非 GRASPO 档**的批几何
+#:   （`yaml_of` 里按 `train_method` 选值：GRASPO 档取下面这两个常量，其余档取上表两键）。
+#:   ⛔ GRASPO 的 8 × 1 不是"再来一份真相"：它是**另一套**批几何（有效批同样是 8），
+#:     原因见上（rollout 组映射依赖每卡批大小），改动它会改掉组的切法。
+GRASPO_MICRO_BATCH_SIZE = "8"
+GRASPO_GRADIENT_ACCUMULATION = "1"
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════
@@ -683,6 +701,12 @@ def yaml_of(row, uni, model_root, data_root, teacher=None,
     tier = row["tier"]
     tuner = row.get("tuner_type")
     backend = row.get("backend")
+    # ★ 批几何按档取（有效批都是 8）：非 GRASPO 档 = 上表 `1 × 8`；GRASPO 档 = `8 × 1`
+    #   （它的 rollout 组映射依赖每卡批大小 ⇒ ⛔ 不跟着改，见 `GRASPO_MICRO_BATCH_SIZE` 的说明）。
+    _graspo = str(row.get("train_method") or "").lower() == "graspo"
+    _pdb = GRASPO_MICRO_BATCH_SIZE if _graspo else uni.get("micro_batch_size")
+    _ga = (GRASPO_GRADIENT_ACCUMULATION if _graspo
+           else uni.get("gradient_accumulation_micro_batches"))
     L = [HEADER]
     L.append(f"train_method: {row.get('train_method')}\n")
     L.append(f"backend: {'msswift' if backend == 'ms-swift' else backend}\n")
@@ -704,7 +728,7 @@ def yaml_of(row, uni, model_root, data_root, teacher=None,
     L.append(f"  seed: {uni.get('seed')}\n")
     L.append(f"  max_epochs: {row.get('max_epochs')}\n")
     L.append(f"  learning_rate: {row.get('lr')}\n")
-    L.append(f"  gradient_accumulation_micro_batches: {uni.get('gradient_accumulation_micro_batches')}\n")
+    L.append(f"  gradient_accumulation_micro_batches: {_ga}\n")
     # ★★ 2027-01-01（主席拍板「可以开 epoch 存盘续跑」，台账 2027-01-01 18:16 · 1f36dff7）：
     #   **每 epoch 存检查点按档判** —— LoRA 档一律 `true`、全参档一律 `false`。
     #   为什么全参档不开（算过的账，⛔ 不是"先保守一下"）：native 每 epoch 存的是
@@ -792,7 +816,7 @@ def yaml_of(row, uni, model_root, data_root, teacher=None,
         for _k, _line in (("tp_size", f"  tp_size: {row.get('tp_size')}\n"),
                           ("dp_size", f"  dp_size: {row.get('dp_size')}\n"),
                           ("pp_size", f"  pp_size: {row.get('pp_size')}\n"),
-                          ("micro_batch_size", f"  micro_batch_size: {uni.get('micro_batch_size')}\n")):
+                          ("micro_batch_size", f"  micro_batch_size: {_pdb}\n")):
             L.append(_line); _emitted.add(_k)
         if row.get("allow_unverified_pp_rollout") not in (None, "", "—"):
             L.append(f"  allow_unverified_pp_rollout: {row.get('allow_unverified_pp_rollout')}\n")
@@ -820,7 +844,7 @@ def yaml_of(row, uni, model_root, data_root, teacher=None,
         _emitted = set()
         L.append(f"  nproc_per_node: {row.get('nproc_per_node')}\n")
         L.append(f"  nnodes: {nn}\n")
-        L.append(f"  per_device_train_batch_size: {uni.get('micro_batch_size')}\n")
+        L.append(f"  per_device_train_batch_size: {_pdb}\n")
         L.append(f"  sequence_parallel_size: {uni.get('sequence_parallel_size')}\n")
         L.append(f"  use_vllm: {uni.get('use_vllm')}\n")
         # ★★ 2027-01-01（金丝雀 OOM 的第一刀）：ms-swift 档**必须开** `use_logits_to_keep`。

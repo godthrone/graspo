@@ -4,10 +4,10 @@
  "source": "docs/capability-matrix.data.json（唯一真相源：档号/算法/形态/卡数/并行/subset_size/步数三件/lr/四条判据与阈值）+ samples/configs/matrix68/*.yaml（现读 max_epochs/save_steps/模型与并行）+ subsets-v2/M###.jsonl（现读行数）",
  "generator": "tests/e2e/generate_matrix68_manifest_source.py",
  "input_fingerprints": {
-  "data_sha256": "8a6ce5adacad7fab6be73baa5f24d64596e79bd89e81b3897e85201e9cbd2a20",
+  "data_sha256": "3ca8c710c4a14e2b920d616cc27b3912d353306fd8ece5e6f538830d3f867572",
   "data_path": "docs/capability-matrix.data.json",
   "config_dir": "samples/configs/matrix68",
-  "config_dir_fingerprint_sha256": "b6e474d2401caac34e4b9c222516565a2bf87a04a1052e2f8563e8a2086da35e",
+  "config_dir_fingerprint_sha256": "69c61c93b11e801cff266fd7395333f6b58d7419f06d90d7dd7746304a97b9fe",
   "subset_dir": "subsets-v2",
   "subset_dir_fingerprint_sha256": "8fab7dce377e49f6103845732b2a85d6ec9c4d044014cb8e8873afd10afc54e1"
  },
@@ -191,7 +191,7 @@
    "expected_optimizer_steps_per_epoch": 13,
    "expected_optimizer_steps_reachable": 52,
    "planned_steps": 13,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 13) = 52；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 13) = 52；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(1) × 梯度累积(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -227,7 +227,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -242,9 +242,10 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -295,7 +296,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 28,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -331,7 +332,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -346,9 +347,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -401,7 +403,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 16,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -437,7 +439,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -452,9 +454,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -505,7 +508,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -542,7 +545,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -556,7 +559,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -609,7 +612,7 @@
    "expected_optimizer_steps_per_epoch": 6,
    "expected_optimizer_steps_reachable": 24,
    "planned_steps": 6,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -646,7 +649,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 2,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -660,7 +663,7 @@
     "tp_size": 1,
     "dp_size": 2,
     "pp_size": 2,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -713,7 +716,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -750,7 +753,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -764,7 +767,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -815,7 +818,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -853,7 +856,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -867,7 +870,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -921,7 +924,7 @@
    "expected_optimizer_steps_per_epoch": 6,
    "expected_optimizer_steps_reachable": 24,
    "planned_steps": 6,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -959,7 +962,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 2,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -973,7 +976,7 @@
     "tp_size": 2,
     "dp_size": 2,
     "pp_size": 1,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -1027,7 +1030,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -1065,7 +1068,7 @@
       "tp_size": 2,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -1079,7 +1082,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -1133,7 +1136,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -1171,7 +1174,7 @@
       "tp_size": 4,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -1185,7 +1188,7 @@
     "tp_size": 4,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -1236,7 +1239,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -1274,7 +1277,7 @@
       "tp_size": 1,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -1282,7 +1285,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "offload_optimizer_state": true
    },
    "switches": "offload_optimizer_state=true",
@@ -1334,7 +1337,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 28,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -1370,7 +1373,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -1380,9 +1383,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
     "use_vllm": false,
+    "use_logits_to_keep": true,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
    },
    "switches": "fsdp2=full_state_dict",
@@ -1436,7 +1440,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 16,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -1472,7 +1476,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -1482,9 +1486,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
     "use_vllm": false,
+    "use_logits_to_keep": true,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
    },
    "switches": "fsdp2=full_state_dict",
@@ -1536,7 +1541,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -1573,7 +1578,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -1581,7 +1586,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -1634,7 +1639,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -1671,7 +1676,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -1679,7 +1684,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -1782,7 +1787,8 @@
     "nnodes": 1,
     "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -1886,7 +1892,8 @@
     "nnodes": 1,
     "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -1992,7 +1999,8 @@
     "nnodes": 1,
     "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -2925,6 +2933,7 @@
     "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
+    "use_logits_to_keep": true,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
    },
    "switches": "fsdp2=full_state_dict",
@@ -3027,6 +3036,7 @@
     "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
     "use_vllm": false,
+    "use_logits_to_keep": true,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
    },
    "switches": "fsdp2=full_state_dict",
@@ -3273,7 +3283,7 @@
    "expected_optimizer_steps_per_epoch": 13,
    "expected_optimizer_steps_reachable": 26,
    "planned_steps": 13,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(1) × 梯度累积(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -3309,7 +3319,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3324,9 +3334,10 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "loss_scale=all;chat_template=false",
    "deepspeed": "—"
@@ -3377,7 +3388,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 14,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -3413,7 +3424,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3428,9 +3439,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "loss_scale=all;chat_template=false",
    "deepspeed": "—"
@@ -3483,7 +3495,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 8,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -3519,7 +3531,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3534,9 +3546,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "loss_scale=all;chat_template=false",
    "deepspeed": "—"
@@ -3587,7 +3600,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 14,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -3623,7 +3636,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -3633,9 +3646,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
     "use_vllm": false,
+    "use_logits_to_keep": true,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
    },
    "switches": "loss_scale=all;chat_template=false;fsdp2=full_state_dict",
@@ -3689,7 +3703,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 8,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -3725,7 +3739,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -3735,9 +3749,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
     "use_vllm": false,
+    "use_logits_to_keep": true,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
    },
    "switches": "loss_scale=all;chat_template=false;fsdp2=full_state_dict",
@@ -3788,7 +3803,7 @@
    "expected_optimizer_steps_per_epoch": 13,
    "expected_optimizer_steps_reachable": 26,
    "planned_steps": 13,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(1) × 梯度累积(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -3824,7 +3839,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3839,9 +3854,10 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "teacher=Qwen3.8-27B;offload_teacher=true",
    "deepspeed": "—"
@@ -3892,7 +3908,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 14,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -3928,7 +3944,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -3943,9 +3959,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "teacher=Qwen3.8-27B;offload_teacher=true",
    "deepspeed": "—"
@@ -3998,7 +4015,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 8,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4034,7 +4051,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -4049,9 +4066,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "teacher=Qwen3.8-27B;offload_teacher=true",
    "deepspeed": "—"
@@ -4102,7 +4120,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 14,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4138,7 +4156,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
@@ -4148,9 +4166,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
     "use_vllm": false,
+    "use_logits_to_keep": true,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict_offload.json"
    },
    "switches": "teacher=Qwen3.8-27B;offload_teacher=true;fsdp2=full_state_dict",
@@ -4204,7 +4223,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 8,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4240,7 +4259,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false,
       "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
@@ -4250,9 +4269,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
     "use_vllm": false,
+    "use_logits_to_keep": true,
     "fsdp": "samples/configs/fsdp/fsdp2_full_state_dict.json"
    },
    "switches": "teacher=Qwen3.8-27B;offload_teacher=true;fsdp2=full_state_dict",
@@ -4303,7 +4323,7 @@
    "expected_optimizer_steps_per_epoch": 13,
    "expected_optimizer_steps_reachable": 52,
    "planned_steps": 13,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 13) = 52；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 13) = 52；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(1) × 梯度累积(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4339,7 +4359,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -4354,9 +4374,10 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4407,7 +4428,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 28,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 7) = 28；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4443,7 +4464,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -4458,9 +4479,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4513,7 +4535,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 16,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 4) = 16；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4549,7 +4571,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -4564,9 +4586,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4617,7 +4640,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4654,7 +4677,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -4668,7 +4691,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4721,7 +4744,7 @@
    "expected_optimizer_steps_per_epoch": 6,
    "expected_optimizer_steps_reachable": 24,
    "planned_steps": 6,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4758,7 +4781,7 @@
       "tp_size": 1,
       "pp_size": 2,
       "dp_size": 2,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -4772,7 +4795,7 @@
     "tp_size": 1,
     "dp_size": 2,
     "pp_size": 2,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4825,7 +4848,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4862,7 +4885,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -4876,7 +4899,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -4927,7 +4950,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -4965,7 +4988,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -4979,7 +5002,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -5033,7 +5056,7 @@
    "expected_optimizer_steps_per_epoch": 6,
    "expected_optimizer_steps_reachable": 24,
    "planned_steps": 6,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 6) = 24；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(2)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 6（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -5071,7 +5094,7 @@
       "tp_size": 2,
       "pp_size": 1,
       "dp_size": 2,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -5085,7 +5108,7 @@
     "tp_size": 2,
     "dp_size": 2,
     "pp_size": 1,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -5139,7 +5162,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -5177,7 +5200,7 @@
       "tp_size": 2,
       "pp_size": 2,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -5191,7 +5214,7 @@
     "tp_size": 2,
     "dp_size": 1,
     "pp_size": 2,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -5245,7 +5268,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -5283,7 +5306,7 @@
       "tp_size": 4,
       "pp_size": 1,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -5297,7 +5320,7 @@
     "tp_size": 4,
     "dp_size": 1,
     "pp_size": 1,
-    "micro_batch_size": 8,
+    "micro_batch_size": 1,
     "sequence_parallel": true
    },
    "switches": "—",
@@ -5351,7 +5374,7 @@
    "expected_optimizer_steps_per_epoch": 12,
    "expected_optimizer_steps_reachable": 48,
    "planned_steps": 12,
-   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(8) × 梯度累积(1))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 4) × 每 epoch 步数(数据件, 12) = 48；每 epoch 步数 = ⌊(训练样本数(100) ÷ DP(1)) ÷ (每卡批大小(1) × 梯度累积(8))⌋ = 12（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -5388,7 +5411,7 @@
       "tp_size": 1,
       "pp_size": 4,
       "dp_size": 1,
-      "micro_batch_size": 8
+      "micro_batch_size": 1
      }
     }
    },
@@ -5396,7 +5419,7 @@
     "tp_size": 1,
     "dp_size": 1,
     "pp_size": 4,
-    "micro_batch_size": 8
+    "micro_batch_size": 1
    },
    "switches": "—",
    "deepspeed": "—"
@@ -5499,7 +5522,8 @@
     "nnodes": 1,
     "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -5603,7 +5627,8 @@
     "nnodes": 1,
     "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -5709,7 +5734,8 @@
     "nnodes": 1,
     "per_device_train_batch_size": 8,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "—",
    "deepspeed": "—"
@@ -6594,7 +6620,7 @@
    "expected_optimizer_steps_per_epoch": 13,
    "expected_optimizer_steps_reachable": 26,
    "planned_steps": 13,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(1) × 梯度累积(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -6630,7 +6656,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -6645,9 +6671,10 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "loss_scale=all;chat_template=false",
    "deepspeed": "—"
@@ -6698,7 +6725,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 14,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -6734,7 +6761,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -6749,9 +6776,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "loss_scale=all;chat_template=false",
    "deepspeed": "—"
@@ -6804,7 +6832,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 8,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -6840,7 +6868,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -6855,9 +6883,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "loss_scale=all;chat_template=false",
    "deepspeed": "—"
@@ -6907,7 +6936,7 @@
    "expected_optimizer_steps_per_epoch": 13,
    "expected_optimizer_steps_reachable": 26,
    "planned_steps": 13,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 13) = 26；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(1) × 每卡批大小(1) × 梯度累积(8))⌉ = 13（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -6943,7 +6972,7 @@
      "msswift": {
       "nproc_per_node": 1,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -6958,9 +6987,10 @@
    "msswift": {
     "nproc_per_node": 1,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "teacher=Qwen3.8-27B@external-vllm;offload_teacher=false",
    "deepspeed": "—"
@@ -7011,7 +7041,7 @@
    "expected_optimizer_steps_per_epoch": 7,
    "expected_optimizer_steps_reachable": 14,
    "planned_steps": 7,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 7) = 14；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(2) × 每卡批大小(1) × 梯度累积(8))⌉ = 7（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -7047,7 +7077,7 @@
      "msswift": {
       "nproc_per_node": 2,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -7062,9 +7092,10 @@
    "msswift": {
     "nproc_per_node": 2,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "teacher=Qwen3.8-27B@external-vllm;offload_teacher=false",
    "deepspeed": "—"
@@ -7117,7 +7148,7 @@
    "expected_optimizer_steps_per_epoch": 4,
    "expected_optimizer_steps_reachable": 8,
    "planned_steps": 4,
-   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
+   "step_formula": "总训练步数 = max_epochs(yaml, 2) × 每 epoch 步数(数据件, 4) = 8；每 epoch 步数 = ⌈训练样本数(100) ÷ (总卡数(4) × 每卡批大小(1) × 梯度累积(8))⌉ = 4（★ 两处独立派生，A7 当场断言相等）",
    "key_semantics": {
     "expected_optimizer_steps": "判据① 的分母（计划总训练步数），= max_epochs × 每 epoch 步数",
     "expected_optimizer_steps_per_epoch": "每 epoch 的计划优化步数；算式见本档 `step_formula`（随训练方法 × 后端 × 每卡批大小而变）",
@@ -7153,7 +7184,7 @@
      "msswift": {
       "nproc_per_node": 4,
       "nnodes": 1,
-      "per_device_train_batch_size": 8,
+      "per_device_train_batch_size": 1,
       "sequence_parallel_size": 1,
       "use_vllm": false
      }
@@ -7168,9 +7199,10 @@
    "msswift": {
     "nproc_per_node": 4,
     "nnodes": 1,
-    "per_device_train_batch_size": 8,
+    "per_device_train_batch_size": 1,
     "sequence_parallel_size": 1,
-    "use_vllm": false
+    "use_vllm": false,
+    "use_logits_to_keep": true
    },
    "switches": "teacher=Qwen3.8-27B@external-vllm;offload_teacher=false",
    "deepspeed": "—"

@@ -51,7 +51,7 @@ FAIL = 1
 
 ROOT = Path(__file__).resolve().parents[2]
 # ★ 步数派生口径的**常量唯一真相源** = `tools/matrix/enumerate_matrix.py`
-#   （`PER_DEVICE_BATCH_SIZE` / `GRADIENT_ACCUMULATION` / `ROLLOUT_GROUP_SIZE` /
+#   （`batch_geometry_of`（每卡批大小 / 梯度累积）/ `ROLLOUT_GROUP_SIZE` /
 #    `ROLLOUT_QUEUE_BATCH_SIZE`）。本文件 ⛔ 不重算步数（只校验数据件 ↔ yaml 同源，A7），
 #    只把算式写成一句人能读的话 ⇒ 常量也必须取那一份，⛔ 不在这里抄数值。
 sys.path.insert(0, str(ROOT / "tools" / "matrix"))
@@ -213,6 +213,7 @@ def per_epoch_formula_text(algo: str, backend: str, cards: int, dp: int,
     ⛔ 本函数不产出步数值（那是数据件的 `per_epoch_steps`，A7 只看同源）；它只把算式
     写成一句人能读的话——随训练方法 × 后端而变，⛔ 不写死某一档的式子。
     """
+    ga = _EM.batch_geometry_of(algo)[1]
     if algo == "GRASPO":
         if backend == "native":
             return (f"⌊训练样本数({subset_size}) ÷ rollout 队列批"
@@ -221,8 +222,9 @@ def per_epoch_formula_text(algo: str, backend: str, cards: int, dp: int,
                 f"(总卡数({cards}) × 每卡批大小({pdb}))⌉")
     if backend == "native":
         return (f"⌊(训练样本数({subset_size}) ÷ DP({dp})) ÷ (每卡批大小({pdb}) × "
-                f"梯度累积({_EM.GRADIENT_ACCUMULATION}))⌋")
-    return f"⌈训练样本数({subset_size}) ÷ (总卡数({cards}) × 每卡批大小({pdb}))⌉"
+                f"梯度累积({ga}))⌋")
+    return (f"⌈训练样本数({subset_size}) ÷ (总卡数({cards}) × 每卡批大小({pdb}) × "
+            f"梯度累积({ga}))⌉")
 
 
 def build_tier(index: int, row: dict, *, cfg_dir: Path, subset_root: Path,
